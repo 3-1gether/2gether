@@ -469,6 +469,53 @@ try {
     await bob.waitFor(idle, 'bob stops ringing');
   });
 
+  let groupCallId;
+  await step('adding people: alice adds carol to a video call with bob; all three see and hear each other', async () => {
+    await carol.phone();
+    await alice.ev(`${contactButton(BOB, 'call-video')}.click(); true`, true);
+    await bob.waitFor(ringingFrom(ALICE), 'bob rings');
+    if (await alice.ev(visible('#add-person'))) throw new Error('can add before the call is answered');
+    await bob.click('#accept-video');
+    await alice.waitFor(`${inCall} && ${visible('#add-person')}`, 'alice in the call, can add someone');
+    groupCallId = await alice.ev('current.id');
+    await alice.click('#add-person');
+    await alice.waitFor(`${visible('#add-person-dialog')} && [...document.querySelectorAll('#add-person-list .pick')].map((b) => b.dataset.username).join() === ${JSON.stringify(CAROL)}`, 'only carol offered');
+    await alice.ev(`document.querySelector('#add-person-list .pick').click(); true`, true);
+    await carol.waitFor(`${ringingFrom(ALICE)} && ${text('#incoming-kind')} === 'Group video call' && ${text('#incoming-with')} === ${JSON.stringify(`with ${BOB}`)}`, 'carol rings, bob named');
+    await bob.waitFor(`document.getElementById('call').classList.contains('group') && ${text('#grid .tile.ringing .tile-name')} === ${JSON.stringify(`Ringing ${CAROL}…`)}`, 'bob sees carol ringing');
+    await carol.shot('incoming-group-phone');
+    await carol.click('#accept-video');
+    const both = `(document.getElementById('call').classList.contains('group') && document.getElementById('remote-video').srcObject === null
+      && document.querySelectorAll('#grid .tile').length === 2 && !document.querySelector('#grid .tile.ringing')
+      && [...document.querySelectorAll('#grid .tile video')].every((v) => v.videoWidth > 0 && !v.paused))`;
+    for (const t of [alice, bob, carol]) await t.waitFor(both, `${t.name} sees both others`, 20000);
+    await mediaFlows(carol, ['audio', 'video']);
+    const names = await carol.ev(`[...document.querySelectorAll('#grid .tile-name')].map((n) => n.textContent).sort().join()`);
+    if (names !== [ALICE, BOB].sort().join()) throw new Error(`carol's tiles: ${names}`);
+    if (await carol.ev(text('#call-name')) !== [ALICE, BOB].join(', ') && await carol.ev(text('#call-name')) !== [BOB, ALICE].join(', ')) throw new Error('call title');
+    await alice.shot('group-call-phone');
+  });
+
+  await step('adding people: one leaves and the others go on; an add declined; hanging up ends it', async () => {
+    await carol.click('#hangup');
+    await carol.waitFor(idle, 'carol out');
+    for (const t of [alice, bob])
+      await t.waitFor(`${inCall} && !document.getElementById('call').classList.contains('group') && document.getElementById('call').classList.contains('remote-video')`, `${t.name} back to two`, 15000);
+    await alice.click('#add-person');
+    await alice.waitFor(visible('#add-person-dialog'), 'picker');
+    await alice.ev(`document.querySelector('#add-person-list .pick').click(); true`, true);
+    await carol.waitFor(visible('#incoming'), 'carol rings again');
+    await carol.click('#decline');
+    await alice.waitFor(`${inCall} && !document.getElementById('call').classList.contains('group')`, 'still two after the decline');
+    await bob.click('#hangup');
+    for (const t of [alice, bob]) await t.waitFor(idle, `${t.name} idle`);
+    const c = (await history(carol)).find((x) => x.id === groupCallId);
+    if (c.status !== 'declined' || c.peer !== ALICE) throw new Error(`carol's history: ${JSON.stringify(c)}`);
+    const a = (await history(alice)).find((x) => x.id === groupCallId);
+    if (a.status !== 'completed' || a.with?.[0]?.username !== CAROL) throw new Error(`alice's history: ${JSON.stringify(a)}`);
+    await alice.waitFor(`[...document.querySelectorAll('#history .row')].find((r) => r.dataset.id === ${JSON.stringify(groupCallId)})?.querySelector('.row-title').textContent.includes(${JSON.stringify(`+ ${CAROL}`)})`, 'Recent names carol');
+  });
+
   await step('voice call: audio both ways, no camera', async () => {
     await bob.ev(`${contactButton(ALICE, 'call-voice')}.click(); true`, true);
     await alice.waitFor(ringingFrom(BOB) + ` && ${text('#incoming-kind')} === 'Incoming voice call'`, 'alice rings');

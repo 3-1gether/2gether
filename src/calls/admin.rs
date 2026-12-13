@@ -242,13 +242,22 @@ fn summary(conns: Option<&Value>) -> Value {
 /// (`up`) and sends them (`down`).
 pub(super) async fn calls(headers: HeaderMap) -> AdminResult {
     check(&headers).await?;
-    let list: Vec<(String, String, String, String, bool, Option<OffsetDateTime>)> = lock()
+    type Row = (String, String, String, String, bool, Option<OffsetDateTime>, Vec<Value>);
+    let list: Vec<Row> = lock()
         .calls
         .iter()
-        .map(|(id, c)| (id.clone(), c.group.clone(), c.caller.clone(), c.callee.clone(), c.video, c.answered))
+        .map(|(id, c)| {
+            let added = c
+                .added
+                .iter()
+                .filter(|a| a.state == "joined" || a.state == "ringing")
+                .map(|a| json!({"username": a.user, "state": a.state}))
+                .collect();
+            (id.clone(), c.group.clone(), c.caller.clone(), c.callee.clone(), c.video, c.answered, added)
+        })
         .collect();
     let mut out = vec![];
-    for (id, group, caller, callee, video, answered) in list {
+    for (id, group, caller, callee, video, answered, added) in list {
         let mut people = vec![];
         for c in crate::group::get(&group).map(|g| g.get_clients(None)).unwrap_or_default() {
             let Some(rx) = c.stats() else { continue };
@@ -256,7 +265,7 @@ pub(super) async fn calls(headers: HeaderMap) -> AdminResult {
             people.push(json!({"username": c.username(), "up": summary(v.get("up")), "down": summary(v.get("down"))}));
         }
         out.push(json!({
-            "id": id, "caller": caller, "callee": callee, "video": video,
+            "id": id, "caller": caller, "callee": callee, "video": video, "added": added,
             "answered": answered.map(rfc3339), "people": people,
         }));
     }

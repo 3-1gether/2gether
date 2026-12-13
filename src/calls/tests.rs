@@ -651,6 +651,126 @@ async fn invite_codes() {
 }
 
 #[tokio::test]
+async fn adding_people() {
+    let _serial = crate::SERIAL.lock().await;
+    let _env = setup(false);
+    let (a, b, c) = (login("alice", "alice-pw").await, login("bob", "bob-pw-1").await, login("carol", "carol-pw").await);
+    let (mut ea, mut eb, mut ec) = (listen(&a), listen(&b), listen(&c));
+    let act = |s: &str, id: &str, what: &str, body: Value| {
+        let (s, path) = (s.to_owned(), format!("calls/{id}/{what}"));
+        async move { api("POST", &path, &s, body).await }
+    };
+    let (_, call) = api("POST", "calls", &a, json!({"to": "bob", "video": true})).await;
+    let id = call["id"].as_str().unwrap().to_owned();
+    // Only once answered, and only by someone in it.
+    assert_eq!(act(&a, &id, "add", json!({"to": "carol"})).await.0, StatusCode::CONFLICT);
+    act(&b, &id, "accept", Value::Null).await;
+    assert_eq!(act(&c, &id, "add", json!({"to": "carol"})).await.0, StatusCode::NOT_FOUND, "carol isn't in it");
+    assert_eq!(act(&a, &id, "add", json!({"to": "bob"})).await, (StatusCode::CONFLICT, json!({"error": "already in the call"})));
+    assert_eq!(act(&a, &id, "add", json!({"to": "nobody"})).await.0, StatusCode::NOT_FOUND);
+    ea.pending();
+    eb.pending();
+
+    // Bob adds carol: it rings for her as a call from bob, with alice named; both are told.
+    assert_eq!(act(&b, &id, "add", json!({"to": "carol"})).await.0, StatusCode::NO_CONTENT);
+    let with = json!([{"username": "alice", "name": ""}]);
+    assert_eq!(ec.pending(), vec![json!({"type": "incoming", "call": {"id": id, "from": "bob", "name": "", "avatar": 0, "video": true, "with": with}})]);
+    let members = |ringing: bool| {
+        let mut m = vec![json!({"username": "alice", "name": "", "avatar": 0, "state": "joined"}), json!({"username": "bob", "name": "", "avatar": 0, "state": "joined"})];
+        m.push(if ringing {
+            json!({"username": "carol", "name": "", "avatar": 0, "state": "ringing", "by": "bob"})
+        } else {
+            json!({"username": "carol", "name": "", "avatar": 0, "state": "joined"})
+        });
+        json!({"type": "members", "id": id, "members": m})
+    };
+    assert_eq!(ea.pending(), vec![members(true)]);
+    assert_eq!(eb.pending(), vec![members(true)]);
+    assert_eq!(act(&a, &id, "add", json!({"to": "carol"})).await.0, StatusCode::CONFLICT, "already ringing");
+    let h = &history(&c).await[0];
+    assert_eq!((&h["peer"], &h["direction"], &h["status"], &h["with"]), (&json!("bob"), &json!("in"), &json!("ringing"), &with));
+    // A reconnecting phone rings too.
+    let mut ec2 = listen(&c);
+    assert_eq!(ec2.pending()[0]["call"]["with"], with);
+    // Busy for anyone else.
+    assert_eq!(api("POST", "calls", &a, json!({"to": "carol"})).await.0, StatusCode::CONFLICT);
+
+    // Carol joins: a pass to the same group; everyone's history names everyone.
+    let (code, acc) = act(&c, &id, "accept", Value::Null).await;
+    assert_eq!(code, StatusCode::OK, "{acc}");
+    assert_eq!(acc["group"], call["group"]);
+    let (_, perms) = permission(acc["group"].as_str().unwrap(), acc["token"].as_str().unwrap()).unwrap();
+    assert!(perms.contains(&"present".to_string()));
+    assert_eq!(ec2.pending(), vec![json!({"type": "answered-elsewhere", "id": id}), members(false)], "her other phone stops ringing");
+    assert_eq!(ea.pending(), vec![members(false)]);
+    let entry = |h: Vec<Value>| h.into_iter().find(|e| e["id"] == id.as_str()).unwrap();
+    assert_eq!(entry(history(&a).await)["with"], json!([{"username": "carol", "name": ""}]));
+    assert_eq!(history(&c).await[0]["status"], "active");
+
+    // Alice leaves: the call goes on for bob and carol.
+    assert_eq!(act(&a, &id, "end", Value::Null).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(ea.pending(), vec![json!({"type": "ended", "id": id})]);
+    assert_eq!(eb.pending().last().unwrap()["members"].as_array().unwrap().len(), 2);
+    assert_eq!(entry(history(&a).await)["status"], "completed");
+    assert_eq!(history(&b).await[0]["status"], "active");
+    assert_eq!(act(&a, &id, "add", json!({"to": "alice"})).await.0, StatusCode::CONFLICT, "not in it any more");
+    // Bob adds her back; she declines; still two.
+    act(&b, &id, "add", json!({"to": "alice"})).await;
+    assert_eq!(ea.pending()[0]["type"], "incoming");
+    assert_eq!(act(&a, &id, "decline", Value::Null).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(ea.pending(), vec![json!({"type": "declined", "id": id})]);
+    assert_eq!(entry(history(&a).await)["status"], "declined");
+    assert!(lock().calls.contains_key(&id));
+
+    // Not answered in time: missed for her, the call goes on.
+    lock().ring_timeout = Duration::from_millis(300);
+    act(&c, &id, "add", json!({"to": "alice"})).await;
+    tokio::time::sleep(Duration::from_millis(600)).await;
+    assert_eq!(ea.pending().last(), Some(&json!({"type": "missed", "id": id})));
+    assert_eq!(entry(history(&a).await)["status"], "missed");
+
+    // Carol leaves: bob would be alone, so the call ends for him too.
+    act(&c, &id, "end", Value::Null).await;
+    assert!(!lock().calls.contains_key(&id));
+    assert_eq!(eb.pending().last(), Some(&json!({"type": "ended", "id": id})));
+    assert_eq!(history(&b).await[0]["status"], "completed");
+    assert_eq!(history(&c).await[0]["status"], "completed");
+}
+
+#[tokio::test]
+async fn full_call_and_one_to_one_end() {
+    let _serial = crate::SERIAL.lock().await;
+    let _env = setup(false);
+    let group = settings().group;
+    let mut sessions = vec![];
+    for i in 0..7 {
+        let u = format!("p{i}");
+        config::store().update_user(&group, &u, false, "", &UserDescription::default()).unwrap();
+        let pw = Password { kind: "plain".into(), key: Some(format!("{u}-password")), ..Default::default() };
+        config::store().set_user_password(&group, &u, false, pw).unwrap();
+        sessions.push(login(&u, &format!("{u}-password")).await);
+    }
+    let (_, call) = api("POST", "calls", &sessions[0], json!({"to": "p1"})).await;
+    let id = call["id"].as_str().unwrap().to_owned();
+    api("POST", &format!("calls/{id}/accept"), &sessions[1], Value::Null).await;
+    for i in 2..6 {
+        assert_eq!(api("POST", &format!("calls/{id}/add"), &sessions[0], json!({"to": format!("p{i}")})).await.0, StatusCode::NO_CONTENT);
+    }
+    let (code, v) = api("POST", &format!("calls/{id}/add"), &sessions[0], json!({"to": "p6"})).await;
+    assert_eq!((code, v), (StatusCode::CONFLICT, json!({"error": "the call is full"})), "six with those ringing");
+    // Two in the call, the rest ringing: when one of the two hangs up, the other stays for them.
+    api("POST", &format!("calls/{id}/end"), &sessions[1], Value::Null).await;
+    assert!(lock().calls.contains_key(&id));
+    // Without anyone added, hanging up ends a call for both.
+    let (_, c2) = api("POST", "calls", &sessions[6], json!({"to": "alice"})).await;
+    let a = login("alice", "alice-pw").await;
+    let id2 = c2["id"].as_str().unwrap();
+    api("POST", &format!("calls/{id2}/accept"), &a, Value::Null).await;
+    api("POST", &format!("calls/{id2}/end"), &a, Value::Null).await;
+    assert!(!lock().calls.contains_key(id2));
+}
+
+#[tokio::test]
 async fn back_office() {
     let _serial = crate::SERIAL.lock().await;
     let env = setup(false);

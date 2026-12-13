@@ -621,6 +621,12 @@ function handleEvent(ev) {
         refreshHistory();
         break;
     }
+    case 'members':
+        if(current && current.id === ev.id) {
+            current.members = ev.members;
+            renderStage();
+        }
+        break;
     case 'presence':
         setPresence(ev.username, ev.online, ev.seen);
         break;
@@ -849,7 +855,10 @@ function renderHistory() {
         sub.append(icon(h.direction === 'in' ? 'arrow-in' : 'arrow-out'),
                    el('span', 'status', `${describe(h)} · ${when(h.started)}`));
         let label = shown(h.name, h.peer);
-        main.append(rowTitle(h.name, h.peer), sub);
+        let title = rowTitle(h.name, h.peer);
+        if(h.with && h.with.length)
+            title.append(el('span', 'row-username', '+ ' + h.with.map(w => shown(w.name, w.username)).join(', ')));
+        main.append(title, sub);
         let back = iconButton(h.video ? 'video' : 'phone',
                               t(h.video ? 'Call {name} back (video)' : 'Call {name} back (voice)', {name: label}),
                               () => startCall(h.peer, h.video, h));
@@ -1028,7 +1037,11 @@ function showIncoming(call) {
     $('incoming-name').textContent = label;
     $('incoming-username').textContent = call.from;
     $('incoming-username').hidden = !call.name;
-    $('incoming-kind').textContent = t(call.video ? 'Incoming video call' : 'Incoming voice call');
+    let others = call.with || [];
+    $('incoming-kind').textContent = others.length ? t(call.video ? 'Group video call' : 'Group voice call') :
+        t(call.video ? 'Incoming video call' : 'Incoming voice call');
+    $('incoming-with').hidden = !others.length;
+    $('incoming-with').textContent = others.length ? t('with {names}', {names: others.map(o => shown(o.name, o.username)).join(', ')}) : '';
     $('accept-video-wrap').hidden = !call.video;
     $('accept-voice').setAttribute('aria-label', t(call.video ? 'Accept as a voice call' : 'Accept'));
     $('accept-voice-label').textContent = t(call.video ? 'Voice' : 'Accept');
@@ -1221,6 +1234,7 @@ function updateControls() {
     let cameraOff = !!video && !video.enabled;
     $('camera').hidden = !video;
     $('flip').hidden = !video || cameraOff;
+    $('add-person').hidden = c.state !== 'active' || !c.id;
     $('camera').setAttribute('aria-pressed', cameraOff);
     $('camera').setAttribute('aria-label', t(cameraOff ? 'Turn camera on' : 'Turn camera off'));
     setIcon($('camera').querySelector('svg'), cameraOff ? 'video-off' : 'video');
@@ -1376,20 +1390,20 @@ function joinCall() {
     };
     conn.onusermessage = (id, dest, username, time, privileged, kind, error, value) => {
         if(kind === 'camera' && sc === conn && current === c) {
-            c.peerCameraOff = !(value && value.on);
-            updateControls();
+            (c.cameraOff ||= {})[id] = !(value && value.on);
+            renderStage();
         }
     };
     conn.ondownstream = s => {
         sendCamera(conn); // they (re)joined: tell them how our camera is
         s.ondowntrack = () => gotRemote(s);
         s.onclose = replace => {
-            if(!replace && current === c && $('remote-video').srcObject === s.stream) {
-                $('remote-video').srcObject = null;
-                if(c.state === 'active')
-                    setStatus(t('Reconnecting…'));
-                updateControls();
-            }
+            if(replace || current !== c || !c.remotes || c.remotes.get(s.source) !== s)
+                return;
+            c.remotes.delete(s.source);
+            if(c.remotes.size === 0 && c.state === 'active' && !(c.members || []).some(m => m.state === 'ringing'))
+                setStatus(t('Reconnecting…'));
+            renderStage();
         };
         s.onerror = e => console.warn(e);
     };
@@ -1438,10 +1452,7 @@ function gotRemote(s) {
     let c = current;
     if(!c)
         return;
-    let v = $('remote-video');
-    if(v.srcObject !== s.stream)
-        v.srcObject = s.stream;
-    v.play().catch(() => {});
+    (c.remotes ||= new Map()).set(s.source, s);
     if(c.state !== 'active') {
         c.state = 'active';
         stopTone();
@@ -1449,7 +1460,103 @@ function gotRemote(s) {
         $('hangup').setAttribute('aria-label', t('End call'));
     }
     setStatus('');
+    renderStage();
+}
+
+/**
+ * Who we see.  Two people: the other's video full screen (#remote-video), as always.  More, or
+ * someone being added: a tile each (#grid), with their picture when there's no video, and the
+ * people ringing.
+ */
+function renderStage() {
+    let c = current;
+    if(!c)
+        return;
+    let streams = [...(c.remotes || new Map()).values()];
+    let others = (c.members || []).filter(m => m.username !== me);
+    let group = others.length > 1 || streams.length > 1;
+    let cameraOff = s => !!(c.cameraOff && c.cameraOff[s.source]);
+    $('call').classList.toggle('group', group);
+    let v = $('remote-video');
+    if(!group) {
+        clearGrid();
+        let s = streams[0];
+        let stream = s ? s.stream : null;
+        if(v.srcObject !== stream) {
+            v.srcObject = stream;
+            if(stream)
+                v.play().catch(() => {});
+        }
+        c.peerCameraOff = !!s && cameraOff(s);
+        // Back to two people: the other may not be the one we called.
+        let other = others[0];
+        if(other && other.username !== c.peer) {
+            Object.assign(c, {peer: other.username, name: other.name, avatar: other.avatar});
+            setCallPicture(shown(c.name, c.peer), c.peer, c.avatar);
+        }
+        $('call-name').textContent = shown(c.name, c.peer);
+        updateControls();
+        return;
+    }
+    if(v.srcObject)
+        v.srcObject = null;
+    let grid = $('grid'), keep = new Set();
+    let tileFor = (key, m) => {
+        let tile = [...grid.children].find(x => x.dataset.key === key);
+        if(!tile) {
+            tile = el('div', 'tile');
+            tile.dataset.key = key;
+            let video = el('video');
+            video.autoplay = true;
+            video.playsInline = true;
+            let pic = el('span', 'avatar tile-avatar');
+            pic.setAttribute('aria-hidden', 'true');
+            tile.append(video, pic, el('span', 'tile-name'));
+            grid.append(tile);
+        }
+        let label = shown(m.name, m.username), pic = tile.querySelector('.tile-avatar');
+        if(pic.dataset.for !== `${label}:${m.avatar}`) {
+            pic.dataset.for = `${label}:${m.avatar}`;
+            setAvatar(pic, label, m.username, m.avatar);
+        }
+        keep.add(key);
+        return [tile, label];
+    };
+    for(let s of streams) {
+        let m = others.find(o => o.username === s.username) || {username: s.username, name: '', avatar: 0};
+        let [tile, label] = tileFor('s:' + s.source, m);
+        let video = tile.querySelector('video');
+        if(video.srcObject !== s.stream) {
+            video.srcObject = s.stream;
+            video.play().catch(() => {});
+        }
+        tile.querySelector('.tile-name').textContent = label;
+        tile.classList.toggle('no-video', !c.video || s.stream.getVideoTracks().length === 0 || cameraOff(s));
+        tile.classList.remove('ringing');
+    }
+    for(let m of others.filter(o => o.state === 'ringing')) {
+        let [tile, label] = tileFor('r:' + m.username, m);
+        tile.querySelector('.tile-name').textContent = t('Ringing {name}…', {name: label});
+        tile.classList.add('no-video', 'ringing');
+    }
+    for(let tile of [...grid.children])
+        if(!keep.has(tile.dataset.key)) {
+            tile.querySelector('video').srcObject = null;
+            tile.remove();
+        }
+    let n = grid.children.length;
+    grid.style.setProperty('--cols', n <= 2 ? 1 : 2);
+    grid.style.setProperty('--cols-wide', n <= 1 ? 1 : n <= 4 ? 2 : 3);
+    let names = others.filter(o => o.state === 'joined').map(o => shown(o.name, o.username));
+    $('call-name').textContent = names.join(', ') || shown(c.name, c.peer);
     updateControls();
+}
+
+function clearGrid() {
+    for(let tile of [...$('grid').children]) {
+        tile.querySelector('video').srcObject = null;
+        tile.remove();
+    }
 }
 
 function startTimer() {
@@ -1477,6 +1584,8 @@ function endCall(reason) {
     localStream = null;
     $('remote-video').srcObject = null;
     $('local-video').srcObject = null;
+    clearGrid();
+    $('add-person-dialog').close();
     $('call').hidden = true;
     native('callState', 'idle', !!c.video);
     if(reason)
@@ -1505,7 +1614,43 @@ function hangup(reason) {
 $('hangup').onclick = () => hangup();
 
 // Tapping the other side's video hides the name and buttons; tapping again brings them back.
-$('remote-video').onclick = () => $('call').classList.toggle('bare');
+$('remote-video').onclick = $('grid').onclick = () => $('call').classList.toggle('bare');
+
+// Adding someone: a contact who isn't in the call; it rings for them.
+$('add-person').onclick = () => {
+    let c = current;
+    if(!c || c.state !== 'active')
+        return;
+    let inCall = new Set([me, c.peer, ...(c.members || []).map(m => m.username)]);
+    let choices = contacts.filter(x => !inCall.has(x.username))
+        .sort((a, b) => (b.online - a.online) || shown(a.name, a.username).localeCompare(shown(b.name, b.username)));
+    let ul = $('add-person-list');
+    ul.textContent = '';
+    for(let x of choices) {
+        let label = shown(x.name, x.username);
+        let b = el('button', 'row pick');
+        b.type = 'button';
+        b.dataset.username = x.username;
+        let main = el('span', 'row-main'), sub = el('span', 'row-sub' + (x.online ? ' online' : ''));
+        sub.append(el('span', '', presenceText(x)));
+        main.append(rowTitle(x.name, x.username), sub);
+        b.append(avatar(label, x.username, x.avatar, x.online), main);
+        b.onclick = async () => {
+            $('add-person-dialog').close();
+            try {
+                await api('POST', `calls/${c.id}/add`, {to: x.username});
+                toast(t('Ringing {name}…', {name: label}));
+            } catch(e) {
+                toast(e.status === 409 && e.message === t('busy') ? t('{name} is on another call', {name: label}) : e.message);
+            }
+        };
+        let li = el('li');
+        li.append(b);
+        ul.append(li);
+    }
+    $('add-person-empty').hidden = choices.length > 0;
+    $('add-person-dialog').showModal();
+};
 
 // The self view can be dragged; it settles in the nearest corner.
 {

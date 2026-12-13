@@ -67,11 +67,12 @@ Failed logins are delayed 200 ms, as Galène does for passwords.
 | `PUT contacts/<username>` | → 204; 404 if no such account |
 | `DELETE contacts/<username>` | → 204 |
 | `POST calls` | `{"to", "video": bool}` → 201 `{"id", "group", "token"}`; rings the callee. 409 `busy` if the callee is in a call or ringing (the caller's history gets a `busy` entry). |
-| `POST calls/<id>/accept` | → `{"id", "group", "token"}` (callee only) |
-| `POST calls/<id>/decline` | → 204 (callee) |
+| `POST calls/<id>/accept` | → `{"id", "group", "token"}` (the callee, or someone added while it rings for them) |
+| `POST calls/<id>/decline` | → 204 (the same) |
 | `POST calls/<id>/cancel` | → 204 (caller, before answer) |
-| `POST calls/<id>/end` | → 204 (either, after answer) |
-| `GET calls` | → history, newest first: `[{"id", "peer", "name", "avatar" (the peer's current ones), "direction": "in"\|"out", "video", "started", "answered", "ended", "status": "ringing"\|"active"\|"completed"\|"missed"\|"declined"\|"cancelled"\|"busy"}]` (times RFC 3339, `null` until set) |
+| `POST calls/<id>/add` | `{"to"}` → 204: someone in the answered call adds another account; it rings for them as a call from the adder (`incoming` with `with`), for 45 s. 409 `already in the call`, `busy`, `the call is full` (6 people, those ringing included) or `you are not in the call`; 404 no such user. |
+| `POST calls/<id>/end` | → 204 (anyone in it, after answer). Two people: the call ends for both. A group call (anyone was added): they leave, and it goes on while two people are in it, or one with someone ringing; otherwise it ends. |
+| `GET calls` | → history, newest first: `[{"id", "peer", "name", "avatar" (the peer's current ones), "direction": "in"\|"out", "video", "started", "answered", "ended", "status": "ringing"\|"active"\|"completed"\|"missed"\|"declined"\|"cancelled"\|"busy", "with"?}]` (times RFC 3339, `null` until set). In a group call `peer` is whom you called or who added you, and `with` the others who were in it, `[{"username", "name"}]`. |
 | `POST push` | `{"token": "<FCM registration token>", "platform": "android"}` → 204 |
 | `DELETE push/<token>` | → 204 |
 
@@ -91,7 +92,7 @@ API's credentials (HTTP Basic: a global admin, or a calls account with the `admi
 | `PUT admin/names/<username>` | `{"name"}` → 204, with the rules of `PUT name`; 404 if no such account. Sends a `profile` event. |
 | `PUT admin/roles/<username>` | `{"admin": bool}` → 204: gives or takes the `admin` permission (the account's other permissions stay) |
 | `DELETE admin/accounts/<username>` | → 204: the account, its sessions, invite, data and picture |
-| `GET admin/calls` | → `[{"id", "caller", "callee", "video", "answered", "people": [{"username", "up", "down"}]}]`: the calls ringing (`answered` null) or going on; `up` is what the server receives from that person and `down` what it sends them, each `{"bitrate"` (bit/s), `"loss"` (0–1, the worst track), `"jitter"` (ms)`}` or null |
+| `GET admin/calls` | → `[{"id", "caller", "callee", "added": [{"username", "state"}], "video", "answered", "people": [{"username", "up", "down"}]}]`: the calls ringing (`answered` null) or going on; `up` is what the server receives from that person and `down` what it sends them, each `{"bitrate"` (bit/s), `"loss"` (0–1, the worst track), `"jitter"` (ms)`}` or null |
 
 A call rings for 45 s, then becomes `missed`. An answered call ends on `end`, or when both
 participants have left its group (with a 30 s grace period for reconnecting); anyone still in
@@ -108,7 +109,8 @@ the client sends nothing else (pings are handled by the WebSocket layer). An ope
 also counts as being *online*.
 
 ```json
-{"type": "incoming", "call": {"id", "from", "name", "avatar", "video": true}}
+{"type": "incoming", "call": {"id", "from", "name", "avatar", "video": true, "with"?: [{"username", "name"}]}}
+{"type": "members",   "id": "…", "members": [{"username", "name", "avatar", "state": "joined"|"ringing", "by"?}]}
 {"type": "accepted",  "id": "…", "group": "calls/…"}
 {"type": "declined",  "id": "…"}
 {"type": "cancelled", "id": "…"}
@@ -122,7 +124,13 @@ also counts as being *online*.
 On connect the server first sends `incoming` for any call currently ringing for this user.
 `declined`, `cancelled`, `missed` and `ended` go to both users (so the callee's other devices
 stop ringing); `answered-elsewhere` goes to all the callee's sockets, including the one of the
-device that accepted, which ignores it for the call it is accepting. `presence` goes to the
+device that accepted, which ignores it for the call it is accepting. When someone is added
+(`with` names the others in the call; `from` is who added them), `members` goes to everyone in
+the call whenever who is in it or ringing for it changes; someone who leaves a group call gets
+`ended`, and an add that isn't answered `declined` or `missed` (to that person). Each side of a
+call also tells the others whether its camera is on with a Galène user message,
+`{"type": "usermessage", "kind": "camera", "value": {"on": bool}}`, sent to the call's group
+when it joins, when someone else's stream arrives and when it switches the camera. `presence` goes to the
 online users who have that user as a contact; `profile` (a changed name or picture) too, and to the user's own sockets.
 
 ## Push (Firebase Cloud Messaging)

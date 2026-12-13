@@ -209,7 +209,8 @@ function renderCalls(calls) {
         let li = el('li', 'row live-call');
         li.dataset.call = c.id;
         let main = el('div', 'row-main');
-        main.append(el('span', 'row-title', `${name(c.caller)} → ${name(c.callee)}`));
+        let added = (c.added || []).map(a => name(a.username) + (a.state === 'ringing' ? ' (ringing)' : ''));
+        main.append(el('span', 'row-title', `${name(c.caller)} → ${name(c.callee)}` + (added.length ? ` + ${added.join(', ')}` : '')));
         let what = [t(c.video ? 'Video call' : 'Voice call'), c.answered ? elapsed(Date.now() - Date.parse(c.answered)) : t('Ringing…')];
         let sub = el('span', 'row-sub');
         sub.append(el('span', '', what.join(' · ')));

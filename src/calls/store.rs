@@ -38,6 +38,9 @@ pub struct Entry {
     #[serde(default, with = "time::serde::rfc3339::option")]
     pub ended: Option<OffsetDateTime>,
     pub status: String,
+    /// A group call: the others who were in it besides `peer`.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub with: Vec<String>,
 }
 
 /// Lets the holder of `code` choose the password of an account that has none, once.
@@ -80,6 +83,50 @@ pub struct Call {
     pub video: bool,
     pub answered: Option<OffsetDateTime>,
     pub tokens: Vec<String>,
+    /// People added during the call (a group call once there is one).
+    pub added: Vec<Added>,
+    /// The caller or callee, once they left a group call.
+    pub left: Vec<String>,
+}
+
+#[derive(Clone)]
+pub struct Added {
+    pub user: String,
+    /// Who added them.
+    pub by: String,
+    /// "ringing", "joined", "declined", "missed" or "left".
+    pub state: String,
+}
+
+impl Call {
+    /// Who is in the call: the caller and the callee once it was answered, and the added who
+    /// joined; not those who left.
+    pub fn joined(&self) -> Vec<String> {
+        let mut v = vec![];
+        if self.answered.is_some() {
+            for u in [&self.caller, &self.callee] {
+                if !self.left.contains(u) {
+                    v.push(u.clone());
+                }
+            }
+        }
+        for a in self.added.iter().filter(|a| a.state == "joined") {
+            if !v.contains(&a.user) {
+                v.push(a.user.clone());
+            }
+        }
+        v
+    }
+
+    pub fn ringing_added(&self) -> impl Iterator<Item = &Added> {
+        self.added.iter().filter(|a| a.state == "ringing")
+    }
+
+    /// Ringing or in the call (busy for any other).
+    pub fn involves(&self, user: &str) -> bool {
+        let original = (self.caller == user || self.callee == user) && !self.left.iter().any(|u| u == user);
+        original || self.added.iter().any(|a| a.user == user && (a.state == "ringing" || a.state == "joined"))
+    }
 }
 
 /// An open event socket; `None` asks it to close.

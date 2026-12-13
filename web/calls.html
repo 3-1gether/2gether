@@ -110,6 +110,7 @@
     <h2 id="incoming-name"></h2>
     <p id="incoming-username" class="muted" hidden></p>
     <p id="incoming-kind" class="muted"></p>
+    <p id="incoming-with" class="muted" hidden></p>
   </div>
   <div class="ring-actions">
     <div class="ring-action"><button id="decline" class="round danger" type="button" aria-label="Decline"><svg data-icon="phone-off"></svg></button><span aria-hidden="true">Decline</span></div>
@@ -120,6 +121,7 @@
 
 <section id="call" class="call theme-dark" aria-label="Call" hidden>
   <video id="remote-video" autoplay playsinline></video>
+  <div id="grid" class="grid" aria-label="People in the call"></div>
   <video id="local-video" autoplay playsinline muted aria-label="Your camera"></video>
   <div class="call-info">
     <div id="call-avatar" class="avatar huge" aria-hidden="true"></div>
@@ -132,6 +134,7 @@
     <button id="mute" class="round" type="button" aria-pressed="false" aria-label="Mute microphone"><svg data-icon="mic"></svg></button>
     <button id="camera" class="round" type="button" aria-pressed="false" aria-label="Turn camera off"><svg data-icon="video"></svg></button>
     <button id="flip" class="round" type="button" aria-label="Switch between front and back camera"><svg data-icon="switch-camera"></svg></button>
+    <button id="add-person" class="round" type="button" aria-label="Add someone to the call" hidden><svg data-icon="user-plus"></svg></button>
     <button id="hangup" class="round danger" type="button" aria-label="End call"><svg data-icon="phone-off"></svg></button>
   </div>
 </section>
@@ -158,6 +161,15 @@
       <button id="name-cancel" type="button" class="btn ghost">Cancel</button>
       <button type="submit" class="btn primary">Save</button>
     </div>
+  </form>
+</dialog>
+
+<dialog id="add-person-dialog" class="dialog" aria-labelledby="add-person-title">
+  <form method="dialog" class="dialog-form">
+    <h2 id="add-person-title">Add someone to the call</h2>
+    <ul id="add-person-list" class="list picks"></ul>
+    <p id="add-person-empty" class="muted" hidden>None of your contacts can be added.</p>
+    <div class="dialog-actions"><button class="btn ghost" value="cancel">Cancel</button></div>
   </form>
 </dialog>
 

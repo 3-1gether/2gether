@@ -30,7 +30,7 @@ use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
 
 use crate::config;
-use store::{Call, Conn, Entry, PushToken, Session, State};
+use store::{Added, Call, Conn, Entry, PushToken, Session, State};
 
 const SESSION_DAYS: i64 = 180;
 const TOKEN_HOURS: i64 = 12;
@@ -555,6 +555,9 @@ async fn history(headers: HeaderMap) -> ApiResult {
             let mut v = json!(e);
             v["name"] = json!(name);
             v["avatar"] = json!(avatar);
+            if !e.with.is_empty() {
+                v["with"] = people(&mut st, &e.with);
+            }
             v
         })
         .collect();
@@ -719,9 +722,10 @@ async fn new_call(headers: HeaderMap, body: Bytes) -> ApiResult {
         answered: None,
         ended: (status == "busy").then_some(t),
         status: status.into(),
+        with: vec![],
     };
     let mut st = lock();
-    if st.calls.values().any(|x| x.caller == c.to || x.callee == c.to) {
+    if st.calls.values().any(|x| x.involves(&c.to)) {
         st.add_history(&a.user, entry(&c.to, "out", "busy"));
         return Err(err(StatusCode::CONFLICT, "busy"));
     }
@@ -729,7 +733,16 @@ async fn new_call(headers: HeaderMap, body: Bytes) -> ApiResult {
     let token = make_token(&call_group, &a.user)?;
     st.calls.insert(
         id.clone(),
-        Call { group: call_group.clone(), caller: a.user.clone(), callee: c.to.clone(), video: c.video, answered: None, tokens: vec![token.clone()] },
+        Call {
+            group: call_group.clone(),
+            caller: a.user.clone(),
+            callee: c.to.clone(),
+            video: c.video,
+            answered: None,
+            tokens: vec![token.clone()],
+            added: vec![],
+            left: vec![],
+        },
     );
     st.add_history(&a.user, entry(&c.to, "out", "ringing"));
     st.add_history(&c.to, entry(&a.user, "in", "ringing"));
@@ -772,21 +785,36 @@ async fn ring_timer(id: String, ring: Duration) {
     }
 }
 
-/// Removes a call: history, events to both users, tokens revoked, anyone still in the
-/// call's group kicked out, and the callee's devices told to stop ringing.
+/// Removes a call: history, events to everyone still in it, tokens revoked, anyone still in
+/// the call's group kicked out, and the devices still ringing for it told to stop (people
+/// added and still ringing missed it).
 fn finish(mut st: MutexGuard<'_, State>, id: &str, status: &str, event: &str, by: Option<&str>) {
     let Some(c) = st.calls.remove(id) else { return };
     let t = now();
-    for u in [&c.caller, &c.callee] {
+    let mut ended: Vec<String> = [&c.caller, &c.callee].into_iter().filter(|u| !c.left.contains(u)).cloned().collect();
+    for a in c.added.iter().filter(|a| a.state == "joined") {
+        if !ended.contains(&a.user) {
+            ended.push(a.user.clone());
+        }
+    }
+    let ev = json!({"type": event, "id": id});
+    for u in &ended {
         st.update_history(u, id, |e| {
             e.status = status.into();
             e.ended = Some(t);
         });
+        st.emit(u, &ev);
     }
-    let ev = json!({"type": event, "id": id});
-    st.emit(&c.caller, &ev);
-    st.emit(&c.callee, &ev);
-    let targets = if c.answered.is_none() { push_targets(&mut st, &c.callee, by) } else { vec![] };
+    let ringing: Vec<String> = c.ringing_added().map(|a| a.user.clone()).collect();
+    let mut targets = if c.answered.is_none() { push_targets(&mut st, &c.callee, by) } else { vec![] };
+    for u in &ringing {
+        st.update_history(u, id, |e| {
+            e.status = "missed".into();
+            e.ended = Some(t);
+        });
+        st.emit(u, &json!({"type": "missed", "id": id}));
+        targets.extend(push_targets(&mut st, u, None));
+    }
     drop(st);
     for tok in &c.tokens {
         revoke_token(tok);
@@ -816,19 +844,35 @@ async fn watch(id: String, group: String, grace: Duration) {
     }
 }
 
-async fn call_action(headers: HeaderMap, UrlPath((id, action)): UrlPath<(String, String)>) -> ApiResult {
+async fn call_action(headers: HeaderMap, UrlPath((id, action)): UrlPath<(String, String)>, body: Bytes) -> ApiResult {
     let a = auth(&headers)?;
     let st = lock();
-    let c = st.calls.get(&id).filter(|c| c.caller == a.user || c.callee == a.user).ok_or_else(|| err(StatusCode::NOT_FOUND, "no such call"))?;
+    let c = st
+        .calls
+        .get(&id)
+        .filter(|c| c.caller == a.user || c.callee == a.user || c.added.iter().any(|x| x.user == a.user))
+        .ok_or_else(|| err(StatusCode::NOT_FOUND, "no such call"))?;
     let callee = c.callee == a.user;
-    let ringing = c.answered.is_none();
+    let added = c.added.iter().find(|x| x.user == a.user).map(|x| x.state.clone());
+    let ringing_for_me = match &added {
+        Some(s) => s == "ringing",
+        None => callee && c.answered.is_none(),
+    };
+    let in_call = c.joined().contains(&a.user);
     let conflict = |m: &str| -> ApiResult { Err(err(StatusCode::CONFLICT, m)) };
     match action.as_str() {
-        "accept" | "decline" if !callee => conflict("only the callee can do that"),
-        "accept" | "decline" | "cancel" if !ringing => conflict("the call is not ringing"),
-        "cancel" if callee => conflict("only the caller can do that"),
-        "end" if ringing => conflict("the call has not been answered"),
+        "accept" | "decline" if !callee && added.is_none() => conflict("only the callee can do that"),
+        "accept" | "decline" if !ringing_for_me => conflict("the call is not ringing"),
+        "cancel" if a.user != c.caller || added.is_some() => conflict("only the caller can do that"),
+        "cancel" if c.answered.is_some() => conflict("the call is not ringing"),
+        "end" | "add" if c.answered.is_none() => conflict("the call has not been answered"),
+        "end" | "add" if !in_call => conflict("you are not in the call"),
+        "accept" if added.is_some() => accept_added(st, &id, &a),
         "accept" => accept(st, &id, &a),
+        "decline" if added.is_some() => {
+            not_joining(st, &id, &a.user, "declined", Some(&a.session));
+            no_content()
+        }
         "decline" => {
             finish(st, &id, "declined", "declined", Some(&a.session));
             no_content()
@@ -838,11 +882,188 @@ async fn call_action(headers: HeaderMap, UrlPath((id, action)): UrlPath<(String,
             no_content()
         }
         "end" => {
-            finish(st, &id, "completed", "ended", None);
+            leave(st, &id, &a.user);
             no_content()
         }
+        "add" => add(st, &id, &a, &body),
         _ => Err(err(StatusCode::NOT_FOUND, "no such action")),
     }
+}
+
+/// Usernames with their names, for events.
+fn people(st: &mut State, users: &[String]) -> Value {
+    json!(users.iter().map(|u| json!({"username": u, "name": st.profile(u).0})).collect::<Vec<_>>())
+}
+
+/// Tells everyone in a call who is in it, and who is ringing for it.
+fn members(st: &mut State, id: &str) {
+    let Some(c) = st.calls.get(id) else { return };
+    let joined = c.joined();
+    let ringing: Vec<(String, String)> = c.ringing_added().map(|a| (a.user.clone(), a.by.clone())).collect();
+    let mut list = vec![];
+    for u in &joined {
+        let (name, avatar) = st.profile(u);
+        list.push(json!({"username": u, "name": name, "avatar": avatar, "state": "joined"}));
+    }
+    for (u, by) in &ringing {
+        let (name, avatar) = st.profile(u);
+        list.push(json!({"username": u, "name": name, "avatar": avatar, "state": "ringing", "by": by}));
+    }
+    let ev = json!({"type": "members", "id": id, "members": list});
+    for u in &joined {
+        st.emit(u, &ev);
+    }
+}
+
+/// Hanging up. A one-to-one call ends for both; from a group call they leave, and it goes on
+/// while two people are in it (or one, with someone ringing).
+fn leave(mut st: MutexGuard<'_, State>, id: &str, user: &str) {
+    let c = &st.calls[id];
+    let rest = c.joined().into_iter().filter(|u| u != user).count();
+    let ringing = c.ringing_added().next().is_some();
+    if c.added.is_empty() || rest == 0 || (rest == 1 && !ringing) {
+        return finish(st, id, "completed", "ended", None);
+    }
+    let group = c.group.clone();
+    let c = st.calls.get_mut(id).expect("checked above");
+    match c.added.iter_mut().find(|a| a.user == user && a.state == "joined") {
+        Some(a) => a.state = "left".into(),
+        None => c.left.push(user.to_owned()),
+    }
+    let t = now();
+    st.update_history(user, id, |e| {
+        e.status = "completed".into();
+        e.ended = Some(t);
+    });
+    st.emit(user, &json!({"type": "ended", "id": id}));
+    members(&mut st, id);
+    drop(st);
+    if let Some(g) = crate::group::get(&group) {
+        for client in g.get_clients(None).into_iter().filter(|c| c.username() == user) {
+            client.kick("", None, "you left the call");
+        }
+    }
+}
+
+/// The most people in a call, ringing included: every stream goes to everyone else.
+const MAX_PEOPLE: usize = 6;
+
+#[derive(Deserialize)]
+struct AddPerson {
+    to: String,
+}
+
+/// Someone in an answered call adds another account: it rings for them as a call from the
+/// adder, with the others named.
+fn add(mut st: MutexGuard<'_, State>, id: &str, a: &Auth, body: &Bytes) -> ApiResult {
+    let p: AddPerson = parse(body)?;
+    if !valid_username(&p.to) || account(&settings().group, &p.to).is_none() {
+        return Err(err(StatusCode::NOT_FOUND, "no such user"));
+    }
+    let c = &st.calls[id];
+    let joined = c.joined();
+    if joined.contains(&p.to) || c.ringing_added().any(|x| x.user == p.to) {
+        return Err(err(StatusCode::CONFLICT, "already in the call"));
+    }
+    if joined.len() + c.ringing_added().count() >= MAX_PEOPLE {
+        return Err(err(StatusCode::CONFLICT, "the call is full"));
+    }
+    if st.calls.iter().any(|(cid, x)| cid != id && x.involves(&p.to)) {
+        return Err(err(StatusCode::CONFLICT, "busy"));
+    }
+    let video = c.video;
+    let with: Vec<String> = joined.into_iter().filter(|u| *u != a.user).collect();
+    let c = st.calls.get_mut(id).expect("checked above");
+    c.added.retain(|x| x.user != p.to);
+    c.added.push(Added { user: p.to.clone(), by: a.user.clone(), state: "ringing".into() });
+    st.user(&p.to).history.retain(|e| e.id != id);
+    let entry = Entry {
+        id: id.into(),
+        peer: a.user.clone(),
+        direction: "in".into(),
+        video,
+        started: now(),
+        answered: None,
+        ended: None,
+        status: "ringing".into(),
+        with: with.clone(),
+    };
+    st.add_history(&p.to, entry);
+    let (name, avatar) = st.profile(&a.user);
+    let with = people(&mut st, &with);
+    let call = json!({"id": id, "from": a.user, "name": name, "avatar": avatar, "video": video, "with": with});
+    st.emit(&p.to, &json!({"type": "incoming", "call": call}));
+    members(&mut st, id);
+    let targets = push_targets(&mut st, &p.to, None);
+    let ring = st.ring_timeout;
+    drop(st);
+    log::info!("Calls: {} added {} to a call", a.user, p.to);
+    push::send(targets, incoming_push_data(id, &a.user, &name, avatar, video), Some(format!("{}s", ring.as_secs())));
+    tokio::spawn(ring_added(id.to_owned(), p.to, ring));
+    no_content()
+}
+
+async fn ring_added(id: String, user: String, ring: Duration) {
+    tokio::time::sleep(ring).await;
+    let st = lock();
+    if st.calls.get(&id).is_some_and(|c| c.ringing_added().any(|a| a.user == user)) {
+        not_joining(st, &id, &user, "missed", None);
+    }
+}
+
+/// Someone added who didn't join (`declined` or `missed`): their phones stop ringing, the
+/// others are told, and a call left with one person and nobody ringing ends.
+fn not_joining(mut st: MutexGuard<'_, State>, id: &str, user: &str, status: &str, by: Option<&str>) {
+    let c = st.calls.get_mut(id).expect("checked by the caller");
+    if let Some(a) = c.added.iter_mut().find(|a| a.user == user) {
+        a.state = status.into();
+    }
+    let alone = c.joined().len() < 2 && c.ringing_added().next().is_none();
+    let t = now();
+    st.update_history(user, id, |e| {
+        e.status = status.into();
+        e.ended = Some(t);
+    });
+    st.emit(user, &json!({"type": status, "id": id}));
+    let targets = push_targets(&mut st, user, by);
+    if alone {
+        finish(st, id, "completed", "ended", None);
+    } else {
+        members(&mut st, id);
+        drop(st);
+    }
+    push::send(targets, json!({"type": "cancelled", "id": id}), None);
+}
+
+/// Someone added joins: their pass to the call's group; everyone's history names them.
+fn accept_added(mut st: MutexGuard<'_, State>, id: &str, a: &Auth) -> ApiResult {
+    let group = st.calls[id].group.clone();
+    let token = make_token(&group, &a.user)?;
+    let t = now();
+    let c = st.calls.get_mut(id).expect("checked by the caller");
+    c.tokens.push(token.clone());
+    if let Some(x) = c.added.iter_mut().find(|x| x.user == a.user) {
+        x.state = "joined".into();
+    }
+    let others: Vec<String> = c.joined().into_iter().filter(|u| *u != a.user).collect();
+    st.update_history(&a.user, id, |e| {
+        e.status = "active".into();
+        e.answered = Some(t);
+        e.with = others.iter().filter(|u| **u != e.peer).cloned().collect();
+    });
+    for u in &others {
+        st.update_history(u, id, |e| {
+            if e.peer != a.user && !e.with.contains(&a.user) {
+                e.with.push(a.user.clone());
+            }
+        });
+    }
+    st.emit(&a.user, &json!({"type": "answered-elsewhere", "id": id}));
+    let targets = push_targets(&mut st, &a.user, Some(&a.session));
+    members(&mut st, id);
+    drop(st);
+    push::send(targets, json!({"type": "cancelled", "id": id}), None);
+    ok(json!({"id": id, "group": group, "token": token}))
 }
 
 fn accept(mut st: MutexGuard<'_, State>, id: &str, a: &Auth) -> ApiResult {
@@ -921,16 +1142,24 @@ static NEXT_CONN: AtomicU64 = AtomicU64::new(1);
 fn connect(a: &Auth, tx: tokio::sync::mpsc::UnboundedSender<Option<String>>) -> u64 {
     let id = NEXT_CONN.fetch_add(1, Ordering::Relaxed);
     let mut st = lock();
-    let ringing: Vec<(String, String, bool)> = st
+    let ringing: Vec<(String, String, bool, Vec<String>)> = st
         .calls
         .iter()
-        .filter(|(_, c)| c.callee == a.user && c.answered.is_none())
-        .map(|(cid, c)| (cid.clone(), c.caller.clone(), c.video))
+        .filter_map(|(cid, c)| {
+            if c.callee == a.user && c.answered.is_none() {
+                return Some((cid.clone(), c.caller.clone(), c.video, vec![]));
+            }
+            let x = c.ringing_added().find(|x| x.user == a.user)?;
+            Some((cid.clone(), x.by.clone(), c.video, c.joined().into_iter().filter(|u| *u != x.by).collect()))
+        })
         .collect();
-    for (cid, caller, video) in ringing {
+    for (cid, caller, video, with) in ringing {
         let (name, avatar) = st.profile(&caller);
-        let ev = json!({"type": "incoming", "call": {"id": cid, "from": caller, "name": name, "avatar": avatar, "video": video}});
-        let _ = tx.send(Some(ev.to_string()));
+        let mut call = json!({"id": cid, "from": caller, "name": name, "avatar": avatar, "video": video});
+        if !with.is_empty() {
+            call["with"] = people(&mut st, &with);
+        }
+        let _ = tx.send(Some(json!({"type": "incoming", "call": call}).to_string()));
     }
     let first = !st.conns.contains_key(&a.user);
     st.conns.entry(a.user.clone()).or_default().push(Conn { id, session: a.session.clone(), tx });
