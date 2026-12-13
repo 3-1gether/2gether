@@ -1,0 +1,18 @@
+/target/
+
+# Tooling on this machine
+/.claude/
+/.symposium/
+
+# Secrets and signing (android/.gitignore also keeps out google-services.json,
+# local.properties and build output)
+*.jks
+*.keystore
+*.p12
+*.pem
+*.key
+.env
+.env.*
+*service-account*.json
+*.apk
+*.aab

@@ -1,0 +1,243 @@
+//! Firebase Cloud Messaging, HTTP v1 API: data-only messages, authorised with an OAuth 2
+//! access token obtained with an RS256 JWT signed by the service-account key.
+//!
+//! Messages go through one worker thread: sending never blocks the async runtime or a
+//! call, and the messages about one call keep their order (`incoming` before `cancelled`).
+
+use std::path::PathBuf;
+use std::sync::{Mutex, OnceLock, RwLock, mpsc};
+use std::time::{Duration, Instant, SystemTime};
+
+use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use rsa::pkcs8::DecodePrivateKey;
+use rsa::signature::{SignatureEncoding, Signer};
+use serde::Deserialize;
+use serde_json::{Value, json};
+
+/// Where to send; the environment overrides them (tests against a local mock).
+pub struct Endpoints {
+    /// `TWOGETHER_FCM_URL`, default `https://fcm.googleapis.com`.
+    pub fcm: String,
+    /// `TWOGETHER_FCM_TOKEN_URL`, default: the key file's `token_uri`.
+    pub token: Option<String>,
+}
+
+pub static ENDPOINTS: RwLock<Endpoints> = RwLock::new(Endpoints { fcm: String::new(), token: None });
+
+pub fn init() {
+    *ENDPOINTS.write().unwrap() = Endpoints {
+        fcm: std::env::var("TWOGETHER_FCM_URL").unwrap_or_else(|_| "https://fcm.googleapis.com".into()),
+        token: std::env::var("TWOGETHER_FCM_TOKEN_URL").ok(),
+    };
+}
+
+#[derive(Deserialize)]
+struct KeyFile {
+    project_id: String,
+    client_email: String,
+    private_key: String,
+    #[serde(default)]
+    token_uri: String,
+}
+
+struct Key {
+    file: PathBuf,
+    mtime: SystemTime,
+    project_id: String,
+    client_email: String,
+    token_uri: String,
+    signer: rsa::pkcs1v15::SigningKey<sha2::Sha256>,
+    access: Option<(String, Instant)>,
+}
+
+static KEY: Mutex<Option<Key>> = Mutex::new(None);
+
+fn key_path() -> Option<PathBuf> {
+    super::settings().fcm.map(|f| super::data_dir().join(f))
+}
+
+/// Runs `f` on the service-account key, reloaded when its file changes.
+fn with_key<T>(f: impl FnOnce(&mut Key) -> T) -> Result<T, String> {
+    let file = key_path().ok_or("push is not configured")?;
+    let mtime = std::fs::metadata(&file).and_then(|m| m.modified()).map_err(|e| format!("{}: {e}", file.display()))?;
+    let mut key = KEY.lock().unwrap();
+    if !key.as_ref().is_some_and(|k| k.file == file && k.mtime == mtime) {
+        let data = std::fs::read(&file).map_err(|e| e.to_string())?;
+        let k: KeyFile = serde_json::from_slice(&data).map_err(|e| format!("{}: {e}", file.display()))?;
+        let pk = rsa::PrivateKey::from_pkcs8_pem(&k.private_key).map_err(|e| format!("{}: private_key: {e}", file.display()))?;
+        *key = Some(Key {
+            file,
+            mtime,
+            project_id: k.project_id,
+            client_email: k.client_email,
+            token_uri: if k.token_uri.is_empty() { "https://oauth2.googleapis.com/token".into() } else { k.token_uri },
+            signer: rsa::pkcs1v15::SigningKey::new(pk),
+            access: None,
+        });
+    }
+    Ok(f(key.as_mut().expect("set above")))
+}
+
+/// Whether a usable key is configured.
+pub fn configured() -> bool {
+    with_key(|_| ()).inspect_err(|e| if key_path().is_some() { log::info!("FCM: {e}") }).is_ok()
+}
+
+fn jwt(k: &Key, aud: &str) -> String {
+    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_secs();
+    let claims = json!({
+        "iss": k.client_email,
+        "scope": "https://www.googleapis.com/auth/firebase.messaging",
+        "aud": aud,
+        "iat": now,
+        "exp": now + 3600,
+    });
+    let input = format!("{}.{}", URL_SAFE_NO_PAD.encode(br#"{"alg":"RS256","typ":"JWT"}"#), URL_SAFE_NO_PAD.encode(claims.to_string()));
+    let sig = k.signer.sign(input.as_bytes());
+    format!("{input}.{}", URL_SAFE_NO_PAD.encode(sig.to_bytes()))
+}
+
+/// A cached access token, or a new one; and the project id.
+fn access_token(agent: &ureq::Agent) -> Result<(String, String), String> {
+    let token_url = ENDPOINTS.read().unwrap().token.clone();
+    let (cached, assertion, url, project) = with_key(|k| {
+        let url = token_url.unwrap_or_else(|| k.token_uri.clone());
+        let cached = k.access.as_ref().filter(|(_, exp)| *exp > Instant::now() + Duration::from_secs(60)).map(|(t, _)| t.clone());
+        let assertion = if cached.is_none() { jwt(k, &url) } else { String::new() };
+        (cached, assertion, url, k.project_id.clone())
+    })?;
+    if let Some(t) = cached {
+        return Ok((t, project));
+    }
+    let body: String = url::form_urlencoded::Serializer::new(String::new())
+        .append_pair("grant_type", "urn:ietf:params:oauth:grant-type:jwt-bearer")
+        .append_pair("assertion", &assertion)
+        .finish();
+    let mut res = agent
+        .post(&url)
+        .header("Content-Type", "application/x-www-form-urlencoded")
+        .send(body)
+        .map_err(|e| format!("token: {e}"))?;
+    let text = res.body_mut().read_to_string().map_err(|e| format!("token: {e}"))?;
+    if !res.status().is_success() {
+        return Err(format!("token: {} {text}", res.status()));
+    }
+    #[derive(Deserialize)]
+    struct Access {
+        access_token: String,
+        #[serde(default)]
+        expires_in: u64,
+    }
+    let a: Access = serde_json::from_str(&text).map_err(|e| format!("token: {e}"))?;
+    let exp = Instant::now() + Duration::from_secs(a.expires_in.max(60));
+    let _ = with_key(|k| k.access = Some((a.access_token.clone(), exp)));
+    Ok((a.access_token, project))
+}
+
+/// A device: its user, FCM token, and the server URL it registered through.
+pub struct Target {
+    pub user: String,
+    pub token: String,
+    pub server: String,
+}
+
+struct Job {
+    targets: Vec<Target>,
+    data: Value,
+    ttl: Option<String>,
+}
+
+/// Queues a data message (all values strings) to the given devices.
+/// Why FCM will never deliver to a token again, from its error reply: the app was
+/// uninstalled (`UNREGISTERED`), or the token is of another Firebase project
+/// (`SENDER_ID_MISMATCH`, e.g. from before the server's key changed).
+fn dead_token(reply: &Value) -> Option<String> {
+    let codes = reply["error"]["details"].as_array().into_iter().flatten().filter_map(|d| d["errorCode"].as_str());
+    codes.into_iter().find(|c| matches!(*c, "UNREGISTERED" | "SENDER_ID_MISMATCH")).map(str::to_owned)
+}
+
+pub fn send(targets: Vec<Target>, data: Value, ttl: Option<String>) {
+    static TX: OnceLock<Mutex<mpsc::Sender<Job>>> = OnceLock::new();
+    if targets.is_empty() || key_path().is_none() {
+        return;
+    }
+    let tx = TX.get_or_init(|| {
+        let (tx, rx) = mpsc::channel::<Job>();
+        std::thread::spawn(move || {
+            let agent: ureq::Agent =
+                ureq::Agent::config_builder().http_status_as_error(false).timeout_global(Some(Duration::from_secs(15))).build().into();
+            for job in rx {
+                deliver(&agent, job);
+            }
+        });
+        Mutex::new(tx)
+    });
+    let _ = tx.lock().unwrap().send(Job { targets, data, ttl });
+}
+
+fn deliver(agent: &ureq::Agent, job: Job) {
+    let (access, project) = match access_token(agent) {
+        Ok(t) => t,
+        Err(e) => {
+            log::info!("FCM: {e}");
+            return;
+        }
+    };
+    let url = format!("{}/v1/projects/{project}/messages:send", ENDPOINTS.read().unwrap().fcm.trim_end_matches('/'));
+    for Target { user, token, server } in job.targets {
+        let mut android = json!({"priority": "high"});
+        if let Some(ttl) = &job.ttl {
+            android["ttl"] = json!(ttl);
+        }
+        let mut data = job.data.clone();
+        if data["type"] == "incoming" {
+            data["server"] = json!(server);
+        }
+        let body = json!({"message": {"token": token, "data": data, "android": android}});
+        let res = agent
+            .post(&url)
+            .header("Authorization", &format!("Bearer {access}"))
+            .header("Content-Type", "application/json")
+            .send(body.to_string());
+        let mut res = match res {
+            Ok(r) => r,
+            Err(e) => {
+                log::info!("FCM: {e}");
+                continue;
+            }
+        };
+        if res.status().is_success() {
+            continue;
+        }
+        let text = res.body_mut().read_to_string().unwrap_or_default();
+        let v: Value = serde_json::from_str(&text).unwrap_or_default();
+        if let Some(why) = dead_token(&v) {
+            log::info!("FCM: dropping a token of {user} ({why})");
+            super::drop_push_token(&user, &token);
+        } else {
+            log::info!("FCM: {} {text}", res.status());
+            if res.status() == 401 {
+                let _ = with_key(|k| k.access = None);
+            }
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use serde_json::json;
+
+    #[test]
+    fn dead_tokens() {
+        let reply = |status: &str, code: &str| {
+            let details = json!([{"@type": "type.googleapis.com/google.firebase.fcm.v1.FcmError", "errorCode": code}]);
+            json!({"error": {"code": 403, "status": status, "details": details}})
+        };
+        assert_eq!(super::dead_token(&reply("NOT_FOUND", "UNREGISTERED")).as_deref(), Some("UNREGISTERED"));
+        assert_eq!(super::dead_token(&reply("PERMISSION_DENIED", "SENDER_ID_MISMATCH")).as_deref(), Some("SENDER_ID_MISMATCH"));
+        assert_eq!(super::dead_token(&reply("UNAVAILABLE", "UNAVAILABLE")), None, "try again later");
+        assert_eq!(super::dead_token(&reply("INVALID_ARGUMENT", "INVALID_ARGUMENT")), None);
+        assert_eq!(super::dead_token(&json!({"error": {"code": 500}})), None);
+    }
+}

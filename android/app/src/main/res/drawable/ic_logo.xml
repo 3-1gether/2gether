@@ -1,0 +1,18 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The logo as on the web (favicon.svg): rounded square, two people. -->
+<layer-list xmlns:android="http://schemas.android.com/apk/res/android">
+    <item android:width="72dp" android:height="72dp">
+        <shape>
+            <corners android:radius="20dp" />
+            <gradient android:angle="315" android:startColor="#5B7CFF" android:endColor="#A35CFF" />
+        </shape>
+    </item>
+    <item android:width="72dp" android:height="72dp">
+        <vector android:width="72dp" android:height="72dp" android:viewportWidth="32" android:viewportHeight="32">
+            <path android:fillColor="#FFFFFF" android:pathData="M7.9,11.5a3.6,3.6 0,1 0,7.2 0a3.6,3.6 0,1 0,-7.2 0z" />
+            <path android:fillColor="#FFFFFF" android:pathData="M4.8,24.5a6.7,6.7 0,0 1,13.4 0z" />
+            <path android:fillColor="#FFFFFF" android:fillAlpha="0.7" android:pathData="M16.9,11.5a3.6,3.6 0,1 0,7.2 0a3.6,3.6 0,1 0,-7.2 0z" />
+            <path android:fillColor="#FFFFFF" android:fillAlpha="0.7" android:pathData="M13.8,24.5a6.7,6.7 0,0 1,13.4 0z" />
+        </vector>
+    </item>
+</layer-list>

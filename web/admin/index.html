@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="en" dir="ltr">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0b0d12">
+<meta name="robots" content="noindex">
+<script src="/theme.js"></script>
+<title>Back office · 2gether</title>
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<link rel="stylesheet" href="/common.css">
+<link rel="stylesheet" href="/calls.css">
+<link rel="stylesheet" href="/admin/admin.css">
+<script src="/admin/admin.js" defer></script>
+</head>
+<body>
+
+<section id="in-app" class="auth" hidden>
+  <span class="brand"><img class="logo" src="/favicon.svg" alt="" width="26" height="26">2gether</span>
+  <div class="card form-card">
+    <h1>Back office</h1>
+    <p class="muted">The back office opens only in a web browser.</p>
+  </div>
+</section>
+
+<section id="auth" class="auth" hidden>
+  <span class="brand"><img class="logo" src="/favicon.svg" alt="" width="26" height="26">2gether</span>
+  <form id="auth-form" class="card form-card">
+    <h1>Back office</h1>
+    <div class="field">
+      <label for="auth-username">Username</label>
+      <input id="auth-username" autocomplete="username" autocapitalize="none" spellcheck="false" required>
+    </div>
+    <div class="field">
+      <label for="auth-password">Password</label>
+      <input id="auth-password" type="password" autocomplete="current-password" required>
+    </div>
+    <p id="auth-error" class="error" role="alert"></p>
+    <button type="submit" class="btn primary">Sign in</button>
+  </form>
+</section>
+
+<main id="office" class="office" hidden>
+  <header class="topbar">
+    <span class="brand"><img class="logo" src="/favicon.svg" alt="" width="26" height="26">2gether</span>
+    <span class="pill">Back office</span>
+    <span class="spacer"></span>
+    <span id="office-user" class="muted"></span>
+    <button id="signout" class="btn ghost small" type="button">Sign out</button>
+  </header>
+
+  <section class="office-section" aria-labelledby="live-title">
+    <h2 id="live-title">Calls now</h2>
+    <ul id="live" class="list"></ul>
+    <p id="live-empty" class="empty muted">No calls right now.</p>
+  </section>
+
+  <section class="office-section" aria-labelledby="accounts-title">
+    <div class="section-head">
+      <h2 id="accounts-title">Accounts</h2>
+      <button id="add-button" class="btn primary small" type="button">Add account</button>
+    </div>
+    <ul id="accounts" class="list"></ul>
+  </section>
+</main>
+
+<div id="toast" class="toast" role="status" hidden></div>
+
+<dialog id="add-dialog" class="dialog" aria-labelledby="add-title">
+  <form id="add-form" class="dialog-form" method="dialog">
+    <h2 id="add-title">Add account</h2>
+    <div class="field"><label for="add-username">Username</label><input id="add-username" autocapitalize="none" spellcheck="false" autocomplete="off" required></div>
+    <div class="field"><label for="add-name">Name (optional)</label><input id="add-name" maxlength="64" autocomplete="off"></div>
+    <p id="add-error" class="error" role="alert"></p>
+    <div class="dialog-actions">
+      <button type="button" class="btn ghost" data-close>Cancel</button>
+      <button type="submit" class="btn primary">Add</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="link-dialog" class="dialog" aria-labelledby="link-title">
+  <form class="dialog-form" method="dialog">
+    <h2 id="link-title">Invite link</h2>
+    <p id="link-text" class="muted"></p>
+    <input id="link-url" readonly dir="ltr" aria-labelledby="link-title">
+    <div class="dialog-actions">
+      <button id="link-share" type="button" class="btn ghost" hidden>Share</button>
+      <button id="link-copy" type="button" class="btn ghost">Copy</button>
+      <button type="submit" class="btn primary">Done</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="account-dialog" class="dialog" aria-labelledby="account-name">
+  <form class="dialog-form" method="dialog">
+    <div class="account-head">
+      <span id="account-avatar" class="avatar" aria-hidden="true"></span>
+      <div class="row-main">
+        <h2 id="account-name"></h2>
+        <span id="account-status" class="muted"></span>
+      </div>
+    </div>
+    <div class="settings-card">
+      <button id="account-invite" type="button" class="settings-row"></button>
+      <button id="account-rename" type="button" class="settings-row">Rename</button>
+      <button id="account-role" type="button" class="settings-row"></button>
+      <button id="account-delete" type="button" class="settings-row danger">Delete account</button>
+    </div>
+    <div class="dialog-actions"><button type="submit" class="btn ghost">Close</button></div>
+  </form>
+</dialog>
+
+<dialog id="rename-dialog" class="dialog" aria-labelledby="rename-title">
+  <form id="rename-form" class="dialog-form" method="dialog">
+    <h2 id="rename-title">Rename</h2>
+    <div class="field"><label for="rename-input">Name</label><input id="rename-input" maxlength="64" autocomplete="off"></div>
+    <p id="rename-error" class="error" role="alert"></p>
+    <div class="dialog-actions">
+      <button type="button" class="btn ghost" data-close>Cancel</button>
+      <button type="submit" class="btn primary">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="confirm-dialog" class="dialog" aria-labelledby="confirm-text">
+  <form class="dialog-form" method="dialog">
+    <p id="confirm-text"></p>
+    <div class="dialog-actions">
+      <button type="button" class="btn ghost" data-close>Cancel</button>
+      <button id="confirm-ok" type="button" class="btn danger"></button>
+    </div>
+  </form>
+</dialog>
+
+</body>
+</html>

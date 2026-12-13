@@ -1,0 +1,6 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Plain http is allowed for servers on a LAN; browsers only give camera and microphone to
+     https pages (or localhost), so use https for anything real. -->
+<network-security-config>
+    <base-config cleartextTrafficPermitted="true" />
+</network-security-config>

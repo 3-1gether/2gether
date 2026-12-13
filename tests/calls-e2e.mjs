@@ -1,0 +1,795 @@
+// Browser end-to-end test for one-to-one calls (web/calls.html, docs/calls-api.md):
+// registration, contacts, presence, video and voice calls with media flowing both
+// ways, decline, cancel, missed, busy, history, deep links, the Android bridge and
+// the phone layout.  Same approach as ui-e2e.mjs: headless Chromium over CDP with a
+// fake camera, one browser context per user, no npm dependencies (Node >= 22).
+//
+// The server must have writable groups (accounts are users of the calls group) and a
+// short ring timeout, e.g. with a fresh data directory D:
+//   D/data/config.json: {"writableGroups": true}
+//   TWOGETHER_RING_TIMEOUT_SECS=8 twogether -insecure -http 127.0.0.1:8530 -data D/data -groups D/groups -turn ""
+// (the calls group, groups/calls.json, is created at startup).
+//
+// Run:  BASE_URL=http://127.0.0.1:8530 DATA_DIR=D/data node tests/calls-e2e.mjs
+// Env:  BASE_URL and DATA_DIR (required; data/calls.json is rewritten to switch
+//       registration on and off), RING_TIMEOUT=8 (the server's), CHROMIUM=/usr/bin/chromium,
+//       HEADFUL=1 to watch, SCREENSHOTS=<dir> to save screenshots.
+//
+// Side effects: accounts alice-<run>, bob-<run> and carol-<run> are created.
+
+import { spawn } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const BASE = (process.env.BASE_URL || '').replace(/\/$/, '');
+const DATA_DIR = process.env.DATA_DIR || '';
+if (!BASE || !DATA_DIR) {
+  console.error('Set BASE_URL and DATA_DIR, e.g. BASE_URL=http://127.0.0.1:8530 DATA_DIR=/tmp/x/data');
+  process.exit(2);
+}
+const RING_TIMEOUT = Number(process.env.RING_TIMEOUT || 8);
+const SHOTS = process.env.SCREENSHOTS || '';
+const RUN = Math.random().toString(36).slice(2, 7);
+const [ALICE, BOB, CAROL] = ['alice', 'bob', 'carol'].map((n) => `${n}-${RUN}`);
+const PASSWORD = 'correct horse';
+const APP = `${BASE}/calls/`;
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+const setRegistration = (on) => writeFileSync(join(DATA_DIR, 'calls.json'), JSON.stringify({ registration: on }));
+
+// ---------- browser ----------
+
+const profile = mkdtempSync(join(tmpdir(), 'twogether-calls-'));
+const chrome = spawn(process.env.CHROMIUM || '/usr/bin/chromium', [
+  ...(process.env.HEADFUL ? [] : ['--headless=new']),
+  '--use-fake-device-for-media-stream',
+  '--use-fake-ui-for-media-stream',
+  '--autoplay-policy=no-user-gesture-required',
+  '--remote-debugging-port=0',
+  `--user-data-dir=${profile}`,
+  '--no-first-run',
+  '--no-default-browser-check',
+  '--disable-background-timer-throttling',
+  '--disable-renderer-backgrounding',
+  '--disable-backgrounding-occluded-windows',
+  '--window-size=1280,800',
+  'about:blank',
+], { stdio: ['ignore', 'ignore', 'pipe'] });
+
+const browserWs = await new Promise((resolve, reject) => {
+  let buf = '';
+  const t = setTimeout(() => reject(new Error('Chromium did not start')), 20000);
+  chrome.stderr.on('data', (d) => {
+    buf += d;
+    const m = buf.match(/DevTools listening on (ws:\/\/\S+)/);
+    if (m) { clearTimeout(t); resolve(m[1]); }
+  });
+  chrome.on('exit', (code) => reject(new Error(`Chromium exited (${code})`)));
+});
+
+function connect(url) {
+  const ws = new WebSocket(url);
+  let id = 0;
+  const pending = new Map();
+  const listeners = [];
+  ws.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); }
+    else if (m.method) for (const l of listeners) l(m);
+  };
+  const call = (method, params = {}) => new Promise((res, rej) => {
+    const i = ++id;
+    pending.set(i, (m) => (m.error ? rej(new Error(`${method}: ${m.error.message}`)) : res(m.result)));
+    ws.send(JSON.stringify({ id: i, method, params }));
+  });
+  const opened = new Promise((r, j) => { ws.onopen = r; ws.onerror = () => j(new Error('CDP connect failed')); });
+  return { ws, call, on: (f) => listeners.push(f), opened };
+}
+
+const browser = connect(browserWs);
+await browser.opened;
+const tabs = [];
+
+// A tab in its own browser context (own localStorage: another phone).  With
+// bridge=true, a fake Android bridge records what the page tells the app.
+async function tab(name, { bridge = false } = {}) {
+  const { browserContextId } = await browser.call('Target.createBrowserContext', {});
+  const { targetId } = await browser.call('Target.createTarget', { url: 'about:blank', newWindow: true, browserContextId });
+  const page = connect(`ws://${new URL(browserWs).host}/devtools/page/${targetId}`);
+  await page.opened;
+  const logs = [];
+  page.on((m) => {
+    if (m.method === 'Runtime.consoleAPICalled' && ['error', 'warning'].includes(m.params.type))
+      logs.push(`${m.params.type}: ` + m.params.args.map((a) => a.value ?? a.description).join(' '));
+    if (m.method === 'Runtime.exceptionThrown')
+      logs.push('EXCEPTION ' + (m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text));
+  });
+  await page.call('Runtime.enable');
+  await page.call('Page.enable');
+  await page.call('Emulation.setFocusEmulationEnabled', { enabled: true });
+  // Every WebSocket address the page opens, to check that no session is ever in one.
+  await page.call('Page.addScriptToEvaluateOnNewDocument', {
+    source: `window.wsUrls = []; { const W = WebSocket; window.WebSocket = class extends W { constructor(u, p) { super(u, p); wsUrls.push(String(u)); } }; }`,
+  });
+  if (bridge)
+    await page.call('Page.addScriptToEvaluateOnNewDocument', {
+      source: `window.bridgeCalls = []; window.TwogetherNative = {
+        registerPush: (server, session) => bridgeCalls.push(['registerPush', server, session]),
+        unregisterPush: () => {
+          // like the app, which DELETEs its push token with the session (synchronously)
+          const x = new XMLHttpRequest();
+          x.open('GET', '/calls-api/v1/me', false);
+          x.setRequestHeader('Authorization', 'Bearer ' + localStorage.getItem('twogether-calls-session'));
+          x.send();
+          bridgeCalls.push(['unregisterPush', x.status]);
+        },
+        callState: (s, video) => bridgeCalls.push(['callState', s, video]),
+        setTheme: (t) => bridgeCalls.push(['setTheme', t]),
+        signedOut: () => bridgeCalls.push(['signedOut']),
+      };`,
+    });
+  const ev = async (expression, userGesture = false) => {
+    const r = await page.call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture });
+    if (r.exceptionDetails) throw new Error(`${name}: ${r.exceptionDetails.exception?.description || r.exceptionDetails.text}`);
+    return r.result?.value;
+  };
+  const t = {
+    name, page, ev, logs,
+    async goto(url) {
+      const loaded = new Promise((r) => { const f = (m) => { if (m.method === 'Page.loadEventFired') r(); }; page.on(f); });
+      await page.call('Page.navigate', { url });
+      await Promise.race([loaded, sleep(10000)]);
+    },
+    async waitFor(expr, label, timeout = 15000) {
+      const end = Date.now() + timeout;
+      let last;
+      while (Date.now() < end) {
+        try { last = await ev(expr); if (last) return last; } catch (e) { last = e.message; }
+        await sleep(200);
+      }
+      throw new Error(`${name}: timed out waiting for ${label} (last: ${JSON.stringify(last)})`);
+    },
+    click: (sel) => ev(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) throw new Error('no ' + ${JSON.stringify(sel)}); e.click(); return true; })()`, true),
+    fill: (sel, v) => ev(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); e.value = ${JSON.stringify(v)}; e.dispatchEvent(new Event('input', {bubbles: true})); return true; })()`),
+    async shot(file) {
+      if (!SHOTS) return;
+      const { data } = await page.call('Page.captureScreenshot', { format: 'png' });
+      writeFileSync(join(SHOTS, `${file}.png`), Buffer.from(data, 'base64'));
+    },
+    phone: () => page.call('Emulation.setDeviceMetricsOverride', { width: 390, height: 800, deviceScaleFactor: 2, mobile: true }),
+    close: () => browser.call('Target.closeTarget', { targetId }),
+  };
+  tabs.push(t);
+  return t;
+}
+
+// ---------- page helpers ----------
+
+const visible = (sel) => `(() => { const e = document.querySelector(${JSON.stringify(sel)}); return !!e && !e.closest('[hidden]') && e.getClientRects().length > 0; })()`;
+const text = (sel) => `(document.querySelector(${JSON.stringify(sel)})?.textContent ?? '')`;
+const contactRow = (name) => `[...document.querySelectorAll('#contacts .row')].find((r) => r.dataset.username === ${JSON.stringify(name)})`;
+const contactButton = (name, cls) => `${contactRow(name)}.querySelector('.${cls}')`;
+const inCall = `(typeof current !== 'undefined' && current && current.state === 'active' && ${visible('#call')})`;
+const idle = `(!current && document.getElementById('call').hidden && document.getElementById('incoming').hidden)`;
+const ringingFrom = (name) => `(${visible('#incoming')} && ${text('#incoming-name')} === ${JSON.stringify(name)})`;
+const toast = (s) => `(${visible('#toast')} && ${text('#toast')}.includes(${JSON.stringify(s)}))`;
+// What the peer connections have received: {audio: {bytes}, video: {bytes, frames}}.
+const received = `(async () => {
+  const r = {};
+  for (const s of Object.values(sc ? sc.down : {}))
+    (await s.pc.getStats()).forEach((x) => {
+      if (x.type === 'inbound-rtp') r[x.kind] = { bytes: x.bytesReceived, frames: x.framesDecoded || 0 };
+    });
+  return r;
+})()`;
+
+async function signIn(t, user, password = PASSWORD) {
+  await t.waitFor(visible('#auth-form'), 'sign-in form');
+  await t.fill('#auth-username', user);
+  await t.fill('#auth-password', password);
+  await t.click('#auth-submit');
+  await t.waitFor(visible('#home') + ` && ${text('#settings-username')} === ${JSON.stringify(user)}`, `${user} signed in`);
+}
+
+async function addContact(t, name) {
+  await t.fill('#add-username', name);
+  await t.ev(`document.getElementById('add-form').requestSubmit(); true`, true);
+  await t.waitFor(`!!${contactRow(name)}`, `${name} in contacts`);
+}
+
+async function history(t) {
+  return t.ev(`(async () => (await api('GET', 'calls')))()`);
+}
+
+async function mediaFlows(t, kinds) {
+  let first;
+  await t.waitFor(`(async () => {
+    const r = await ${received};
+    window.__first = window.__first || r;
+    return ${JSON.stringify(kinds)}.every((k) => r[k] && r[k].bytes > 0 && (k !== 'video' || r[k].frames > 5)) && r;
+  })()`, `${kinds} received`, 20000);
+  first = await t.ev(received);
+  await sleep(1500);
+  const later = await t.ev(received);
+  for (const k of kinds)
+    if (!(later[k].bytes > first[k].bytes)) throw new Error(`${t.name}: ${k} stopped flowing ${JSON.stringify([first, later])}`);
+  if (kinds.includes('video') && !(later.video.frames > first.video.frames)) throw new Error(`${t.name}: no new video frames`);
+  return later;
+}
+
+// ---------- tests ----------
+
+const results = [];
+async function step(name, f) {
+  const t0 = Date.now();
+  try {
+    await f();
+    results.push([true, name]);
+    console.log(`ok   ${name} (${Date.now() - t0}ms)`);
+  } catch (e) {
+    results.push([false, name]);
+    console.log(`FAIL ${name}: ${e.message}`);
+    for (const t of tabs) await t.shot(`fail-${results.length}-${t.name}`).catch(() => {});
+    throw e;
+  }
+}
+
+let exitCode = 0;
+try {
+  const alice = await tab('alice');
+  const bob = await tab('bob', { bridge: true });
+  const carol = await tab('carol');
+
+  await step('registration off: sign in only', async () => {
+    setRegistration(false);
+    await alice.goto(APP);
+    await alice.waitFor(visible('#auth-form'), 'sign-in form');
+    if (await alice.ev(visible('#auth-toggle'))) throw new Error('sign-up offered with registration off');
+    const r = await fetch(`${BASE}/calls-api/v1/register`, { method: 'POST', body: JSON.stringify({ username: ALICE, password: PASSWORD }) });
+    if (r.status !== 403) throw new Error(`register answered ${r.status}`);
+    await alice.fill('#auth-username', ALICE);
+    await alice.fill('#auth-password', PASSWORD);
+    await alice.click('#auth-submit');
+    await alice.waitFor(`${text('#auth-error')}.includes('Wrong username or password')`, 'refused');
+  });
+
+  await step('registration on: two people sign up', async () => {
+    setRegistration(true);
+    for (const [t, user] of [[alice, ALICE], [bob, BOB]]) {
+      await t.goto(APP);
+      await t.waitFor(visible('#auth-toggle'), 'sign-up offered');
+      await t.click('#auth-toggle');
+      await t.waitFor(`${text('#auth-title')} === 'Create an account'`, 'sign-up form');
+      await t.fill('#auth-username', user);
+      await t.fill('#auth-password', 'short');
+      await t.click('#auth-submit');
+      await t.waitFor(`${text('#auth-error')}.includes('8 characters')`, 'short password refused');
+      await signIn(t, user);
+    }
+    const r = await fetch(`${BASE}/calls-api/v1/register`, { method: 'POST', body: JSON.stringify({ username: CAROL, password: PASSWORD }) });
+    if (r.status !== 201) throw new Error(`carol: ${r.status}`);
+    const again = await fetch(`${BASE}/calls-api/v1/register`, { method: 'POST', body: JSON.stringify({ username: BOB, password: PASSWORD }) });
+    if (again.status !== 409) throw new Error(`taken username: ${again.status}`);
+    const bridge = await bob.ev('bridgeCalls');
+    const session = await bob.ev(`localStorage.getItem('twogether-calls-session')`);
+    if (JSON.stringify(bridge) !== JSON.stringify([['registerPush', BASE, session]])) throw new Error(`bridge: ${JSON.stringify(bridge)}`);
+  });
+
+  await step('invite link: #u= fills in the username; a phone browser is offered the app', async () => {
+    await carol.goto(`${APP}#u=${encodeURIComponent(CAROL)}`);
+    await carol.waitFor(visible('#auth-form') + ` && document.getElementById('auth-username').value === ${JSON.stringify(CAROL)}`, 'username filled in');
+    if (await carol.ev('location.hash') !== '') throw new Error('the invite stays in the address');
+    if (await carol.ev(`document.activeElement.id`) !== 'auth-password') throw new Error('password not focused');
+    if (await carol.ev(visible('#open-app'))) throw new Error('app offered on a computer');
+    // As the app opens it (?u=, from an intent: URL), other parameters kept.
+    await carol.goto(`${APP}?u=${encodeURIComponent(CAROL)}&x=1`);
+    await carol.waitFor(`document.getElementById('auth-username').value === ${JSON.stringify(CAROL)} && location.search === '?x=1'`, 'username from ?u=');
+    await carol.goto(APP);
+    // Arriving while the page is open (the app opens links in the same page).
+    await carol.ev(`location.hash = '#u=' + encodeURIComponent(${JSON.stringify(BOB)}); true`);
+    await carol.waitFor(`document.getElementById('auth-username').value === ${JSON.stringify(BOB)} && location.hash === ''`, 'second invite');
+    const ua = await carol.ev('navigator.userAgent');
+    await carol.page.call('Emulation.setUserAgentOverride', { userAgent: 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Mobile Safari/537.36' });
+    await carol.goto(`${APP}#u=${encodeURIComponent(CAROL)}`);
+    await carol.waitFor(visible('#open-app'), 'app offered on Android');
+    const href = await carol.ev(`document.getElementById('open-app').getAttribute('href')`);
+    const want = `twogether://${new URL(BASE).host}/calls/#u=${encodeURIComponent(CAROL)}`;
+    if (href !== want) throw new Error(`app link ${href}, wanted ${want}`);
+    await carol.page.call('Emulation.setUserAgentOverride', { userAgent: ua });
+  });
+
+  await step('sign out, sign in again; the session survives a reload', async () => {
+    await alice.click('#settings-button');
+    await alice.click('#signout');
+    await alice.waitFor(visible('#auth-form') + ` && localStorage.getItem('twogether-calls-session') === null`, 'signed out');
+    await signIn(alice, ALICE);
+    await alice.goto(APP);
+    await alice.waitFor(visible('#home') + ` && ${text('#settings-username')} === ${JSON.stringify(ALICE)}`, 'still signed in after reload');
+    // A device signed in before the rename keeps its session under the old key name.
+    await alice.ev(`for (const k of Object.keys(localStorage)) if (k.startsWith('twogether-')) { localStorage.setItem('vchat-' + k.slice(10), localStorage.getItem(k)); localStorage.removeItem(k); } true`);
+    await alice.goto(APP);
+    await alice.waitFor(visible('#home') + ` && ${text('#settings-username')} === ${JSON.stringify(ALICE)} && !Object.keys(localStorage).some((k) => k.startsWith('vchat-'))`, 'old saved session moved to the new name');
+    await carol.goto(APP);
+    await signIn(carol, CAROL);
+  });
+
+  await step('contacts by exact username, with presence', async () => {
+    await alice.waitFor(`${visible('#contacts-empty')}`, 'no contacts yet');
+    await alice.fill('#add-username', `nobody-${RUN}`);
+    await alice.ev(`document.getElementById('add-form').requestSubmit(); true`, true);
+    await alice.waitFor(`${text('#add-error')}.includes('There is no user')`, 'unknown user refused');
+    await addContact(alice, BOB);
+    await alice.waitFor(`${contactRow(BOB)}.querySelector('.row-sub').textContent === 'Online' && !!${contactRow(BOB)}.querySelector('.dot.online')`, 'bob online');
+    await addContact(bob, ALICE);
+    await addContact(carol, BOB);
+    await addContact(alice, CAROL);
+    // presence follows the event socket
+    await carol.goto('about:blank');
+    await alice.waitFor(`/^Seen \\d\\d:\\d\\d/.test(${contactRow(CAROL)}.querySelector('.row-sub').textContent)`, 'carol offline');
+    await carol.goto(APP);
+    await alice.waitFor(`${contactRow(CAROL)}.querySelector('.row-sub').textContent === 'Online'`, 'carol back online');
+    const labels = await alice.ev(`[...${contactRow(BOB)}.querySelectorAll('button')].map((b) => b.getAttribute('aria-label'))`);
+    if (!labels.includes(`Video call ${BOB}`) || !labels.includes(`Voice call ${BOB}`)) throw new Error(`buttons: ${labels}`);
+  });
+
+  let videoCallId;
+  await step('video call: rings, is accepted, media flows both ways (phone layout)', async () => {
+    await alice.phone();
+    await bob.phone();
+    await alice.ev(`${contactButton(BOB, 'call-video')}.click(); true`, true);
+    await alice.waitFor(visible('#call') + ` && ${text('#call-status')} === 'Ringing…'`, 'alice ringing');
+    await alice.waitFor(`audioCtx && audioCtx.state === 'running'`, 'ringback tone playing');
+    if (!await alice.ev(`document.getElementById('call').classList.contains('preview')`)) throw new Error('no self preview while ringing');
+    await bob.waitFor(ringingFrom(ALICE) + ` && ${text('#incoming-kind')} === 'Incoming video call'`, 'bob rings');
+    const a11y = await bob.ev(`({ role: document.getElementById('incoming').getAttribute('role'), live: document.getElementById('announcer').textContent, focus: document.activeElement.id })`);
+    if (a11y.role !== 'alertdialog' || !a11y.live.includes(ALICE) || a11y.focus !== 'accept-video') throw new Error(`incoming a11y: ${JSON.stringify(a11y)}`);
+    await bob.shot('incoming-phone');
+    videoCallId = await alice.ev('current.id');
+    await bob.click('#accept-video');
+    await alice.waitFor(inCall, 'alice in call');
+    await bob.waitFor(inCall, 'bob in call');
+    // The tone player is off during the call: on a phone it would take the volume keys.
+    await alice.waitFor(`audioCtx.state === 'suspended'`, 'tone player suspended');
+    const ra = await mediaFlows(alice, ['audio', 'video']);
+    const rb = await mediaFlows(bob, ['audio', 'video']);
+    console.log(`     alice received ${JSON.stringify(ra)}, bob received ${JSON.stringify(rb)}`);
+    // Real time first: the server reports arrivals (transport-cc) for the sender's delay-based
+    // congestion control, and the camera gives up resolution before frame rate.
+    const rt = await bob.ev(`(() => { const sdp = Object.values(sc.up)[0].pc.remoteDescription.sdp; return { fb: /a=rtcp-fb:\\d+ transport-cc/.test(sdp), ext: sdp.includes('transport-wide-cc'), hint: localStream.getVideoTracks()[0].contentHint }; })()`);
+    if (!rt.fb || !rt.ext || rt.hint !== 'motion') throw new Error(`real-time settings: ${JSON.stringify(rt)}`);
+    // Calls send audio with redundancy (RED), and it decodes on the other side.
+    // (Chrome's stats name the Opus inside; the sender's first negotiated codec is what it sends.)
+    const sent = await bob.ev(`Object.values(sc.up)[0].pc.getSenders().find((x) => x.track && x.track.kind === 'audio').getParameters().codecs[0].mimeType`);
+    if (sent !== 'audio/red') throw new Error(`call audio sent as ${sent}, not audio/red`);
+    await alice.waitFor(`(async () => { for (const d of Object.values(sc.down)) { const s = await d.pc.getStats(); let ok = false; s.forEach((r) => { if (r.type === 'inbound-rtp' && r.kind === 'audio' && r.totalSamplesReceived > 48000 && r.concealedSamples < r.totalSamplesReceived / 4) ok = true; }); if (ok) return true; } return false; })()`, 'RED audio decoded');
+    await bob.waitFor(`document.getElementById('call').classList.contains('remote-video') && ${visible('#call-timer')} && /^\\d+:\\d\\d$/.test(${text('#call-timer')})`, 'remote video and a running timer');
+    // Remote video full screen, self view in a corner, controls on screen.
+    const layout = await bob.ev(`(() => {
+      const r = (id) => document.getElementById(id).getBoundingClientRect();
+      const v = r('remote-video'), l = r('local-video'), h = r('hangup');
+      return { w: innerWidth, h: innerHeight, sw: document.documentElement.scrollWidth, v: [v.width, v.height], l: [l.left, l.top, l.width], hang: [h.bottom] };
+    })()`);
+    if (layout.v[0] !== layout.w || layout.v[1] !== layout.h) throw new Error(`remote video not full screen: ${JSON.stringify(layout)}`);
+    if (!(layout.l[2] < layout.w * 0.4 && layout.l[0] > layout.w / 2 && layout.l[1] < 100)) throw new Error(`self view not in the corner: ${JSON.stringify(layout)}`);
+    if (layout.hang[0] > layout.h || layout.sw > layout.w) throw new Error(`controls off screen: ${JSON.stringify(layout)}`);
+    await bob.shot('in-call-phone');
+    // A tap on the video hides the name and buttons; another brings them back.
+    const chrome = `['.call-info', '.call-controls'].map((s) => getComputedStyle(document.querySelector(s)).visibility).join()`;
+    const tap = `document.elementFromPoint(innerWidth / 2, innerHeight / 2).click(); true`;
+    await bob.ev(tap, true);
+    await bob.waitFor(`${chrome} === 'hidden,hidden'`, 'name and buttons hidden');
+    await bob.ev(tap, true);
+    await bob.waitFor(`${chrome} === 'visible,visible'`, 'name and buttons back');
+    // The self view can be dragged; it settles in the nearest corner, above the buttons.
+    const from = await bob.ev(`(() => { const r = document.getElementById('local-video').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+    const mouse = (type, [x, y]) => bob.page.call('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 });
+    await mouse('mousePressed', from);
+    for (const p of [[200, 400], [80, 560], [60, 600]]) await mouse('mouseMoved', p);
+    await mouse('mouseReleased', [60, 600]);
+    await bob.waitFor(`(() => {
+      const v = document.getElementById('local-video'), l = v.getBoundingClientRect(), h = document.getElementById('hangup').getBoundingClientRect();
+      return v.dataset.corner === 'bl' && Math.abs(l.left - 16) < 1 && l.bottom < h.top && getComputedStyle(v).translate === 'none';
+    })()`, 'self view in the bottom left corner');
+    await bob.shot('in-call-moved-self-view');
+    const bridge = await bob.ev(`bridgeCalls.map((c) => c.join(':'))`);
+    if (!bridge.includes('callState:incall:true')) throw new Error(`bridge: ${bridge}`);
+  });
+
+  await step('in-call controls: mute, camera off, switch camera', async () => {
+    await alice.click('#mute');
+    await alice.waitFor(`document.getElementById('mute').getAttribute('aria-pressed') === 'true' && !localStream.getAudioTracks()[0].enabled`, 'muted');
+    await alice.click('#mute');
+    await alice.click('#camera');
+    await alice.waitFor(`document.getElementById('camera').getAttribute('aria-pressed') === 'true' && !localStream.getVideoTracks()[0].enabled && !${visible('#local-video')}`, 'camera off');
+    // Bob sees alice's picture, not black video, and is told her camera is off.
+    const call = (cls) => `document.getElementById('call').classList.contains('${cls}')`;
+    await bob.waitFor(`${call('peer-camera-off')} && !${call('remote-video')} && ${visible('#call-avatar')} && ${visible('#call-camera-off')} && ${text('#call-camera-off')} === 'Camera off'`, 'bob sees her picture');
+    await bob.shot('peer-camera-off-phone');
+    await alice.click('#camera');
+    await alice.waitFor(`localStream.getVideoTracks()[0].enabled && ${visible('#local-video')}`, 'camera on');
+    await bob.waitFor(`${call('remote-video')} && !${call('peer-camera-off')} && !${visible('#call-camera-off')}`, 'bob sees her video again');
+    await alice.click('#flip');
+    // One fake camera: it says so and keeps sending video.
+    await alice.waitFor(`${toast('no other camera')} || current.facing === 'environment'`, 'camera switched or explained');
+    await alice.waitFor(`localStream.getVideoTracks()[0].readyState === 'live'`, 'a live camera');
+    await mediaFlows(bob, ['video']);
+  });
+
+  await step('end: both sides leave, history says completed', async () => {
+    await alice.click('#hangup');
+    await alice.waitFor(idle, 'alice idle');
+    await bob.waitFor(idle + ` && ${toast('Call ended')}`, 'bob told');
+    for (const t of [alice, bob]) {
+      const h = (await history(t))[0];
+      if (h.id !== videoCallId || h.status !== 'completed' || !h.answered || !h.ended || !h.video) throw new Error(`${t.name}: ${JSON.stringify(h)}`);
+    }
+    const bridge = await bob.ev(`bridgeCalls.map((c) => c.join(':'))`);
+    if (bridge.at(-1) !== 'callState:idle:true') throw new Error(`bridge: ${bridge}`);
+    await alice.page.call('Emulation.clearDeviceMetricsOverride');
+  });
+
+  await step('decline', async () => {
+    await alice.ev(`${contactButton(BOB, 'call-voice')}.click(); true`, true);
+    await bob.waitFor(ringingFrom(ALICE) + ` && ${text('#incoming-kind')} === 'Incoming voice call' && !${visible('#accept-video')}`, 'bob rings (voice: no video button)');
+    await bob.click('#decline');
+    await bob.waitFor(idle, 'bob idle');
+    await alice.waitFor(idle + ` && ${toast('declined')}`, 'alice told');
+    if ((await history(alice))[0].status !== 'declined') throw new Error('history');
+  });
+
+  await step('cancel: the caller hangs up while it rings', async () => {
+    await alice.ev(`${contactButton(BOB, 'call-video')}.click(); true`, true);
+    await bob.waitFor(ringingFrom(ALICE), 'bob rings');
+    await alice.waitFor(`${text('#call-status')} === 'Ringing…' && document.getElementById('hangup').getAttribute('aria-label') === 'Cancel call'`, 'cancel button');
+    await alice.click('#hangup');
+    await alice.waitFor(idle, 'alice idle');
+    await bob.waitFor(idle, 'bob stops ringing');
+    if ((await history(bob))[0].status !== 'cancelled') throw new Error('history');
+  });
+
+  await step(`missed: nobody answers for ${RING_TIMEOUT}s`, async () => {
+    await alice.ev(`${contactButton(BOB, 'call-voice')}.click(); true`, true);
+    await bob.waitFor(ringingFrom(ALICE), 'bob rings');
+    await alice.waitFor(idle + ` && ${toast('No answer')}`, 'alice: no answer', (RING_TIMEOUT + 8) * 1000);
+    await bob.waitFor(idle, 'bob stops ringing');
+    const h = (await history(bob))[0];
+    if (h.status !== 'missed' || h.direction !== 'in') throw new Error(JSON.stringify(h));
+  });
+
+  await step('busy: a third person calls someone who is ringing', async () => {
+    await alice.ev(`${contactButton(BOB, 'call-video')}.click(); true`, true);
+    await bob.waitFor(ringingFrom(ALICE), 'bob rings');
+    await carol.ev(`${contactButton(BOB, 'call-voice')}.click(); true`, true);
+    await carol.waitFor(`${text('#call-status')}.includes('on another call')`, 'carol told bob is busy');
+    await carol.waitFor(idle, 'carol back');
+    if ((await history(carol))[0].status !== 'busy') throw new Error('carol history');
+    if (await bob.ev(`${text('#incoming-name')}`) !== ALICE) throw new Error('bob rings for someone else');
+    await alice.click('#hangup');
+    await bob.waitFor(idle, 'bob stops ringing');
+  });
+
+  await step('voice call: audio both ways, no camera', async () => {
+    await bob.ev(`${contactButton(ALICE, 'call-voice')}.click(); true`, true);
+    await alice.waitFor(ringingFrom(BOB) + ` && ${text('#incoming-kind')} === 'Incoming voice call'`, 'alice rings');
+    await alice.click('#accept-voice');
+    await alice.waitFor(inCall, 'alice in call');
+    await bob.waitFor(inCall, 'bob in call');
+    for (const t of [alice, bob]) {
+      const r = await mediaFlows(t, ['audio']);
+      if (r.video) throw new Error(`${t.name}: video in a voice call`);
+      const s = await t.ev(`({ local: localStream.getVideoTracks().length, cam: ${visible('#camera')}, avatar: ${visible('#call-avatar')}, remote: document.getElementById('call').classList.contains('remote-video') })`);
+      if (s.local || s.cam || !s.avatar || s.remote) throw new Error(`${t.name}: ${JSON.stringify(s)}`);
+    }
+    if (!(await bob.ev(`bridgeCalls.map((c) => c.join(':'))`)).includes('callState:incall:false')) throw new Error('bridge: voice call not flagged');
+    await bob.shot('voice-call-phone');
+    await bob.click('#hangup');
+    await alice.waitFor(idle, 'alice idle');
+    await bob.waitFor(idle, 'bob idle');
+    const h = (await history(alice))[0];
+    if (h.status !== 'completed' || h.video || h.direction !== 'in') throw new Error(JSON.stringify(h));
+  });
+
+  await step('history: missed calls highlighted, call back', async () => {
+    await bob.waitFor(`${visible('#missed-badge')} && Number(${text('#missed-badge')}) >= 2`, 'missed badge');
+    await bob.click('#tab-history');
+    await bob.waitFor(visible('#history') + ` && document.querySelectorAll('#history .row').length >= 6`, 'history listed');
+    const rows = await bob.ev(`[...document.querySelectorAll('#history .row')].map((r) => ({ missed: r.classList.contains('missed'), text: r.querySelector('.status').textContent, peer: r.querySelector('.row-title').textContent }))`);
+    const missed = rows.filter((r) => r.missed);
+    if (missed.length < 2 || !missed.every((r) => r.text.startsWith('Missed'))) throw new Error(JSON.stringify(rows));
+    if (!rows.some((r) => !r.missed && r.text.startsWith('Incoming video call, '))) throw new Error(`no completed call: ${JSON.stringify(rows)}`);
+    if (await bob.ev(visible('#missed-badge'))) throw new Error('badge still shown');
+    await bob.shot('history-phone');
+    await bob.ev(`document.querySelector('#history .row .call-back').click(); true`, true);
+    await alice.waitFor(ringingFrom(BOB), 'alice rings back');
+    await bob.click('#hangup');
+    await alice.waitFor(idle, 'alice stops ringing');
+    // Someone in Recent who isn't a contact can be added from there.
+    const addButton = `document.querySelector('#history [aria-label^="Add "]')`;
+    if (await bob.ev(`!!${addButton}`)) throw new Error('Add offered for a contact');
+    await bob.ev(`api('DELETE', 'contacts/' + encodeURIComponent(${JSON.stringify(ALICE)})).then(refreshContacts).then(() => true)`);
+    await bob.waitFor(`!!${addButton}`, 'Add offered once alice is no contact');
+    await bob.ev(`${addButton}.click(); true`, true);
+    await bob.waitFor(`contacts.some((c) => c.username === ${JSON.stringify(ALICE)}) && !${addButton} && ${toast('added to your contacts')}`, 'alice added from Recent');
+    await bob.click('#tab-contacts');
+  });
+
+  await step('deep links: #accept=<id> and #decline=<id>', async () => {
+    await alice.ev(`${contactButton(BOB, 'call-video')}.click(); true`, true);
+    await bob.waitFor(ringingFrom(ALICE), 'bob rings');
+    let id = await alice.ev('current.id');
+    await bob.goto('about:blank'); // a cold start, as from the app's notification
+    await bob.goto(`${APP}#accept=${id}`);
+    await bob.waitFor(inCall + ` && location.hash === ''`, 'bob accepted through the link');
+    await alice.waitFor(inCall, 'alice in call');
+    await mediaFlows(alice, ['video']);
+    await bob.click('#hangup');
+    await alice.waitFor(idle, 'alice idle');
+    await alice.ev(`${contactButton(BOB, 'call-voice')}.click(); true`, true);
+    await bob.waitFor(ringingFrom(ALICE), 'bob rings');
+    id = await alice.ev('current.id');
+    await bob.ev(`location.hash = '#decline=${id}'; true`);
+    await alice.waitFor(idle + ` && ${toast('declined')}`, 'declined through the link');
+    await bob.waitFor(idle, 'bob idle');
+  });
+
+  await step('names: set from the top bar, seen live by contacts, when ringing and in history', async () => {
+    const NAME = 'Alice in Wonderland';
+    const aliceRow = (part) => `${contactRow(ALICE)}.querySelector('.row-${part}').textContent`;
+    const saveName = async (value) => {
+      await alice.click('#settings-button');
+      await alice.waitFor(visible('#settings'), 'settings');
+      await alice.click('#name-button');
+      await alice.waitFor(visible('#name-dialog') + ` && ${text('#name-hint')}.includes(${JSON.stringify(ALICE)})`, 'name dialog');
+      await alice.fill('#name-input', value);
+      await alice.ev(`document.getElementById('name-form').requestSubmit(); true`, true);
+    };
+    await saveName(`  ${NAME} `);
+    await alice.waitFor(`!document.getElementById('name-dialog').open && ${text('#settings-name')} === ${JSON.stringify(NAME)}`, 'alice named');
+    await alice.shot('named-phone');
+    await alice.click('#settings-back');
+    await alice.waitFor(visible('#home'), 'back home');
+    // Bob has alice as a contact: he sees it at once, with her username kept visible.
+    await bob.waitFor(`${aliceRow('title')} === ${JSON.stringify(NAME + ALICE)} && ${aliceRow('username')} === ${JSON.stringify(ALICE)} && ${aliceRow('sub')} === 'Online'`, 'bob sees the name, then the username');
+    await alice.ev(`${contactButton(BOB, 'call-voice')}.click(); true`, true);
+    await bob.waitFor(ringingFrom(NAME) + ` && ${visible('#incoming-username')} && ${text('#incoming-username')} === ${JSON.stringify(ALICE)}`, 'bob rings with the name');
+    await bob.shot('incoming-named-phone');
+    await alice.click('#hangup');
+    await bob.waitFor(idle, 'bob idle');
+    await bob.click('#tab-history');
+    await bob.waitFor(`document.querySelector('#history .row .row-title')?.firstChild.textContent === ${JSON.stringify(NAME)}`, 'history shows the name');
+    await bob.click('#tab-contacts');
+    // Refused by the server: the dialog stays open and says why.
+    await saveName('x'.repeat(65));
+    await alice.waitFor(`${text('#name-error')}.includes('64 characters') && document.getElementById('name-dialog').open`, 'too long refused');
+    await alice.click('#name-cancel');
+    await alice.click('#settings-back');
+    // Empty: back to the username.
+    await saveName('');
+    await alice.waitFor(`${text('#settings-name')} === ${JSON.stringify(ALICE)}`, 'alice unnamed');
+    await alice.click('#settings-back');
+    await bob.waitFor(`${aliceRow('title')} === ${JSON.stringify(ALICE)} && ${aliceRow('sub')} === 'Online'`, 'bob sees the username again');
+  });
+
+  await step('photo: chosen in the settings, seen by contacts and when ringing, removed', async () => {
+    // A real picture file: a screenshot of the page, not square (it gets cropped).
+    const { data } = await alice.page.call('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width: 300, height: 200, scale: 1 } });
+    const file = join(profile, 'photo.png');
+    writeFileSync(file, Buffer.from(data, 'base64'));
+    const img = (sel) => `!!document.querySelector(${JSON.stringify(sel)})?.querySelector('img')?.naturalWidth`;
+    await alice.click('#settings-button');
+    await alice.waitFor(visible('#settings') + ` && !${img('#settings-avatar')} && document.getElementById('photo-remove').hidden`, 'no photo yet');
+    const { result } = await alice.page.call('Runtime.evaluate', { expression: `document.getElementById('photo-input')` });
+    await alice.page.call('DOM.setFileInputFiles', { files: [file], objectId: result.objectId });
+    await alice.waitFor(img('#settings-avatar') + ` && ${img('#me-avatar')} && ${toast('photo was changed')} && !document.getElementById('photo-remove').hidden`, 'photo set, also on the settings button');
+    const size = await alice.ev(`document.querySelector('#settings-avatar img').naturalWidth + 'x' + document.querySelector('#settings-avatar img').naturalHeight`);
+    if (size !== '256x256') throw new Error(`photo is ${size}`);
+    await alice.shot('photo-settings');
+    await alice.click('#settings-back');
+    // Bob has alice as a contact: her row updates at once; her call shows it while ringing.
+    await bob.waitFor(`!!${contactRow(ALICE)}.querySelector('.avatar img')?.naturalWidth`, 'bob sees the photo');
+    await alice.ev(`${contactButton(BOB, 'call-voice')}.click(); true`, true);
+    await bob.waitFor(ringingFrom(ALICE) + ` && ${img('#incoming-avatar')}`, 'ringing with the photo');
+    await bob.shot('incoming-photo-phone');
+    await alice.click('#hangup');
+    await bob.waitFor(idle, 'bob idle');
+    await alice.click('#settings-button');
+    await alice.click('#photo-remove');
+    await alice.waitFor(`!${img('#settings-avatar')} && !${img('#me-avatar')} && document.getElementById('me-avatar').textContent === document.getElementById('settings-name').textContent[0] && ${toast('photo was removed')}`, 'photo removed: the initial on the settings button');
+    await alice.click('#settings-back');
+    await bob.waitFor(`!${contactRow(ALICE)}.querySelector('.avatar img') && ${contactRow(ALICE)}.querySelector('.avatar').textContent === ${JSON.stringify(ALICE[0])}`, 'bob sees the initial again');
+  });
+
+  await step('settings: the theme follows the system, or light or dark as chosen', async () => {
+    const theme = 'document.documentElement.dataset.theme';
+    const system = (value) => bob.page.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value }] });
+    await system('light');
+    await bob.waitFor(`${theme} === 'light'`, 'system light');
+    await system('dark');
+    await bob.waitFor(`${theme} === 'dark'`, 'system dark');
+    await bob.click('#settings-button');
+    await bob.waitFor(visible('#settings') + ` && document.getElementById('theme-value').textContent === 'System'`, 'settings, following the system');
+    if (await bob.ev(`document.getElementById('theme-value').textContent`) !== 'System') throw new Error('theme row value');
+    await bob.click('#theme-button');
+    await bob.waitFor(visible('#theme-dialog'), 'theme menu open');
+    await bob.click('label[for=theme-light]');
+    await bob.waitFor(`!${visible('#theme-dialog')} && document.getElementById('theme-value').textContent === 'Light'`, 'menu closed, Light shown');
+    await bob.waitFor(`${theme} === 'light' && getComputedStyle(document.body).backgroundColor === 'rgb(244, 246, 251)'`, 'light chosen');
+    await sleep(400); // let the colour transitions finish before the screenshot
+    await bob.shot('settings-light-phone');
+    const themeCalls = `bridgeCalls.filter((c) => c[0] === 'setTheme').map((c) => c[1]).join()`;
+    if (await bob.ev(themeCalls) !== 'light') throw new Error(`setTheme bridge: ${await bob.ev(themeCalls)}`);
+    // Kept across reloads, whatever the system says; call screens stay dark.
+    await bob.goto(APP);
+    await bob.waitFor(`${theme} === 'light' && ${visible('#home')}`, 'still light after a reload');
+    if (await bob.ev(`getComputedStyle(document.getElementById('incoming-name')).color`) !== 'rgb(232, 235, 242)') throw new Error('the ringing screen is not dark');
+    await bob.shot('home-light-phone');
+    // The phone's back button closes the settings.
+    await bob.click('#settings-button');
+    await bob.waitFor(visible('#settings'), 'settings again');
+    await bob.ev('history.back(); true');
+    await bob.waitFor(visible('#home') + ` && location.hash === ''`, 'back closes the settings');
+    await bob.click('#settings-button');
+    await bob.click('#theme-button');
+    await bob.click('label[for=theme-system]');
+    await bob.waitFor(`${theme} === 'dark'`, 'back to the system theme');
+    // (the reload reset the recorded bridge calls)
+    if (await bob.ev(themeCalls) !== 'system') throw new Error(`setTheme bridge: ${await bob.ev(themeCalls)}`);
+    await bob.click('#settings-back');
+  });
+
+  await step("language: the device's, or Persian or English as chosen (Persian right to left)", async () => {
+    const contactsTab = `document.getElementById('tab-contacts').textContent`;
+    const ua = await bob.ev('navigator.userAgent');
+    const device = (acceptLanguage) => bob.page.call('Emulation.setUserAgentOverride', { userAgent: ua, acceptLanguage });
+    await device('fa-IR,fa');
+    await bob.goto(APP);
+    await bob.waitFor(`${visible('#home')} && document.documentElement.dir === 'rtl' && ${contactsTab} === 'مخاطبین' && document.title.startsWith('تماس‌ها')`, 'Persian, as the device');
+    // A Latin name and username stay apart, the name first (on the right).
+    const gap = await bob.ev(`(() => {
+      const saved = contacts;
+      contacts = [{username: 'ladan.a', name: 'Ladan', avatar: 0, online: false, seen: 0}];
+      renderContacts();
+      const title = document.querySelector('#contacts .row-title');
+      const r = document.createRange(); r.selectNodeContents(title.firstChild);
+      const name = r.getBoundingClientRect(), user = title.querySelector('.row-username').getBoundingClientRect();
+      contacts = saved; renderContacts();
+      return name.left - user.right;
+    })()`);
+    if (!(gap >= 4)) throw new Error(`name and username gap in Persian: ${gap}px`);
+    await bob.shot('home-persian-phone');
+    await bob.click('#settings-button');
+    await bob.waitFor(`${visible('#settings')} && document.getElementById('lang-value').textContent === 'مانند دستگاه' && document.getElementById('settings-title').textContent === 'تنظیمات'`, 'settings in Persian, following the device');
+    await bob.shot('settings-persian-phone');
+    // The call screen is mirrored too: the self view top left, the name from the right.
+    const rtlCall = await bob.ev(`(() => {
+      const c = document.getElementById('call');
+      c.hidden = false; c.className = 'call theme-dark remote-video local-video';
+      const v = document.getElementById('local-video').getBoundingClientRect(), info = document.querySelector('.call-info');
+      const name = document.getElementById('call-name'); name.textContent = 'زهرا';
+      const n = name.getBoundingClientRect();
+      return { pip: v.left, nameRight: n.right, w: innerWidth, dir: getComputedStyle(info).direction };
+    })()`);
+    await bob.shot('call-persian-phone');
+    await bob.ev(`(() => { const c = document.getElementById('call'); c.hidden = true; c.className = 'call theme-dark'; return true; })()`);
+    if (!(rtlCall.dir === 'rtl' && rtlCall.pip < 40 && rtlCall.nameRight > rtlCall.w - 40)) throw new Error(`call screen not mirrored: ${JSON.stringify(rtlCall)}`);
+    await bob.click('#lang-button');
+    await bob.waitFor(visible('#lang-dialog') + ` && document.getElementById('lang-dialog-title').textContent === 'زبان'`, 'language menu, in Persian');
+    await bob.shot('language-menu-persian-phone');
+    await bob.click('label[for=lang-en]');
+    await bob.waitFor(`document.documentElement.dir === 'ltr' && ${contactsTab} === 'Contacts' && localStorage.getItem('twogether-lang') === 'en'`, 'English chosen over the device');
+    // Reopened after the reload (and after a reload of that, as the app does when it restarts the screen): English is the one ticked.
+    for (const reload of [false, true]) {
+      if (reload) {
+        await bob.ev(`location.reload(); true`);
+        await bob.waitFor(`${visible('#home')} && ${contactsTab} === 'Contacts'`, 'reloaded');
+      }
+      await bob.click('#settings-button');
+      await bob.click('#lang-button');
+      await bob.waitFor(visible('#lang-dialog'), 'language menu');
+      const ticked = await bob.ev(`[document.querySelector('input[name=lang]:checked')?.value, document.getElementById('lang-value').textContent].join()`);
+      if (ticked !== 'en,English') throw new Error(`language menu after choosing English (reload ${reload}): ${ticked}`);
+      await bob.ev(`document.getElementById('lang-dialog').close(); document.getElementById('settings-back').click(); true`);
+    }
+    // The app restarts its screen after a language change and restores the page from history,
+    // radios and all: the menu ticks the stored choice, not the restored one.
+    await bob.ev(`addEventListener('unload', () => {}); document.getElementById('lang-fa').checked = true; true`);
+    await bob.ev(`location.href = location.pathname + '?away'; true`);
+    await bob.waitFor(`location.search === '?away' && ${visible('#home')}`, 'navigated away');
+    await bob.ev(`history.back(); true`);
+    await bob.waitFor(`location.search === '' && ${visible('#home')} && ${contactsTab} === 'Contacts'`, 'back, restored from history');
+    await bob.click('#settings-button');
+    await bob.click('#lang-button');
+    await bob.waitFor(visible('#lang-dialog'), 'language menu after restore');
+    const restored = await bob.ev(`document.querySelector('input[name=lang]:checked')?.value`);
+    if (restored !== 'en') throw new Error(`language menu after a history restore: ${restored}`);
+    await bob.ev(`document.getElementById('lang-dialog').close(); document.getElementById('settings-back').click(); true`);
+    await bob.ev(`localStorage.removeItem('twogether-lang'); true`);
+    await device('en-US,en');
+    await bob.goto(APP);
+    await bob.waitFor(`${visible('#home')} && document.documentElement.dir === 'ltr' && ${contactsTab} === 'Contacts'`, 'back to English');
+  });
+
+  await step('the other side goes offline', async () => {
+    // In the app, signing out (and only that) tells it to show its server picker, after logout.
+    if (await bob.ev(`bridgeCalls.some((c) => c[0] === 'signedOut')`)) throw new Error('signedOut before signing out');
+    await bob.click('#settings-button');
+    await bob.click('#signout');
+    await bob.waitFor(visible('#auth-form') + ` && bridgeCalls.at(-1)[0] === 'signedOut'`, 'bob signed out, the app told');
+    const bridge = await bob.ev(`bridgeCalls.map((c) => c.join(':'))`);
+    if (bridge.at(-2) !== 'unregisterPush:200') throw new Error(`unregisterPush must come before logout: ${bridge}`);
+    await alice.waitFor(`/^Seen \\d\\d:\\d\\d/.test(${contactRow(BOB)}.querySelector('.row-sub').textContent)`, 'bob offline');
+  });
+
+  await step('phone layout: no horizontal scrolling', async () => {
+    for (const [t, sel] of [[alice, '#home'], [bob, '#auth']]) {
+      await t.phone();
+      await sleep(300);
+      const r = await t.ev(`({ sw: document.documentElement.scrollWidth, w: innerWidth, shown: ${visible(sel)} })`);
+      if (r.sw > r.w || !r.shown) throw new Error(`${t.name}: ${JSON.stringify(r)}`);
+      await t.shot(`${t.name}-phone`);
+    }
+  });
+
+  await step('contacts: the most recent call first, then alphabetical (last seen and online do not matter)', async () => {
+    const order = await alice.ev(`(() => {
+      const saved = [contacts, historyEntries];
+      const at = (ms) => new Date(ms).toISOString();
+      contacts = [
+        {username: 'seen-1000', name: '', avatar: 0, online: false, seen: 1000},
+        {username: 'online', name: '', avatar: 0, online: true, seen: 100},
+        {username: 'called-5000', name: '', avatar: 0, online: false, seen: 500},
+        {username: 'b-never', name: '', avatar: 0, online: false, seen: 0},
+        {username: 'called-3000', name: '', avatar: 0, online: false, seen: 9000},
+        {username: 'a-never', name: '', avatar: 0, online: false, seen: 0},
+      ];
+      historyEntries = [
+        {id: 'x', peer: 'called-5000', started: at(5000), direction: 'out', video: false, status: 'completed'},
+        {id: 'y', peer: 'called-3000', started: at(3000), direction: 'in', video: false, status: 'missed'},
+        {id: 'z', peer: 'called-3000', started: at(1000), direction: 'out', video: true, status: 'completed'},
+      ];
+      renderContacts();
+      const o = [...document.querySelectorAll('#contacts .row')].map((r) => r.dataset.username);
+      [contacts, historyEntries] = saved;
+      renderContacts();
+      return o.join();
+    })()`);
+    const never = await alice.ev(`[...document.querySelectorAll('#contacts .row')].length`) && await alice.ev(`(() => { const saved = contacts; contacts = [{username: 'x', name: '', avatar: 0, online: false, seen: 0}]; renderContacts(); const s = document.querySelector('#contacts .row-sub').textContent; contacts = saved; renderContacts(); return s; })()`);
+    if (order !== 'called-5000,called-3000,a-never,b-never,online,seen-1000' || never !== 'Never seen') throw new Error(`contacts order: ${order}; ${never}`);
+  });
+
+  await step('event socket: the session goes inside it, never in its address', async () => {
+    const urls = await alice.ev('wsUrls');
+    if (!urls.some((u) => u.endsWith('/calls-api/v1/events')) || urls.some((u) => /session=/.test(u))) throw new Error(`event socket URLs: ${urls}`);
+    // A page from before still connects with ?session=; a wrong session is closed.
+    const r = await alice.ev(`(async () => {
+      const url = API.replace(/^http/, 'ws') + 'events';
+      const opened = (ws) => new Promise((ok) => { ws.onopen = () => ok('open'); ws.onclose = () => ok('closed'); });
+      const old = new WebSocket(url + '?session=' + encodeURIComponent(session));
+      const a = await opened(old); old.close();
+      const bad = new WebSocket(url);
+      await opened(bad);
+      const closed = new Promise((ok) => { bad.onclose = () => ok('closed'); setTimeout(() => ok('still open'), 5000); });
+      bad.send(JSON.stringify({session: 'nope'}));
+      return { old: a, bad: await closed };
+    })()`);
+    if (r.old !== 'open' || r.bad !== 'closed') throw new Error(JSON.stringify(r));
+  });
+
+  await step('no script errors', async () => {
+    const bad = tabs.flatMap((t) => t.logs.filter((l) => l.startsWith('EXCEPTION')).map((l) => `${t.name}: ${l}`));
+    if (bad.length) throw new Error(bad.join('\n'));
+  });
+} catch (e) {
+  exitCode = 1;
+  for (const t of tabs) if (t.logs.length) console.log(`\n${t.name} console:\n  ` + t.logs.slice(-15).join('\n  '));
+} finally {
+  try { await browser.call('Browser.close'); } catch {}
+  chrome.kill();
+  await sleep(300);
+  try { rmSync(profile, { recursive: true, force: true }); } catch {}
+}
+
+const failed = results.filter(([ok]) => !ok).length;
+console.log(`\n${results.length - failed} passed, ${failed} failed`);
+process.exit(exitCode || (failed ? 1 : 0));

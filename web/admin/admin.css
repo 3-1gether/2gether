@@ -1,0 +1,16 @@
+/* The back office: the calls app's look, wider. */
+.office { width: min(860px, 100%); margin: 0 auto; min-height: 100dvh; padding-bottom: 32px; }
+.office .topbar { flex-wrap: wrap; }
+.office-section { padding: 8px 16px; }
+.office-section h2 { font-size: 15px; margin: 12px 0 4px; color: var(--muted); }
+.section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
+.office .row-sub span { white-space: normal; }
+.office .row { cursor: default; }
+.tag { margin-inline-start: 8px; padding: 1px 8px; border-radius: 99px; background: var(--surface-2); color: var(--muted); font-size: 12px; font-weight: 600; vertical-align: middle; }
+.quality { font-variant-numeric: tabular-nums; }
+.quality.bad { color: var(--warn); }
+.account-head { display: flex; align-items: center; gap: 14px; }
+.account-head h2 { margin: 0; }
+#account-dialog .settings-card { border: 1px solid var(--border); border-radius: 14px; overflow: hidden; }
+#link-url { width: 100%; font-size: 14px; }
+@media (max-width: 520px) { #office-user { display: none; } }

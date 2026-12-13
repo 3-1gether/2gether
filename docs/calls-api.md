@@ -1,0 +1,202 @@
+# One-to-one calls (2gether extension)
+
+WhatsApp-style calling on top of the Galène-compatible server. Galène itself has no such
+feature; nothing here changes Galène's protocol, files or API, so Galène clients keep working.
+
+## Model
+
+- **Accounts** are the users of one ordinary group, `calls` by default (`groups/calls.json`,
+  created at startup if missing with `{"auto-subgroups": true, "users": {}}`). Administrators
+  manage them in the back office (`/admin/`, below), or like any group's users (`galenectl`,
+  admin API). An administrator is an account with Galène's `admin` permission in the calls group.
+- **Settings** live in `data/calls.json` (2gether-only file; absent means defaults):
+
+  ```json
+  {
+      "group": "calls",
+      "registration": false,
+      "fcm": "fcm-service-account.json"
+  }
+  ```
+
+  `registration`: open sign-up (accounts are group users, so it also needs `"writableGroups":
+  true` in `data/config.json`, as the admin API does). `fcm`: Firebase service-account key file, relative to the data
+  directory; absent → no push (calls ring only in open apps). Re-read on change.
+- **A call** is the auto-subgroup `calls/<id>` (`id`: 22 random base64url characters). Each
+  participant joins it with a Galène stateful token the server issues for that subgroup, their
+  username and permissions `present`, `message`; it expires 12 hours after issue and is
+  revoked when the call ends.
+- **Sessions**: login returns a random bearer token (32 bytes, base64url), valid 180 days,
+  stored hashed (SHA-256) in `data/var/call-sessions.json`. Changing the password (through
+  `POST password`, which keeps the session that made the change, or by the admin) or deleting
+  the account revokes that user's sessions. A revoked session's push tokens are dropped and
+  its event sockets closed.
+- **Username and name**: the *username* is the account's fixed identity: it signs in, and
+  contacts are added and calls placed by it. The *name* is what others see, set by the user
+  (`PUT name`) and empty until then, when clients show the username instead. Clients keep
+  the username visible next to a name, since anyone can choose any name.
+- **Picture**: optional, a JPEG of at most 256 KiB (the web app crops and scales it to
+  256×256 before sending), stored as sent in `data/var/calls/avatars/<username>.jpg`. Its
+  *version* (`avatar`, the upload time in ms; 0 for none) changes with every upload, so
+  clients fetch `avatars/<username>?v=<version>` and cache it for good.
+- **Name**, **contacts** (per user, by exact username), **call history** (last 200 calls per user) and
+  **push tokens** (each with the session and the server URL it was registered with; a token
+  belongs to the last account that registered it) are stored in `data/var/calls/<username>.json`.
+
+## HTTP API
+
+Base path `/calls-api/v1/`. JSON bodies, `Authorization: Bearer <session>` unless noted.
+Errors: `{"error": "<message>"}` with 400 (bad input), 401 (no/expired session or bad
+login), 403 (registration closed, or accounts not writable), 404 (no such user/call), 409 (username taken, call state).
+Failed logins are delayed 200 ms, as Galène does for passwords.
+
+| Method and path | Body → response |
+|---|---|
+| `GET config` (no auth) | → `{"registration": bool, "push": bool}` |
+| `POST register` (no auth) | `{"username", "password"}` → 201 `{"session", "username"}`. Usernames: 1–64 chars, no `/`, `\` or control characters, not starting with `.`; password ≥ 8 chars, ≤ 72 bytes (bcrypt). |
+| `POST claim` (no auth) | `{"username", "code", "password"}` → `{"session", "username", "name", "avatar"}`: the holder of an invite code chooses the password of an account that has none, and is signed in. The code then stops working. 410 if the code is wrong, expired or used, or the account has a password; 400 for a bad password (the code still works). |
+| `POST login` (no auth) | `{"username", "password"}` → `{"session", "username", "name", "avatar"}` |
+| `POST logout` | → 204 (this session only) |
+| `GET me` | → `{"username", "name", "avatar"}` |
+| `PUT name` | `{"name"}` → 204. Trimmed; at most 64 characters, no control characters or bidirectional overrides (400 otherwise); empty clears it. Sends a `profile` event. |
+| `PUT avatar` | body: the JPEG (any `Content-Type`) → `{"avatar": version}`; 400 if not a JPEG, 413 over 256 KiB. Sends a `profile` event. |
+| `DELETE avatar` | → 204. Sends a `profile` event if there was one. |
+| `GET avatars/<username>` | → the picture, `image/jpeg`, cacheable for a year (ask with `?v=<version>`); 404 if none. Any signed-in user may fetch any picture, as with names. |
+| `POST password` | `{"old", "new"}` → 204; 400 if `old` is wrong |
+| `GET contacts` | → `[{"username", "name", "avatar", "online": bool, "seen"}]`; `seen`: when they were last online (their last event socket closed), ms since the epoch, 0 if never |
+| `PUT contacts/<username>` | → 204; 404 if no such account |
+| `DELETE contacts/<username>` | → 204 |
+| `POST calls` | `{"to", "video": bool}` → 201 `{"id", "group", "token"}`; rings the callee. 409 `busy` if the callee is in a call or ringing (the caller's history gets a `busy` entry). |
+| `POST calls/<id>/accept` | → `{"id", "group", "token"}` (callee only) |
+| `POST calls/<id>/decline` | → 204 (callee) |
+| `POST calls/<id>/cancel` | → 204 (caller, before answer) |
+| `POST calls/<id>/end` | → 204 (either, after answer) |
+| `GET calls` | → history, newest first: `[{"id", "peer", "name", "avatar" (the peer's current ones), "direction": "in"\|"out", "video", "started", "answered", "ended", "status": "ringing"\|"active"\|"completed"\|"missed"\|"declined"\|"cancelled"\|"busy"}]` (times RFC 3339, `null` until set) |
+| `POST push` | `{"token": "<FCM registration token>", "platform": "android"}` → 204 |
+| `DELETE push/<token>` | → 204 |
+
+### Back office
+
+The back office (`/admin/`, English only) is for browsers: in the Android app it only says
+so. It signs in with `POST login` like the calls app, and these requests take that session
+from an administrator (403 `this account is not an administrator` otherwise), or the admin
+API's credentials (HTTP Basic: a global admin, or a calls account with the `admin` permission;
+401 otherwise). An administrator can't remove their own role or delete their own account (409).
+
+| Request | |
+|---|---|
+| `GET admin/accounts` | → `[{"username", "name", "avatar", "admin": bool, "password": bool, "invite", "online": bool, "seen", "lastCall", "devices"}, …]`: `password` false for an account that hasn't chosen one (then `invite` is its pending invite's expiry, or null if it expired); `seen` as in `GET contacts`; `lastCall` the start of the latest call in its history (or null); `devices` how many phones get its calls (push tokens) |
+| `POST admin/accounts` | `{"username", "name"?}` → 201 `{"code", "expires"}`: a new account without a password, and its invite. 400 bad username or name, 409 taken. A deleted account's leftovers never reach a new one with the same name. |
+| `POST admin/invites/<username>` | → `{"code", "expires"}` for an account without a password: its current invite code, or a new one valid for 7 days (`data/var/call-invites.json`). 409 if it has a password, unless the body is `{"reset": true}`: then the password goes, the account is signed out everywhere, and a new code is made. 404 if no such account. |
+| `PUT admin/names/<username>` | `{"name"}` → 204, with the rules of `PUT name`; 404 if no such account. Sends a `profile` event. |
+| `PUT admin/roles/<username>` | `{"admin": bool}` → 204: gives or takes the `admin` permission (the account's other permissions stay) |
+| `DELETE admin/accounts/<username>` | → 204: the account, its sessions, invite, data and picture |
+| `GET admin/calls` | → `[{"id", "caller", "callee", "video", "answered", "people": [{"username", "up", "down"}]}]`: the calls ringing (`answered` null) or going on; `up` is what the server receives from that person and `down` what it sends them, each `{"bitrate"` (bit/s), `"loss"` (0–1, the worst track), `"jitter"` (ms)`}` or null |
+
+A call rings for 45 s, then becomes `missed`. An answered call ends on `end`, or when both
+participants have left its group (with a 30 s grace period for reconnecting); anyone still in
+the group is then kicked out. For tests, `TWOGETHER_RING_TIMEOUT_SECS` and `TWOGETHER_CALL_GRACE_SECS`
+override these, and `TWOGETHER_FCM_URL` / `TWOGETHER_FCM_TOKEN_URL` the FCM and OAuth endpoints.
+
+## Events
+
+`GET /calls-api/v1/events` upgrades to a WebSocket. The client's first message is
+`{"session": "<session>"}`, within 10 s; a missing, wrong or expired session closes the socket
+(the client then learns from the API why, a 401). `events?session=<session>` is still accepted,
+but a session in a URL ends up in server and proxy logs. The server then sends JSON text frames;
+the client sends nothing else (pings are handled by the WebSocket layer). An open event socket
+also counts as being *online*.
+
+```json
+{"type": "incoming", "call": {"id", "from", "name", "avatar", "video": true}}
+{"type": "accepted",  "id": "…", "group": "calls/…"}
+{"type": "declined",  "id": "…"}
+{"type": "cancelled", "id": "…"}
+{"type": "missed",    "id": "…"}
+{"type": "ended",     "id": "…"}
+{"type": "answered-elsewhere", "id": "…"}
+{"type": "presence",  "username": "…", "online": true, "seen": 0}
+{"type": "profile",   "username": "…", "name": "…", "avatar": 0}
+```
+
+On connect the server first sends `incoming` for any call currently ringing for this user.
+`declined`, `cancelled`, `missed` and `ended` go to both users (so the callee's other devices
+stop ringing); `answered-elsewhere` goes to all the callee's sockets, including the one of the
+device that accepted, which ignores it for the call it is accepting. `presence` goes to the
+online users who have that user as a contact; `profile` (a changed name or picture) too, and to the user's own sockets.
+
+## Push (Firebase Cloud Messaging)
+
+Sent with the FCM HTTP v1 API (OAuth 2 token from the service-account key, RS256 JWT).
+Data-only messages, `android.priority = "high"`; incoming calls use `ttl = "45s"`.
+All values are strings:
+
+```json
+{"type": "incoming", "id": "…", "caller": "alice", "name": "Alice Liddell", "avatar": "1765615200123", "video": "1", "server": "https://host:8443"}
+{"type": "cancelled", "id": "…"}
+```
+
+FCM reserves the data keys `from`, `message_type`, `notification` and any key starting with
+`google` or `gcm` (it rejects the whole message), hence `caller`.
+
+`server` is the base URL of that device's own `POST push` request (store it with the token):
+the app ignores pushes whose `server` isn't the server it registered with, and a caller may
+reach the server under another address than the callee.
+
+`cancelled` is sent to the callee's devices when the call is cancelled, missed, declined
+on another device or answered elsewhere, so they stop ringing. Tokens that FCM reports as
+`UNREGISTERED` are dropped.
+
+## Web app
+
+`/calls/` (`web/calls.html`): sign in or register, contacts, video and voice call buttons,
+the incoming-call screen, the in-call screen (joins `group` with `token` through
+`protocol.js`), and history (Recent; people there who aren't contacts can be added from it). It deep-links `/calls/#accept=<id>` (accept the call and join it)
+and `#decline=<id>`, on load and on `hashchange` (the app may open the link in a page that
+already shows `/calls/`).
+
+### Invite links
+
+`/invite/<username>` is the link to send: chat apps make https links tappable (not
+`twogether://` ones). It redirects (302) an Android browser to
+`intent://<host>/calls/?u=<username>#Intent;scheme=twogether;package=app.twogether;S.browser_fallback_url=<the web page>;end`,
+which opens the app, or the web page if it isn't installed; anything else, including in-app
+web views and plain-http servers, goes to `/calls/#u=<username>`. The page also takes `?u=`.
+
+An account made without a password (the back office makes them that way) can't
+sign in until its owner chooses one: its invite link carries a one-time code,
+`/invite/<username>?code=<code>`, passed on as `&code=<code>` (in `#u=…` or `?u=…`), and the page
+then asks for a new password and sends `POST claim`.
+
+`/calls/#u=<username>` fills in the username on the sign-in form (unless someone is signed in
+on that device) and is then removed from the address; being a fragment, it never reaches the
+server or its logs. In a phone's browser the form also offers "Open in the 2gether app",
+`twogether://<host>/calls/#u=<username>`, which the Android app opens as
+`https://<host>/calls/#u=<username>`, asking first if that is not the server it uses. The
+back office gives an account's invite link. Links never carry a password.
+
+## Android bridge
+
+The WebView exposes `window.TwogetherNative` when running in the app:
+
+- `TwogetherNative.registerPush(server, session)`: called by the web app after sign-in, with
+  `server` = `location.origin`. The app gets its FCM token, keeps `server` and `session`
+  (private storage), and calls `POST push` itself; it repeats this when FCM rotates the token.
+- `TwogetherNative.unregisterPush()`: on sign-out, before `POST logout`; it returns once the app's
+  `DELETE push` is done.
+- `TwogetherNative.signedOut()`: after the user signs out (the Sign out button, once `POST logout`
+  is done; not when a session expires). The app shows its server picker, which otherwise appears
+  only on first start: back from the first page leaves the app, and an unreachable server gets a
+  retry screen.
+- `TwogetherNative.callState(state, video)`: `"incall"` or `"idle"`, and whether the call is a
+  video call, so the app can hold the screen on, use the proximity sensor for voice calls, and
+  keep the foreground service up.
+- `TwogetherNative.setLanguage(lang)`: `"system"`, `"en"` or `"fa"`, the choice in Settings →
+  Language (stored as `twogether-lang`; the web app follows the device's language until then,
+  web/i18n.js), so the app's own screens and notifications follow it (Android 13 and later).
+- `TwogetherNative.setTheme(theme)`: `"system"`, `"light"` or `"dark"`, the choice in Settings,
+  so the app's own screens follow it (Android 12 and later).
+
+Incoming push → a full-screen call notification (CallStyle) with a ringtone. **Accept** opens
+`<server>/calls/#accept=<id>` in the app; **Decline** calls `POST calls/<id>/decline` with the
+stored session, without opening the app.

@@ -1,0 +1,8 @@
+.gradle/
+build/
+local.properties
+.idea/
+*.iml
+# Firebase project config (per deployment; covers app/google-services.json too)
+google-services.json
+.kotlin/

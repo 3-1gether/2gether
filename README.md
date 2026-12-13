@@ -1,0 +1,61 @@
+# 2gether
+
+One-to-one video and voice calls. The server, `twogether` (the program and the Rust crate),
+is a videoconference server written in Rust that is a drop-in replacement for
+[Galène](https://galene.org): same WebSocket protocol, same `groups/*.json` and
+`data/` files, same command-line flags, HTTP routes, admin API and recordings. Galène's
+own web client (with `-static`), `galenectl`, and WHIP tools such as OBS work with it
+unchanged. Its own web UI is the calls app (`/calls/`, where `/` leads) and the back office
+for administrators (`/admin/`); there is also an Android app in `android/`.
+
+## Run
+
+```sh
+cargo build --release
+./target/release/twogether -insecure -http :8443        # http, for trying it out
+./target/release/twogether                              # https on :8443 (data/cert.pem, else self-signed)
+```
+
+Then open `http://localhost:8443/`. A group is a file `groups/<name>.json`, exactly as for
+Galène (meetings in a group need Galène's web client, `-static <galene>/static`), e.g.
+
+```json
+{
+    "public": true,
+    "users": {"admin": {"password": "secret", "permissions": "op"}},
+    "wildcard-user": {"password": {"type": "wildcard"}, "permissions": "present"}
+}
+```
+
+Flags (Galène's): `-http`, `-insecure`, `-data`, `-groups`, `-recordings`, `-static`
+(serve another web client, e.g. Galène's `static/`), `-udp-range port` (one shared UDP
+port) or `-udp-range lo-hi` (a port per connection), `-turn` (built-in TURN server,
+`auto` by default, `""` to disable), `-relay-only`, `-mdns`. `TWOGETHER_DEBUG=1` logs every
+signalling message.
+
+One-to-one video and voice calls (accounts, contacts, ringing, push to the Android app) are
+at `/calls/`; see [docs/calls-api.md](docs/calls-api.md).
+
+`galenectl` (in `crates/galenectl`) manages groups, users and tokens through the admin
+API, as Galène's does: `cargo run -p galenectl -- -help`.
+
+## Layout
+
+| Path | What |
+|---|---|
+| `src/` | The server: WebSocket clients, groups, media forwarding (webrtc-rs), HTTP routes, admin API, WHIP, recorder, single-port UDP mux, one-to-one calls (`src/calls/`) |
+| `crates/config` | Group/user/config files, passwords, stateful and JWT tokens |
+| `crates/ice` | ICE server configuration and the built-in TURN server |
+| `crates/rtputil` | Codec parsing, packet map, jitter/rate estimators (Galène's RTP helpers) |
+| `crates/diskwriter` | WebM/Matroska recording |
+| `crates/galenectl` | The command-line administration tool |
+| `web/` | The web UI, built into the binary: the calls app and the back office (`web/admin/`) |
+| `android/` | The Android app (a WebView shell with call support) |
+| `tests/` | Browser end-to-end tests (headless Chromium over CDP); `tests/meeting-ui/` is the old meeting page, kept as a fixture for the media tests |
+
+## Differences from Galène
+
+- A `requestStream` for a stream that was just replaced is ignored; Galène drops the
+  client, which happens with its own web client when a third person joins.
+- In single-port mode, network interfaces are read at startup.
+- JSON keys come out in a different order (same content).

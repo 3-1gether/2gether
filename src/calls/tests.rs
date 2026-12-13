@@ -1,0 +1,978 @@
+//! Tests of the calls API: through the router (as the browser and the app use it), with
+//! event sockets attached directly (connect/disconnect), Galène joins through the group
+//! registry, and FCM against a local mock.
+
+use std::sync::{Arc, Mutex as StdMutex};
+
+use axum::body::Body;
+use axum::http::Request as HttpRequest;
+use galene_config::ClientCredentials;
+use serde_json::Map;
+use tokio::sync::mpsc::UnboundedReceiver;
+use tower::ServiceExt;
+
+use crate::group::Client;
+
+use super::*;
+
+/// A throwaway key for the FCM mock test; it signs nothing anywhere else.
+const TEST_KEY: &str = "-----BEGIN PRIVATE KEY-----\nMIIEvQIBADANBgkqhkiG9w0BAQEFAASCBKcwggSjAgEAAoIBAQDKZI/zstBvcz2F\nOZBvewO5NgLtL+KaxoKdRX4i/uVEjihhk08WqWRCq5PBMLmY2rahF6sl+i0KUPRJ\n0pVf6sAxbi0HXOTIijeFl46asA/6X4uh3S81ilfe1fX9WRlNkIUVbRKTbc0jlrAC\nyITFbZlpkHSJ/+DTJKJlaukTeuJNmaQabFf6fhjsIh1SbaB2Lb68Cg03RSDA6U5j\n4sT0NTShoWjksCpCimI1FETIQ97S7b/ecsNLk4e/9IzTKJXC5ELgWxE/w2pnqRRu\nPZcNI7dkGpGMdbYdD5SMTFZzjfsD6fDR1bv0Rie6fhFV7Qj2rEx9h1QyEgD4yJRH\nbCGce2gNAgMBAAECggEAHt2AMIeMDvsRnkAdnUqy0iuA/cAIPFdasvZWmqqpty9A\nzESlUozpq9szsMon+74bDO0pniSNet3Gq31wZ0zLG560QkOx5j1h4z8uMbv469Nn\nXXt4SB99cA/MMGNGnxQTn6VfKFmd57gCxqHi0aL5uuYbR7JcjIaxN2s6+UwLuA6Z\nAGqMOi7f9ZLOYiyn4682pq8amJRGjuKZgMIfH9jrMNlm+dvTn2euQUlvZ/eq48y0\neRPBKsAlftOaF8PDsp9UmDJpPeeuPIXyHH26glPpTYzNlKLdUe3YhhfQC6bqzeNu\nCA4xOTSRC78xMV0m8HhJSH0uFDuCOzdjBvW6sL+y1wKBgQD6Z8136tEwSkhU7Vc7\naVcXbZ5tUB/rrMIwQa92iPA9NMZ3EPwakY96t7KXRwH3r+dXYHx+g1/ttW7hcLTW\nEklr0wKmAesn2q0l7aeIsiu/EwOMPRXiV351ynJapUSc0UD0ToiSuBxUSN4L4dnK\nxTfnv/Jj+weacHaPNcwZpeoVWwKBgQDO6iaTM0N6PKE9pNO+x8fAFzCdiq6Io/wT\ne1WRc6654WjnAtnkzrKNnFtfKq4P4Hop/86I9CxFESqgUp0NbnfytvLstnNgENP1\nGXsSVj6v6B7ky2YuPvkw/vvUPummND3/lkNOKQw/gGyGld03DnkMfjNfXpy1iIxC\njzRVM/estwKBgFlrNgFLljYDYL8LHip2HIaeO4PXp/5168Zlvm26yudgcDrWkuA9\n+Jme/aRt0/MKGremGe7npRryvky8/aawUw2xBXIYn0vVGB3CNyBmV57dAFhU+/qe\nuecAS0O5Xr4NL3/Oh5C1NFCY0Mo3dZmmQad9cOZpHzb0UDIlyOOjzuqfAoGAXBO+\nzsqFQKQybKgowkFNFqI7NCA+wveWeWTtEykTnAw/Dm4qYLPKqVHnJ1Zq1w3hz0bS\ntgdSm/mjqmyZDx0Vq6DWQZh/h0R1ziBksChJBSaaeN46vmGvqqoNjsngV+HvpQlN\nMj76AFg58zpFkvaRz4lpewszWWVGZWgsta3GjckCgYEApHzQHVBvfnxY04UuMPl+\nTcO6T8Xz6c5wJqg+X0dmpq4XLWDvO9VWeLjowNx42S3+hk0LyUo6m1XGGTI45ATu\n0kcrneaM83+u7vDpMKRRkMSnjegHWYGyGzkKzehukWBtTzhYqQw/Ne5b+VcYDBTw\ni5OMpqgxzemqLm3GIpwjPsY=\n-----END PRIVATE KEY-----\n";
+
+struct Env {
+    _groups: tempfile::TempDir,
+    data: tempfile::TempDir,
+}
+
+/// A clean server: accounts alice, bob and carol in the calls group.
+fn setup(registration: bool) -> Env {
+    crate::init_test_server(true, &std::env::temp_dir());
+    let (groups, data) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let config = r#"{"writableGroups": true, "users": {"root": {"password": "root-pw", "permissions": "admin"}}}"#;
+    std::fs::write(data.path().join("config.json"), config).unwrap();
+    std::fs::write(data.path().join("calls.json"), json!({"registration": registration}).to_string()).unwrap();
+    let users = r#"{"auto-subgroups": true, "users": {
+        "alice": {"password": "alice-pw"}, "bob": {"password": "bob-pw-1"}, "carol": {"password": "carol-pw"}}}"#;
+    std::fs::write(groups.path().join("calls.json"), users).unwrap();
+    crate::config::init(groups.path(), data.path());
+    init(data.path(), groups.path());
+    Env { _groups: groups, data }
+}
+
+async fn api(method: &str, path: &str, session: &str, body: Value) -> (StatusCode, Value) {
+    api_via("localhost", method, path, session, body).await
+}
+
+/// A request to the server under another address.
+async fn api_via(host: &str, method: &str, path: &str, session: &str, body: Value) -> (StatusCode, Value) {
+    let mut r = HttpRequest::builder().method(method).uri(format!("http://{host}/calls-api/v1/{path}"));
+    if !session.is_empty() {
+        r = r.header("Authorization", format!("Bearer {session}"));
+    }
+    let body = if body.is_null() { Body::empty() } else { Body::from(body.to_string()) };
+    let res = crate::web::router().oneshot(r.body(body).unwrap()).await.unwrap();
+    let code = res.status();
+    let bytes = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    (code, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
+}
+
+async fn login(user: &str, pw: &str) -> String {
+    let (code, v) = api("POST", "login", "", json!({"username": user, "password": pw})).await;
+    assert_eq!(code, StatusCode::OK, "{v}");
+    assert_eq!(v["username"], user);
+    v["session"].as_str().unwrap().to_owned()
+}
+
+async fn history(session: &str) -> Vec<Value> {
+    let (code, v) = api("GET", "calls", session, Value::Null).await;
+    assert_eq!(code, StatusCode::OK);
+    v.as_array().unwrap().clone()
+}
+
+/// An event socket, minus the socket.
+struct Events {
+    rx: UnboundedReceiver<Option<String>>,
+    user: String,
+    id: u64,
+}
+
+fn listen(session: &str) -> Events {
+    let a = session_auth(session).unwrap();
+    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let id = connect(&a, tx);
+    Events { rx, user: a.user, id }
+}
+
+impl Events {
+    fn pending(&mut self) -> Vec<Value> {
+        let mut v = vec![];
+        while let Ok(Some(m)) = self.rx.try_recv() {
+            v.push(serde_json::from_str(&m).unwrap());
+        }
+        v
+    }
+
+    async fn wait(&mut self, kind: &str) -> Value {
+        let found = tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                let m = self.rx.recv().await.flatten().expect("socket closed");
+                let v: Value = serde_json::from_str(&m).unwrap();
+                if v["type"] == kind {
+                    return v;
+                }
+            }
+        });
+        found.await.unwrap_or_else(|_| panic!("{}: no {kind} event", self.user))
+    }
+
+    fn close(self) {
+        disconnect(&self.user, self.id);
+    }
+}
+
+fn session_hash(token: &str) -> String {
+    hex(&Sha256::digest(token.as_bytes()))
+}
+
+#[tokio::test]
+async fn sessions() {
+    let _serial = crate::SERIAL.lock().await;
+    let env = setup(false);
+
+    let t0 = Instant::now();
+    let (code, v) = api("POST", "login", "", json!({"username": "alice", "password": "nope"})).await;
+    assert_eq!((code, v["error"].is_string()), (StatusCode::UNAUTHORIZED, true));
+    assert!(t0.elapsed() >= Duration::from_millis(200), "failed logins are delayed");
+    let (code, _) = api("POST", "login", "", json!({"username": "nobody", "password": "whatever1"})).await;
+    assert_eq!(code, StatusCode::UNAUTHORIZED);
+    let (code, _) = api("POST", "login", "", json!({"username": "alice"})).await;
+    assert_eq!(code, StatusCode::BAD_REQUEST);
+
+    let s = login("alice", "alice-pw").await;
+    assert_eq!(s.len(), 43, "32 bytes, base64url");
+    let (code, v) = api("GET", "me", &s, Value::Null).await;
+    assert_eq!((code, v), (StatusCode::OK, json!({"username": "alice", "name": "", "avatar": 0})));
+    let (code, _) = api("GET", "me", "", Value::Null).await;
+    assert_eq!(code, StatusCode::UNAUTHORIZED);
+    let (code, _) = api("GET", "me", "garbage", Value::Null).await;
+    assert_eq!(code, StatusCode::UNAUTHORIZED);
+
+    // Stored hashed.
+    let file = std::fs::read_to_string(env.data.path().join("var/call-sessions.json")).unwrap();
+    assert!(!file.contains(&s) && file.contains(&session_hash(&s)));
+
+    // Logout ends this session only, and closes its event sockets.
+    let s2 = login("alice", "alice-pw").await;
+    let mut ev = listen(&s);
+    let (code, _) = api("POST", "logout", &s, Value::Null).await;
+    assert_eq!(code, StatusCode::NO_CONTENT);
+    assert_eq!(ev.rx.recv().await, Some(None), "socket asked to close");
+    ev.close();
+    assert_eq!(api("GET", "me", &s, Value::Null).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(api("GET", "me", &s2, Value::Null).await.0, StatusCode::OK);
+
+    // Expiry.
+    lock().sessions.get_mut(&session_hash(&s2)).unwrap().expires = now() - time::Duration::seconds(1);
+    assert_eq!(api("GET", "me", &s2, Value::Null).await.0, StatusCode::UNAUTHORIZED);
+    assert!(!lock().sessions.contains_key(&session_hash(&s2)));
+
+    // Changing the password keeps this session and revokes the others.
+    let (a1, a2) = (login("alice", "alice-pw").await, login("alice", "alice-pw").await);
+    let change = |old: &str, new: &str| json!({"old": old, "new": new});
+    assert_eq!(api("POST", "password", &a1, change("wrong-pw", "new-alice-pw")).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(api("POST", "password", &a1, change("alice-pw", "short")).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(api("POST", "password", &a1, change("alice-pw", "new-alice-pw")).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(api("GET", "me", &a1, Value::Null).await.0, StatusCode::OK);
+    assert_eq!(api("GET", "me", &a2, Value::Null).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(api("POST", "login", "", json!({"username": "alice", "password": "alice-pw"})).await.0, StatusCode::UNAUTHORIZED);
+    login("alice", "new-alice-pw").await;
+    let desc = config::store().get_description("calls").unwrap();
+    assert_eq!(desc.users.as_ref().unwrap()["alice"].password.kind, "bcrypt");
+
+    // A password changed or an account deleted by the admin revokes the sessions too.
+    let b = login("bob", "bob-pw-1").await;
+    config::store().set_user_password("calls", "bob", false, Password::plain("other-pw")).unwrap();
+    assert_eq!(api("GET", "me", &b, Value::Null).await.0, StatusCode::UNAUTHORIZED);
+    let c = login("carol", "carol-pw").await;
+    let etag = config::store().get_user_tag("calls", "carol", false).unwrap();
+    config::store().delete_user("calls", "carol", false, &etag).unwrap();
+    assert_eq!(api("GET", "me", &c, Value::Null).await.0, StatusCode::UNAUTHORIZED);
+}
+
+#[tokio::test]
+async fn registration() {
+    let _serial = crate::SERIAL.lock().await;
+    let env = setup(false);
+    let reg = |u: &str, p: &str| json!({"username": u, "password": p});
+
+    let (_, v) = api("GET", "config", "", Value::Null).await;
+    assert_eq!(v, json!({"registration": false, "push": false}));
+    let (code, v) = api("POST", "register", "", reg("dave", "dave-password")).await;
+    assert_eq!((code, v["error"].as_str()), (StatusCode::FORBIDDEN, Some("registration is closed")));
+
+    std::fs::write(env.data.path().join("calls.json"), r#"{"registration": true}"#).unwrap();
+    assert_eq!(api("GET", "config", "", Value::Null).await.1["registration"], true);
+    let (code, v) = api("POST", "register", "", reg("dave", "dave-password")).await;
+    assert_eq!(code, StatusCode::CREATED, "{v}");
+    assert_eq!(v["username"], "dave");
+    let s = v["session"].as_str().unwrap();
+    assert_eq!(api("GET", "me", s, Value::Null).await.1["username"], "dave");
+    login("dave", "dave-password").await;
+    let desc = config::store().get_description("calls").unwrap();
+    let dave = &desc.users.as_ref().unwrap()["dave"];
+    assert_eq!((dave.password.kind.as_str(), &dave.permissions), ("bcrypt", &galene_config::Permissions::Unset));
+
+    assert_eq!(api("POST", "register", "", reg("dave", "other-password")).await.0, StatusCode::CONFLICT);
+    assert_eq!(api("POST", "register", "", reg("alice", "other-password")).await.0, StatusCode::CONFLICT);
+    let long = "x".repeat(65);
+    for bad in ["", ".hidden", "a/b", "a\\b", "tab\there", long.as_str()] {
+        assert_eq!(api("POST", "register", "", reg(bad, "good-password")).await.0, StatusCode::BAD_REQUEST, "{bad:?}");
+    }
+    assert_eq!(api("POST", "register", "", reg("Émile Zola", "good-password")).await.0, StatusCode::CREATED);
+    assert_eq!(api("POST", "register", "", reg("erin", "short")).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(api("POST", "register", "", reg("erin", &"x".repeat(73))).await.0, StatusCode::BAD_REQUEST);
+
+    // Accounts are group users, so registration needs writable groups.
+    std::fs::write(env.data.path().join("config.json"), "{}").unwrap();
+    assert_eq!(api("GET", "config", "", Value::Null).await.1["registration"], false);
+    assert_eq!(api("POST", "register", "", reg("erin", "erin-password")).await.0, StatusCode::FORBIDDEN);
+}
+
+#[tokio::test]
+async fn contacts_and_presence() {
+    let _serial = crate::SERIAL.lock().await;
+    let _env = setup(false);
+    let a = login("alice", "alice-pw").await;
+    let b = login("bob", "bob-pw-1").await;
+
+    assert_eq!(api("PUT", "contacts/nobody", &a, Value::Null).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(api("PUT", "contacts/alice", &a, Value::Null).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(api("PUT", "contacts/bob", "", Value::Null).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(api("PUT", "contacts/bob", &a, Value::Null).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(api("PUT", "contacts/bob", &a, Value::Null).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(api("PUT", "contacts/carol", &a, Value::Null).await.0, StatusCode::NO_CONTENT);
+    let (_, v) = api("GET", "contacts", &a, Value::Null).await;
+    assert_eq!(v, json!([{"username": "bob", "name": "", "avatar": 0, "online": false, "seen": 0}, {"username": "carol", "name": "", "avatar": 0, "online": false, "seen": 0}]));
+
+    let mut ea = listen(&a);
+    let eb = listen(&b);
+    assert_eq!(ea.pending(), vec![json!({"type": "presence", "username": "bob", "online": true, "seen": 0})]);
+    let (_, v) = api("GET", "contacts", &a, Value::Null).await;
+    assert_eq!(v[0], json!({"username": "bob", "name": "", "avatar": 0, "online": true, "seen": 0}));
+    let eb2 = listen(&b);
+    assert!(ea.pending().is_empty(), "already online");
+    eb.close();
+    assert!(ea.pending().is_empty(), "still online on another device");
+    let before = (time::OffsetDateTime::now_utc().unix_timestamp_nanos() / 1_000_000) as u64;
+    eb2.close();
+    // Offline: when he was last online goes with it, and into the contacts list.
+    let ev = ea.pending();
+    let seen = ev[0]["seen"].as_u64().unwrap();
+    assert!(seen >= before, "seen {seen} before {before}");
+    assert_eq!(ev, vec![json!({"type": "presence", "username": "bob", "online": false, "seen": seen})]);
+    let (_, v) = api("GET", "contacts", &a, Value::Null).await;
+    assert_eq!(v[0]["seen"], seen);
+    // Bob doesn't have alice as a contact: no presence for him.
+    let mut eb = listen(&b);
+    ea.close();
+    assert!(eb.pending().is_empty());
+
+    assert_eq!(api("DELETE", "contacts/bob", &a, Value::Null).await.0, StatusCode::NO_CONTENT);
+    let (_, v) = api("GET", "contacts", &a, Value::Null).await;
+    assert_eq!(v, json!([{"username": "carol", "name": "", "avatar": 0, "online": false, "seen": 0}]));
+    // Deleted accounts disappear from the list.
+    let etag = config::store().get_user_tag("calls", "carol", false).unwrap();
+    config::store().delete_user("calls", "carol", false, &etag).unwrap();
+    assert_eq!(api("GET", "contacts", &a, Value::Null).await.1, json!([]));
+}
+
+fn creds(token: &str) -> ClientCredentials {
+    ClientCredentials { token: token.into(), ..Default::default() }
+}
+
+fn permission(group: &str, token: &str) -> Result<(String, Vec<String>), crate::group::JoinError> {
+    let desc = config::read_desc(group)?;
+    config::get_permission(&desc, group, &creds(token))
+}
+
+#[tokio::test]
+async fn call_accept_end() {
+    let _serial = crate::SERIAL.lock().await;
+    let _env = setup(false);
+    let (a, b1, b2, c) =
+        (login("alice", "alice-pw").await, login("bob", "bob-pw-1").await, login("bob", "bob-pw-1").await, login("carol", "carol-pw").await);
+    let (mut ea, mut eb1, mut eb2) = (listen(&a), listen(&b1), listen(&b2));
+
+    assert_eq!(api("POST", "calls", &a, json!({"to": "alice"})).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(api("POST", "calls", &a, json!({"to": "nobody"})).await.0, StatusCode::NOT_FOUND);
+    let (code, call) = api("POST", "calls", &a, json!({"to": "bob", "video": true})).await;
+    assert_eq!(code, StatusCode::CREATED, "{call}");
+    let id = call["id"].as_str().unwrap();
+    assert_eq!(id.len(), 22);
+    assert_eq!(call["group"], format!("calls/{id}"));
+    let group = call["group"].as_str().unwrap();
+    let incoming = json!({"type": "incoming", "call": {"id": id, "from": "alice", "name": "", "avatar": 0, "video": true}});
+    assert_eq!(eb1.pending(), vec![incoming.clone()]);
+    assert_eq!(eb2.pending(), vec![incoming]);
+
+    let h = &history(&a).await[0];
+    assert_eq!((&h["id"], &h["peer"], &h["direction"], &h["video"], &h["status"]), (&json!(id), &json!("bob"), &json!("out"), &json!(true), &json!("ringing")));
+    assert!(h["answered"].is_null() && h["ended"].is_null() && h["started"].is_string());
+    let h = &history(&b1).await[0];
+    assert_eq!((&h["peer"], &h["direction"], &h["status"]), (&json!("alice"), &json!("in"), &json!("ringing")));
+
+    // Busy: bob is ringing, alice is calling.
+    let (code, v) = api("POST", "calls", &c, json!({"to": "bob", "video": false})).await;
+    assert_eq!((code, v), (StatusCode::CONFLICT, json!({"error": "busy"})));
+    assert_eq!(api("POST", "calls", &c, json!({"to": "alice"})).await.0, StatusCode::CONFLICT);
+    let h = history(&c).await;
+    assert_eq!((h.len(), &h[0]["status"], &h[0]["peer"]), (2, &json!("busy"), &json!("alice")));
+    assert!(h[0]["ended"].is_string());
+
+    // Roles and states.
+    assert_eq!(api("POST", &format!("calls/{id}/accept"), &a, Value::Null).await.0, StatusCode::CONFLICT);
+    assert_eq!(api("POST", &format!("calls/{id}/end"), &b1, Value::Null).await.0, StatusCode::CONFLICT);
+    assert_eq!(api("POST", &format!("calls/{id}/accept"), &c, Value::Null).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(api("POST", &format!("calls/{id}/bogus"), &a, Value::Null).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(api("POST", "calls/nope/accept", &b1, Value::Null).await.0, StatusCode::NOT_FOUND);
+
+    let (code, acc) = api("POST", &format!("calls/{id}/accept"), &b1, Value::Null).await;
+    assert_eq!(code, StatusCode::OK, "{acc}");
+    assert_eq!((&acc["id"], &acc["group"]), (&json!(id), &json!(group)));
+    assert_eq!(ea.pending(), vec![json!({"type": "accepted", "id": id, "group": group})]);
+    assert_eq!(eb2.pending(), vec![json!({"type": "answered-elsewhere", "id": id})]);
+    assert_eq!(eb1.pending(), vec![json!({"type": "answered-elsewhere", "id": id})], "every socket of the callee");
+    assert_eq!(api("POST", &format!("calls/{id}/accept"), &b2, Value::Null).await.0, StatusCode::CONFLICT);
+    assert_eq!(api("POST", &format!("calls/{id}/cancel"), &a, Value::Null).await.0, StatusCode::CONFLICT);
+    for s in [&a, &b1] {
+        let h = &history(s).await[0];
+        assert_eq!(h["status"], "active");
+        assert!(h["answered"].is_string() && h["ended"].is_null());
+    }
+    // In a call: busy for others.
+    assert_eq!(api("POST", "calls", &c, json!({"to": "bob"})).await.0, StatusCode::CONFLICT);
+
+    // Tokens: each participant's, for this call only.
+    let (ta, tb) = (call["token"].as_str().unwrap(), acc["token"].as_str().unwrap());
+    let (user, mut perms) = permission(group, ta).unwrap();
+    perms.sort();
+    assert_eq!((user.as_str(), perms), ("alice", vec!["message".to_string(), "present".to_string()]));
+    assert_eq!(permission(group, tb).unwrap().0, "bob");
+    let (_, other) = api("POST", "calls", &c, json!({"to": "alice"})).await;
+    assert!(other["token"].is_null(), "alice is busy");
+    assert!(permission("calls/someothercall", ta).is_err());
+    assert!(permission(group, "made-up").is_err());
+    let (s, t) = (config::tokens().get(ta).unwrap().0, OffsetDateTime::now_utc());
+    assert!(s.expires.unwrap() > t + time::Duration::hours(11) && s.expires.unwrap() < t + time::Duration::hours(13));
+
+    assert_eq!(api("POST", &format!("calls/{id}/end"), &a, Value::Null).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(ea.pending(), vec![json!({"type": "ended", "id": id})]);
+    assert_eq!(eb1.pending(), vec![json!({"type": "ended", "id": id})]);
+    for s in [&a, &b1] {
+        let h = &history(s).await[0];
+        assert_eq!(h["status"], "completed");
+        assert!(h["ended"].is_string());
+    }
+    assert!(config::tokens().get(ta).is_err() && config::tokens().get(tb).is_err(), "tokens revoked");
+    assert!(permission(group, ta).is_err());
+    assert_eq!(api("POST", &format!("calls/{id}/end"), &b1, Value::Null).await.0, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn decline_cancel_missed() {
+    let _serial = crate::SERIAL.lock().await;
+    let _env = setup(false);
+    let (a, b) = (login("alice", "alice-pw").await, login("bob", "bob-pw-1").await);
+    let (mut ea, mut eb) = (listen(&a), listen(&b));
+    let ring = |a: String| async move {
+        let (code, v) = api("POST", "calls", &a, json!({"to": "bob", "video": false})).await;
+        assert_eq!(code, StatusCode::CREATED);
+        (v["id"].as_str().unwrap().to_owned(), v["token"].as_str().unwrap().to_owned())
+    };
+
+    let (id, token) = ring(a.clone()).await;
+    eb.pending();
+    assert_eq!(api("POST", &format!("calls/{id}/decline"), &b, Value::Null).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(ea.pending(), vec![json!({"type": "declined", "id": id})]);
+    assert_eq!(eb.pending(), vec![json!({"type": "declined", "id": id})], "the callee's other devices stop ringing");
+    assert_eq!(history(&a).await[0]["status"], "declined");
+    assert_eq!(history(&b).await[0]["status"], "declined");
+    assert!(config::tokens().get(&token).is_err());
+    assert_eq!(api("POST", &format!("calls/{id}/decline"), &b, Value::Null).await.0, StatusCode::NOT_FOUND);
+
+    let (id, _) = ring(a.clone()).await;
+    assert_eq!(api("POST", &format!("calls/{id}/cancel"), &b, Value::Null).await.0, StatusCode::CONFLICT);
+    assert_eq!(api("POST", &format!("calls/{id}/decline"), &a, Value::Null).await.0, StatusCode::CONFLICT);
+    eb.pending();
+    assert_eq!(api("POST", &format!("calls/{id}/cancel"), &a, Value::Null).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(eb.pending(), vec![json!({"type": "cancelled", "id": id})]);
+    assert_eq!(ea.pending(), vec![json!({"type": "cancelled", "id": id})]);
+    assert_eq!(history(&b).await[0]["status"], "cancelled");
+
+    lock().ring_timeout = Duration::from_millis(300);
+    let (id, _) = ring(a.clone()).await;
+    let t0 = Instant::now();
+    assert_eq!(eb.wait("missed").await, json!({"type": "missed", "id": id}));
+    assert!(t0.elapsed() >= Duration::from_millis(250));
+    assert_eq!(ea.wait("missed").await["id"], json!(id));
+    for s in [&a, &b] {
+        let h = &history(s).await[0];
+        assert_eq!((&h["status"], &h["video"]), (&json!("missed"), &json!(false)));
+    }
+    assert_eq!(api("POST", &format!("calls/{id}/accept"), &b, Value::Null).await.0, StatusCode::NOT_FOUND);
+}
+
+#[tokio::test]
+async fn incoming_replayed_on_connect() {
+    let _serial = crate::SERIAL.lock().await;
+    let _env = setup(false);
+    let (a, b) = (login("alice", "alice-pw").await, login("bob", "bob-pw-1").await);
+    let (_, call) = api("POST", "calls", &a, json!({"to": "bob", "video": true})).await;
+    let mut eb = listen(&b);
+    assert_eq!(eb.pending(), vec![json!({"type": "incoming", "call": {"id": call["id"], "from": "alice", "name": "", "avatar": 0, "video": true}})]);
+    let mut ea = listen(&a);
+    assert!(ea.pending().is_empty(), "nothing rings for the caller");
+}
+
+/// A Galène client that only sits in a group.
+struct Dummy {
+    id: String,
+    name: StdMutex<String>,
+}
+
+impl crate::group::Client for Dummy {
+    fn id(&self) -> String {
+        self.id.clone()
+    }
+    fn username(&self) -> String {
+        self.name.lock().unwrap().clone()
+    }
+    fn permissions(&self) -> Vec<String> {
+        vec![]
+    }
+    fn data(&self) -> Map<String, Value> {
+        Map::new()
+    }
+    fn init(&self, username: String, _: Vec<String>) {
+        *self.name.lock().unwrap() = username;
+    }
+    fn push_client(&self, _: &str, _: &str, _: &str, _: &str, _: &[String], _: &Map<String, Value>) {}
+    fn push_conn(&self, _: &Arc<crate::group::Group>, _: &str, _: Option<Arc<crate::media::UpConn>>, _: Vec<Arc<crate::media::UpTrack>>, _: &str) {}
+    fn request_conns(&self, _: Arc<dyn crate::group::Client>, _: &Arc<crate::group::Group>, _: &str) {}
+    fn joined(&self, _: &str, _: &str) {}
+    fn kick(&self, _: &str, _: Option<&str>, _: &str) {}
+}
+
+fn join(group: &str, token: &str) -> Result<(Arc<crate::group::Group>, Arc<Dummy>), crate::group::JoinError> {
+    let d = Arc::new(Dummy { id: random(8), name: StdMutex::new(String::new()) });
+    let g = crate::group::add_client(group, d.clone(), Some(creds(token)))?;
+    Ok((g, d))
+}
+
+#[tokio::test]
+async fn ends_when_both_leave() {
+    let _serial = crate::SERIAL.lock().await;
+    let _env = setup(false);
+    lock().grace = Duration::from_millis(1500);
+    let (a, b, c) = (login("alice", "alice-pw").await, login("bob", "bob-pw-1").await, login("carol", "carol-pw").await);
+    let mut ea = listen(&a);
+    let (_, call) = api("POST", "calls", &a, json!({"to": "bob", "video": true})).await;
+    let (id, group) = (call["id"].as_str().unwrap(), call["group"].as_str().unwrap());
+    let (_, acc) = api("POST", &format!("calls/{id}/accept"), &b, Value::Null).await;
+    // A token for another call doesn't open this one.
+    let (_, other) = api("POST", "calls", &c, json!({"to": "alice"})).await;
+    assert!(other["token"].is_null(), "alice is busy");
+    let carol_token = make_token(&format!("calls/{}", random(16)), "carol").unwrap();
+    assert!(join(group, &carol_token).is_err());
+    assert!(join(group, "").is_err());
+
+    let (g, da) = join(group, call["token"].as_str().unwrap()).unwrap();
+    let (_, db) = join(group, acc["token"].as_str().unwrap()).unwrap();
+    assert_eq!((da.username(), db.username(), g.client_count()), ("alice".into(), "bob".into(), 2));
+
+    // One leaving (or both, for less than the grace period) doesn't end it.
+    crate::group::del_client(&g, da.as_ref());
+    tokio::time::sleep(Duration::from_millis(2000)).await;
+    assert!(lock().calls.contains_key(id));
+    let (_, da) = join(group, call["token"].as_str().unwrap()).unwrap();
+    crate::group::del_client(&g, da.as_ref());
+    crate::group::del_client(&g, db.as_ref());
+    let t0 = Instant::now();
+    assert_eq!(ea.wait("ended").await, json!({"type": "ended", "id": id}));
+    assert!(t0.elapsed() >= Duration::from_millis(1000));
+    assert_eq!(history(&a).await[0]["status"], "completed");
+    assert!(join(group, call["token"].as_str().unwrap()).is_err(), "token revoked");
+}
+
+#[tokio::test]
+async fn history_order_cap_and_restart() {
+    let _serial = crate::SERIAL.lock().await;
+    let env = setup(false);
+    let (a, b) = (login("alice", "alice-pw").await, login("bob", "bob-pw-1").await);
+    let (_, first) = api("POST", "calls", &a, json!({"to": "bob"})).await;
+    api("POST", &format!("calls/{}/cancel", first["id"].as_str().unwrap()), &a, Value::Null).await;
+    let (_, second) = api("POST", "calls", &a, json!({"to": "bob", "video": true})).await;
+    let h = history(&b).await;
+    assert_eq!((&h[0]["id"], &h[1]["id"]), (&second["id"], &first["id"]), "newest first");
+
+    // A restart closes what was ringing.
+    init(env.data.path(), env._groups.path());
+    let h = history(&b).await;
+    assert_eq!((&h[0]["status"], &h[1]["status"]), (&json!("missed"), &json!("cancelled")));
+    assert_eq!(api("POST", &format!("calls/{}/accept", second["id"].as_str().unwrap()), &b, Value::Null).await.0, StatusCode::NOT_FOUND);
+
+    {
+        let mut st = lock();
+        let e = st.user("bob").history[0].clone();
+        for _ in 0..250 {
+            st.add_history("bob", e.clone());
+        }
+    }
+    assert_eq!(history(&b).await.len(), 200);
+}
+
+#[tokio::test]
+async fn names() {
+    let _serial = crate::SERIAL.lock().await;
+    let env = setup(false);
+    let (a, a2, b) = (login("alice", "alice-pw").await, login("alice", "alice-pw").await, login("bob", "bob-pw-1").await);
+    api("PUT", "contacts/alice", &b, Value::Null).await;
+    let (mut ea2, mut eb) = (listen(&a2), listen(&b));
+    eb.pending();
+
+    assert_eq!(api("PUT", "name", "", json!({"name": "x"})).await.0, StatusCode::UNAUTHORIZED);
+    for bad in ["a\nb", "\u{202e}ecilA", &"x".repeat(65)] {
+        assert_eq!(api("PUT", "name", &a, json!({"name": bad})).await.0, StatusCode::BAD_REQUEST, "{bad:?}");
+    }
+    assert_eq!(api("PUT", "name", &a, json!({"name": "é".repeat(64)})).await.0, StatusCode::NO_CONTENT, "64 characters");
+    assert_eq!(api("PUT", "name", &a, json!({"name": "  Alice Liddell "})).await.0, StatusCode::NO_CONTENT);
+    let ev = json!({"type": "profile", "username": "alice", "name": "Alice Liddell", "avatar": 0});
+    // Bob has alice as a contact; alice's other device updates too.
+    assert_eq!(eb.pending().last(), Some(&ev));
+    assert_eq!(ea2.pending().last(), Some(&ev));
+    assert_eq!(api("GET", "me", &a, Value::Null).await.1, json!({"username": "alice", "name": "Alice Liddell", "avatar": 0}));
+    assert_eq!(api("GET", "contacts", &b, Value::Null).await.1, json!([{"username": "alice", "name": "Alice Liddell", "avatar": 0, "online": true, "seen": 0}]));
+    let (_, v) = api("POST", "login", "", json!({"username": "alice", "password": "alice-pw"})).await;
+    assert_eq!(v["name"], "Alice Liddell");
+
+    let (_, call) = api("POST", "calls", &a, json!({"to": "bob", "video": true})).await;
+    assert_eq!(eb.wait("incoming").await["call"]["name"], "Alice Liddell");
+    assert_eq!(history(&b).await[0]["name"], "Alice Liddell");
+    assert_eq!(history(&a).await[0]["name"], "", "bob has no name");
+    api("POST", &format!("calls/{}/cancel", call["id"].as_str().unwrap()), &a, Value::Null).await;
+
+    // Kept across restarts; empty goes back to the username.
+    init(env.data.path(), env._groups.path());
+    assert_eq!(api("GET", "me", &a, Value::Null).await.1["name"], "Alice Liddell");
+    assert_eq!(api("PUT", "name", &a, json!({"name": ""})).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(api("GET", "me", &a, Value::Null).await.1["name"], "");
+}
+
+#[tokio::test]
+async fn admin_names() {
+    let _serial = crate::SERIAL.lock().await;
+    let env = setup(false);
+    let b = login("bob", "bob-pw-1").await;
+    api("PUT", "contacts/alice", &b, Value::Null).await;
+    let mut eb = listen(&b);
+    let basic = |u: &str, p: &str| format!("Basic {}", base64::engine::general_purpose::STANDARD.encode(format!("{u}:{p}")));
+    let call = |method: &str, path: &str, auth: String, body: &str| {
+        let r = HttpRequest::builder()
+            .method(method)
+            .uri(format!("http://localhost/calls-api/v1/admin/{path}"))
+            .header("Authorization", auth)
+            .body(Body::from(body.to_owned()))
+            .unwrap();
+        async move {
+            let res = crate::web::router().oneshot(r).await.unwrap();
+            let code = res.status();
+            let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+            (code, serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null))
+        }
+    };
+    let admin = || basic("root", "root-pw");
+
+    // Only an administrator: not a calling account, not a wrong password.
+    for who in [basic("alice", "alice-pw"), basic("root", "nope")] {
+        assert_eq!(call("GET", "accounts", who.clone(), "").await.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(call("POST", "invites/bob", who.clone(), "").await.0, StatusCode::UNAUTHORIZED);
+        assert_eq!(call("PUT", "names/alice", who, r#"{"name": "X"}"#).await.0, StatusCode::UNAUTHORIZED);
+    }
+    assert_eq!(call("PUT", "names/alice", admin(), r#"{"name": "Alice Liddell"}"#).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(eb.wait("profile").await["name"], "Alice Liddell", "contacts are told");
+    assert_eq!(call("PUT", "names/alice", admin(), "{\"name\": \"a\\nb\"}").await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(call("PUT", "names/nobody", admin(), r#"{"name": "N"}"#).await.0, StatusCode::NOT_FOUND);
+    let (code, accounts) = call("GET", "accounts", admin(), "").await;
+    assert_eq!(code, StatusCode::OK);
+    let find = |u: &str| accounts.as_array().unwrap().iter().find(|a| a["username"] == u).cloned().unwrap();
+    assert_eq!((&find("alice")["name"], &find("alice")["password"]), (&json!("Alice Liddell"), &json!(true)));
+    assert_eq!((&find("bob")["name"], &find("bob")["admin"]), (&json!(""), &json!(false)));
+    let a = login("alice", "alice-pw").await;
+    assert_eq!(api("GET", "me", &a, Value::Null).await.1["name"], "Alice Liddell");
+    drop(env);
+}
+
+#[tokio::test]
+async fn invite_codes() {
+    let _serial = crate::SERIAL.lock().await;
+    let env = setup(false);
+    let group = settings().group;
+    // Accounts made by the admin without a password: nobody can sign in to them.
+    for u in ["dave", "erin"] {
+        config::store().update_user(&group, u, false, "", &UserDescription::default()).unwrap();
+    }
+    let dave_login = || api("POST", "login", "", json!({"username": "dave", "password": "dave-password"}));
+    assert_eq!(dave_login().await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(api("POST", "login", "", json!({"username": "dave", "password": ""})).await.0, StatusCode::UNAUTHORIZED);
+
+    let admin = |path: &str| {
+        let r = HttpRequest::builder()
+            .method("POST")
+            .uri(format!("http://localhost/calls-api/v1/admin/{path}"))
+            .header("Authorization", format!("Basic {}", base64::engine::general_purpose::STANDARD.encode("root:root-pw")))
+            .body(Body::empty())
+            .unwrap();
+        async move {
+            let res = crate::web::router().oneshot(r).await.unwrap();
+            let code = res.status();
+            let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+            (code, serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null))
+        }
+    };
+    let (code, inv) = admin("invites/dave").await;
+    assert_eq!(code, StatusCode::OK);
+    let code1 = inv["code"].as_str().unwrap().to_owned();
+    assert!(code1.len() >= 20, "{code1}");
+    let expires = OffsetDateTime::parse(inv["expires"].as_str().unwrap(), &time::format_description::well_known::Rfc3339).unwrap();
+    assert!(expires > now() + time::Duration::days(6) && expires <= now() + time::Duration::days(7));
+    assert_eq!(admin("invites/dave").await.1["code"], code1.as_str(), "the same code until used");
+    assert_eq!(admin("invites/alice").await.0, StatusCode::CONFLICT, "alice has a password");
+    assert_eq!(admin("invites/nobody").await.0, StatusCode::NOT_FOUND);
+
+    let claim = |user: &str, code: &str, pw: &str| api("POST", "claim", "", json!({"username": user, "code": code, "password": pw}));
+    assert_eq!(claim("dave", "wrong", "dave-password").await.0, StatusCode::GONE);
+    assert_eq!(claim("erin", &code1, "dave-password").await.0, StatusCode::GONE, "dave's code isn't erin's");
+    assert_eq!(claim("dave", &code1, "short").await.0, StatusCode::BAD_REQUEST);
+
+    // Kept across a restart; used once, then gone.
+    init(env.data.path(), env._groups.path());
+    let (code, r) = claim("dave", &code1, "dave-password").await;
+    assert_eq!(code, StatusCode::OK);
+    assert_eq!((&r["username"], &r["name"]), (&json!("dave"), &json!("")));
+    assert_eq!(api("GET", "me", r["session"].as_str().unwrap(), Value::Null).await.1["username"], "dave");
+    assert_eq!(dave_login().await.0, StatusCode::OK);
+    assert_eq!(claim("dave", &code1, "other-password").await.0, StatusCode::GONE, "used");
+    assert_eq!(admin("invites/dave").await.0, StatusCode::CONFLICT, "dave has a password now");
+
+    // An expired code is refused.
+    let erin = admin("invites/erin").await.1["code"].as_str().unwrap().to_owned();
+    lock().invites.get_mut("erin").unwrap().expires = now() - time::Duration::seconds(1);
+    assert_eq!(claim("erin", &erin, "erin-password").await.0, StatusCode::GONE);
+    assert_ne!(admin("invites/erin").await.1["code"], erin.as_str(), "a new code");
+}
+
+#[tokio::test]
+async fn back_office() {
+    let _serial = crate::SERIAL.lock().await;
+    let env = setup(false);
+    let group = settings().group;
+    let b = login("bob", "bob-pw-1").await;
+    // Not an administrator yet: refused, signed in or not.
+    assert_eq!(api("GET", "admin/accounts", &b, Value::Null).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(api("GET", "admin/accounts", "", Value::Null).await.0, StatusCode::UNAUTHORIZED);
+    // The role is Galène's admin permission; their other permissions stay.
+    let desc = UserDescription { permissions: galene_config::Permissions::named("present").unwrap(), ..Default::default() };
+    let etag = config::store().get_user_tag(&group, "alice", false).unwrap();
+    config::store().update_user(&group, "alice", false, &etag, &desc).unwrap();
+    let a = login("alice", "alice-pw").await;
+    assert_eq!(api("PUT", "admin/roles/alice", &a, json!({"admin": true})).await.0, StatusCode::FORBIDDEN);
+    let etag = config::store().get_user_tag(&group, "alice", false).unwrap();
+    let desc = UserDescription { permissions: galene_config::Permissions::List(vec!["present".into(), "admin".into()]), ..Default::default() };
+    config::store().update_user(&group, "alice", false, &etag, &desc).unwrap();
+    let (code, list) = api("GET", "admin/accounts", &a, Value::Null).await;
+    assert_eq!(code, StatusCode::OK);
+    let row = |list: &Value, u: &str| list.as_array().unwrap().iter().find(|r| r["username"] == u).cloned();
+    let alice = row(&list, "alice").unwrap();
+    assert_eq!((&alice["admin"], &alice["password"], &alice["invite"], &alice["devices"]), (&json!(true), &json!(true), &Value::Null, &json!(0)));
+
+    // A new account: no password, an invite; its name; a taken or bad username is refused.
+    let (code, inv) = api("POST", "admin/accounts", &a, json!({"username": "dave", "name": " Dave D "})).await;
+    assert_eq!(code, StatusCode::CREATED);
+    assert_eq!(api("POST", "admin/accounts", &a, json!({"username": "dave"})).await.0, StatusCode::CONFLICT);
+    assert_eq!(api("POST", "admin/accounts", &a, json!({"username": "a/b"})).await.0, StatusCode::BAD_REQUEST);
+    let dave = row(&api("GET", "admin/accounts", &a, Value::Null).await.1, "dave").unwrap();
+    assert_eq!((&dave["name"], &dave["password"], &dave["seen"]), (&json!("Dave D"), &json!(false), &json!(0)));
+    assert!(dave["invite"].is_string());
+    let claim = |code: &str, pw: &str| api("POST", "claim", "", json!({"username": "dave", "code": code, "password": pw}));
+    let (code, r) = claim(inv["code"].as_str().unwrap(), "dave-password").await;
+    assert_eq!(code, StatusCode::OK);
+    let d = r["session"].as_str().unwrap().to_owned();
+
+    // A new sign-in link: the password goes, with every session; the link sets a new one.
+    assert_eq!(api("POST", "admin/invites/dave", &a, Value::Null).await.0, StatusCode::CONFLICT, "has a password");
+    let (code, inv2) = api("POST", "admin/invites/dave", &a, json!({"reset": true})).await;
+    assert_eq!(code, StatusCode::OK);
+    assert_ne!(inv2["code"], inv["code"]);
+    assert_eq!(api("GET", "me", &d, Value::Null).await.0, StatusCode::UNAUTHORIZED, "signed out");
+    assert_eq!(api("POST", "login", "", json!({"username": "dave", "password": "dave-password"})).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(claim(inv2["code"].as_str().unwrap(), "dave-password-2").await.0, StatusCode::OK);
+
+    // Roles: given and taken; never your own.
+    assert_eq!(api("PUT", "admin/roles/bob", &a, json!({"admin": true})).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(api("GET", "admin/accounts", &b, Value::Null).await.0, StatusCode::OK, "bob is an admin now");
+    assert_eq!(api("PUT", "admin/roles/bob", &b, json!({"admin": false})).await.0, StatusCode::CONFLICT, "not his own");
+    assert_eq!(api("PUT", "admin/roles/bob", &a, json!({"admin": false})).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(api("GET", "admin/accounts", &b, Value::Null).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(account(&group, "alice").unwrap().permissions, galene_config::Permissions::List(vec!["present".into(), "admin".into()]));
+    assert_eq!(api("PUT", "admin/roles/nobody", &a, json!({"admin": true})).await.0, StatusCode::NOT_FOUND);
+
+    // Deleting: never your own; the account, its sessions and data go, and a new account
+    // with the same name starts clean.
+    assert_eq!(api("DELETE", "admin/accounts/alice", &a, Value::Null).await.0, StatusCode::CONFLICT);
+    let d = login("dave", "dave-password-2").await;
+    api("PUT", "name", &d, json!({"name": "Old Dave"})).await;
+    assert!(env.data.path().join("var/calls/dave.json").exists());
+    assert_eq!(api("DELETE", "admin/accounts/dave", &a, Value::Null).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(api("GET", "me", &d, Value::Null).await.0, StatusCode::UNAUTHORIZED);
+    assert!(!env.data.path().join("var/calls/dave.json").exists());
+    assert!(row(&api("GET", "admin/accounts", &a, Value::Null).await.1, "dave").is_none());
+    assert_eq!(api("DELETE", "admin/accounts/dave", &a, Value::Null).await.0, StatusCode::NOT_FOUND);
+    api("POST", "admin/accounts", &a, json!({"username": "dave"})).await;
+    assert_eq!(row(&api("GET", "admin/accounts", &a, Value::Null).await.1, "dave").unwrap()["name"], "");
+
+    // The calls going on: none.
+    assert_eq!(api("GET", "admin/calls", &a, Value::Null).await, (StatusCode::OK, json!([])));
+}
+
+#[tokio::test]
+async fn invite_links() {
+    let _serial = crate::SERIAL.lock().await;
+    let env = setup(false);
+    let go = |path: &str, ua: &str| {
+        let r = HttpRequest::builder().uri(format!("http://calls.example:8443{path}")).header("User-Agent", ua).body(Body::empty()).unwrap();
+        async move {
+            let res = crate::web::router().oneshot(r).await.unwrap();
+            (res.status(), res.headers().get("location").map(|v| v.to_str().unwrap().to_owned()).unwrap_or_default())
+        }
+    };
+    let phone = "Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Mobile Safari/537.36";
+    let in_app = "Mozilla/5.0 (Linux; Android 15; Pixel 9; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/140.0 Mobile Safari/537.36";
+    let desktop = "Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Safari/537.36";
+
+    // A plain-http server: the app only opens https, so everyone gets the web page.
+    assert_eq!(go("/invite/bob", phone).await, (StatusCode::FOUND, "http://calls.example:8443/calls/#u=bob".into()));
+
+    let config = r#"{"writableGroups": true, "proxyURL": "https://calls.example:8443"}"#;
+    std::fs::write(env.data.path().join("config.json"), config).unwrap();
+    crate::config::init(env._groups.path(), env.data.path());
+    assert_eq!(go("/invite/bob", desktop).await.1, "https://calls.example:8443/calls/#u=bob");
+    assert_eq!(go("/invite/bob", in_app).await.1, "https://calls.example:8443/calls/#u=bob", "a web view can't open apps");
+    let fallback = "https%3A%2F%2Fcalls.example%3A8443%2Fcalls%2F%23u%3Dbob";
+    let want = format!("intent://calls.example:8443/calls/?u=bob#Intent;scheme=twogether;package=app.twogether;S.browser_fallback_url={fallback};end");
+    assert_eq!(go("/invite/bob", phone).await, (StatusCode::FOUND, want));
+    // Whatever a username holds can't break out of its place in the URL.
+    let (_, odd) = go("/invite/a%3Bb%23c%20d", phone).await;
+    assert!(odd.starts_with("intent://calls.example:8443/calls/?u=a%3Bb%23c%20d#Intent;"), "{odd}");
+    assert_eq!(go("/invite/..", phone).await.0, StatusCode::NOT_FOUND);
+    let (_, with_code) = go("/invite/bob?code=Ab1_-x", phone).await;
+    assert!(with_code.starts_with("intent://calls.example:8443/calls/?u=bob&code=Ab1_-x#Intent;"), "{with_code}");
+    assert!(with_code.contains("%23u%3Dbob%26code%3DAb1_-x;end"), "{with_code}");
+    assert_eq!(go("/invite/bob?code=Ab1_-x", desktop).await.1, "https://calls.example:8443/calls/#u=bob&code=Ab1_-x");
+    assert_eq!(go("/invite/bob?code=a%23b", desktop).await.1, "https://calls.example:8443/calls/#u=bob", "not a code");
+}
+
+/// A raw request (the picture endpoints don't take JSON): status, headers and body.
+async fn raw(method: &str, path: &str, session: &str, body: Vec<u8>) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
+    let mut r = HttpRequest::builder().method(method).uri(format!("http://localhost/calls-api/v1/{path}"));
+    if !session.is_empty() {
+        r = r.header("Authorization", format!("Bearer {session}"));
+    }
+    let res = crate::web::router().oneshot(r.body(Body::from(body)).unwrap()).await.unwrap();
+    let (parts, body) = res.into_parts();
+    (parts.status, parts.headers, axum::body::to_bytes(body, usize::MAX).await.unwrap().to_vec())
+}
+
+#[tokio::test]
+async fn avatars() {
+    let _serial = crate::SERIAL.lock().await;
+    let env = setup(false);
+    let (a, b) = (login("alice", "alice-pw").await, login("bob", "bob-pw-1").await);
+    api("PUT", "contacts/alice", &b, Value::Null).await;
+    let mut eb = listen(&b);
+    let jpeg = |n: usize| [&[0xff, 0xd8, 0xff, 0xe0][..], &vec![7; n], &[0xff, 0xd9]].concat();
+
+    assert_eq!(raw("PUT", "avatar", "", jpeg(10)).await.0, StatusCode::UNAUTHORIZED);
+    assert_eq!(raw("PUT", "avatar", &a, b"<svg onload=alert(1)>".to_vec()).await.0, StatusCode::BAD_REQUEST, "not a JPEG");
+    assert_eq!(raw("PUT", "avatar", &a, jpeg(256 * 1024)).await.0, StatusCode::PAYLOAD_TOO_LARGE);
+    assert_eq!(raw("GET", "avatars/alice", &b, vec![]).await.0, StatusCode::NOT_FOUND, "none yet");
+
+    let (code, _, body) = raw("PUT", "avatar", &a, jpeg(1000)).await;
+    assert_eq!(code, StatusCode::OK);
+    let v1 = serde_json::from_slice::<Value>(&body).unwrap()["avatar"].as_u64().unwrap();
+    assert!(v1 > 0);
+    let ev = eb.wait("profile").await;
+    assert_eq!(ev, json!({"type": "profile", "username": "alice", "name": "", "avatar": v1}));
+    assert_eq!(api("GET", "me", &a, Value::Null).await.1["avatar"], v1);
+    assert_eq!(api("GET", "contacts", &b, Value::Null).await.1[0]["avatar"], v1);
+
+    // Any signed-in user may fetch it, nobody else; served so it can't be taken for a page.
+    assert_eq!(raw("GET", "avatars/alice", "", vec![]).await.0, StatusCode::UNAUTHORIZED);
+    let (code, headers, body) = raw("GET", &format!("avatars/alice?v={v1}"), &b, vec![]).await;
+    assert_eq!((code, body), (StatusCode::OK, jpeg(1000)));
+    assert_eq!(headers["content-type"], "image/jpeg");
+    assert_eq!(headers["x-content-type-options"], "nosniff");
+    assert_eq!(headers["cache-control"], "private, max-age=31536000, immutable");
+    assert!(headers["content-security-policy"].to_str().unwrap().contains("sandbox"));
+    assert_eq!(raw("GET", "avatars/..%2Fcall-sessions", &b, vec![]).await.0, StatusCode::NOT_FOUND);
+
+    // A new picture gets a new version; calls and history carry it.
+    let (_, _, body) = raw("PUT", "avatar", &a, jpeg(2000)).await;
+    let v2 = serde_json::from_slice::<Value>(&body).unwrap()["avatar"].as_u64().unwrap();
+    assert!(v2 > v1);
+    let (_, call) = api("POST", "calls", &a, json!({"to": "bob"})).await;
+    assert_eq!(eb.wait("incoming").await["call"]["avatar"], v2);
+    assert_eq!(history(&b).await[0]["avatar"], v2);
+    api("POST", &format!("calls/{}/cancel", call["id"].as_str().unwrap()), &a, Value::Null).await;
+
+    // Kept across restarts; deleting it removes the file and tells the contacts.
+    init(env.data.path(), env._groups.path());
+    assert_eq!(raw("GET", "avatars/alice", &b, vec![]).await.2, jpeg(2000));
+    let mut eb = listen(&b);
+    assert_eq!(raw("DELETE", "avatar", &a, vec![]).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(eb.wait("profile").await["avatar"], 0);
+    assert_eq!(raw("GET", "avatars/alice", &b, vec![]).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(api("GET", "me", &a, Value::Null).await.1["avatar"], 0);
+}
+
+// ---------- push ----------
+
+#[derive(Default)]
+struct Mock {
+    token_requests: Vec<Value>,
+    messages: Vec<Value>,
+}
+
+/// A local stand-in for Google's token endpoint and FCM.
+async fn mock_fcm(seen: Arc<StdMutex<Mock>>) -> String {
+    use rsa::pkcs8::DecodePrivateKey;
+    use rsa::signature::Verifier;
+    let public = rsa::PrivateKey::from_pkcs8_pem(TEST_KEY).unwrap().to_public_key();
+    let verifier = rsa::pkcs1v15::VerifyingKey::<Sha256>::new(public);
+    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let base = format!("http://{}", listener.local_addr().unwrap());
+    let s1 = seen.clone();
+    let app = Router::new()
+        .route(
+            "/token",
+            post(move |body: Bytes| async move {
+                let form: std::collections::HashMap<String, String> = url::form_urlencoded::parse(&body).into_owned().collect();
+                assert_eq!(form["grant_type"], "urn:ietf:params:oauth:grant-type:jwt-bearer");
+                let parts: Vec<&str> = form["assertion"].split('.').collect();
+                let b64 = |s: &str| base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(s).unwrap();
+                let sig = rsa::pkcs1v15::Signature::try_from(b64(parts[2]).as_slice()).unwrap();
+                verifier.verify(format!("{}.{}", parts[0], parts[1]).as_bytes(), &sig).expect("RS256 signature");
+                let header: Value = serde_json::from_slice(&b64(parts[0])).unwrap();
+                assert_eq!(header["alg"], "RS256");
+                let claims: Value = serde_json::from_slice(&b64(parts[1])).unwrap();
+                s1.lock().unwrap().token_requests.push(claims);
+                reply(StatusCode::OK, json!({"access_token": "access-1", "expires_in": 3600, "token_type": "Bearer"}))
+            }),
+        )
+        .route(
+            "/v1/projects/{project}/messages:send",
+            post(move |UrlPath(project): UrlPath<String>, headers: HeaderMap, body: Bytes| async move {
+                assert_eq!(project, "test-project");
+                assert_eq!(headers["authorization"], "Bearer access-1");
+                let m: Value = serde_json::from_slice(&body).unwrap();
+                let dead = m["message"]["token"] == "dead-device";
+                seen.lock().unwrap().messages.push(m);
+                if dead {
+                    let details = json!([{"@type": "type.googleapis.com/google.firebase.fcm.v1.FcmError", "errorCode": "UNREGISTERED"}]);
+                    return reply(StatusCode::NOT_FOUND, json!({"error": {"code": 404, "status": "NOT_FOUND", "details": details}}));
+                }
+                reply(StatusCode::OK, json!({"name": "projects/test-project/messages/1"}))
+            }),
+        );
+    tokio::spawn(async move { axum::serve(listener, app).await.unwrap() });
+    base
+}
+
+async fn until(what: &str, f: impl Fn() -> bool) {
+    let t0 = Instant::now();
+    while !f() {
+        assert!(t0.elapsed() < Duration::from_secs(10), "timed out waiting for {what}");
+        tokio::time::sleep(Duration::from_millis(20)).await;
+    }
+}
+
+fn tokens_of(user: &str) -> Vec<String> {
+    lock().user(user).push.iter().map(|p| p.token.clone()).collect()
+}
+
+#[tokio::test(flavor = "multi_thread")]
+async fn push_messages() {
+    let _serial = crate::SERIAL.lock().await;
+    let env = setup(false);
+    let seen = Arc::new(StdMutex::new(Mock::default()));
+    let base = mock_fcm(seen.clone()).await;
+    let key = json!({
+        "type": "service_account",
+        "project_id": "test-project",
+        "client_email": "twogether@test-project.iam.gserviceaccount.com",
+        "private_key": TEST_KEY,
+        "token_uri": format!("{base}/token"),
+    });
+    std::fs::write(env.data.path().join("fcm.json"), key.to_string()).unwrap();
+    std::fs::write(env.data.path().join("calls.json"), r#"{"fcm": "fcm.json"}"#).unwrap();
+    push::ENDPOINTS.write().unwrap().fcm = base.clone();
+    assert_eq!(api("GET", "config", "", Value::Null).await.1, json!({"registration": false, "push": true}));
+
+    let (a, b, b_phone) = (login("alice", "alice-pw").await, login("bob", "bob-pw-1").await, login("bob", "bob-pw-1").await);
+    for (s, t, host) in [(&b, "bob-device", "localhost"), (&b, "dead-device", "localhost"), (&b_phone, "bob-phone", "phone.example:8443")] {
+        let (code, _) = api_via(host, "POST", "push", s, json!({"token": t, "platform": "android"})).await;
+        assert_eq!(code, StatusCode::NO_CONTENT);
+    }
+    assert_eq!(api("POST", "push", &b, json!({"token": ""})).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(tokens_of("bob"), ["bob-device", "dead-device", "bob-phone"]);
+
+    // The caller reaches the server under yet another address: each device gets its own.
+    let (_, call) = api_via("caller.example", "POST", "calls", &a, json!({"to": "bob", "video": true})).await;
+    let id = call["id"].as_str().unwrap().to_owned();
+    until("incoming pushes", || seen.lock().unwrap().messages.len() == 3).await;
+    {
+        let m = seen.lock().unwrap();
+        let msg = &m.messages[0]["message"];
+        assert_eq!(msg["token"], "bob-device");
+        assert_eq!(msg["data"], json!({"type": "incoming", "id": id, "caller": "alice", "name": "", "avatar": "0", "video": "1", "server": "http://localhost"}));
+        assert_eq!(msg["android"], json!({"priority": "high", "ttl": "45s"}));
+        let phone = m.messages.iter().find(|m| m["message"]["token"] == "bob-phone").unwrap();
+        assert_eq!(phone["message"]["data"]["server"], "http://phone.example:8443");
+        assert_eq!(m.token_requests.len(), 1);
+        let claims = &m.token_requests[0];
+        assert_eq!((&claims["iss"], &claims["aud"]), (&json!("twogether@test-project.iam.gserviceaccount.com"), &json!(format!("{base}/token"))));
+        assert_eq!(claims["scope"], "https://www.googleapis.com/auth/firebase.messaging");
+        assert_eq!(claims["exp"].as_u64().unwrap() - claims["iat"].as_u64().unwrap(), 3600);
+    }
+    until("the unregistered token dropped", || !tokens_of("bob").contains(&"dead-device".to_string())).await;
+
+    // Answered on the phone: the other device stops ringing, the phone isn't told.
+    api("POST", &format!("calls/{id}/accept"), &b_phone, Value::Null).await;
+    until("cancelled push", || seen.lock().unwrap().messages.len() == 4).await;
+    {
+        let m = seen.lock().unwrap();
+        let msg = &m.messages[3]["message"];
+        assert_eq!((&msg["token"], &msg["data"]), (&json!("bob-device"), &json!({"type": "cancelled", "id": id})));
+        assert_eq!(msg["android"], json!({"priority": "high"}));
+    }
+    api("POST", &format!("calls/{id}/end"), &a, Value::Null).await;
+
+    // Cancelled: every device; the access token is reused.
+    let (_, call) = api("POST", "calls", &a, json!({"to": "bob"})).await;
+    let id = call["id"].as_str().unwrap().to_owned();
+    until("incoming pushes", || seen.lock().unwrap().messages.len() == 6).await;
+    assert_eq!(seen.lock().unwrap().messages[4]["message"]["data"]["video"], "0");
+    api("POST", &format!("calls/{id}/cancel"), &a, Value::Null).await;
+    until("cancelled pushes", || seen.lock().unwrap().messages.len() == 8).await;
+    assert!(seen.lock().unwrap().messages[6..].iter().all(|m| m["message"]["data"]["type"] == "cancelled"));
+    assert_eq!(seen.lock().unwrap().token_requests.len(), 1);
+
+    // A device moves to the account that registers it last; logout drops a session's tokens.
+    let c = login("carol", "carol-pw").await;
+    assert_eq!(api("POST", "push", &c, json!({"token": "bob-phone"})).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(tokens_of("bob"), ["bob-device"]);
+    assert_eq!(tokens_of("carol"), ["bob-phone"]);
+    api("POST", "logout", &c, Value::Null).await;
+    assert!(tokens_of("carol").is_empty());
+    assert_eq!(api("DELETE", "push/bob-device", &b, Value::Null).await.0, StatusCode::NO_CONTENT);
+    assert!(tokens_of("bob").is_empty());
+
+    // Declined on one device: the others are told.
+    for (s, t) in [(&b, "bob-device"), (&b_phone, "bob-phone")] {
+        api("POST", "push", s, json!({"token": t})).await;
+    }
+    let n = seen.lock().unwrap().messages.len();
+    let (_, call) = api("POST", "calls", &a, json!({"to": "bob"})).await;
+    until("incoming pushes", || seen.lock().unwrap().messages.len() == n + 2).await;
+    api("POST", &format!("calls/{}/decline", call["id"].as_str().unwrap()), &b, Value::Null).await;
+    until("cancelled push", || seen.lock().unwrap().messages.len() == n + 3).await;
+    assert_eq!(seen.lock().unwrap().messages[n + 2]["message"]["token"], "bob-phone");
+}

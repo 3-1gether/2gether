@@ -1,0 +1,230 @@
+// The calls app's languages: English (the strings in the code) and Persian. The device's
+// language by default; Settings → Language overrides it (twogether-lang: 'en' or 'fa').
+// Loaded in <head>, so the page has its language and direction before it is drawn.
+
+'use strict';
+
+const LANG_KEY = 'twogether-lang';
+
+/** 'system', 'en' or 'fa': the choice in the settings. */
+function langChoice() {
+    try {
+        let l = localStorage.getItem(LANG_KEY);
+        return l === 'en' || l === 'fa' ? l : 'system';
+    } catch(e) {
+        return 'system';
+    }
+}
+
+/** The UI's language: the choice, or for 'system' the device's first language if we have it. */
+const LANG = (() => {
+    let c = langChoice();
+    if(c !== 'system')
+        return c;
+    let first = (navigator.languages && navigator.languages[0]) || navigator.language || '';
+    return first.toLowerCase().startsWith('fa') ? 'fa' : 'en';
+})();
+
+/** For toLocale*String: Persian digits and the Solar Hijri calendar in Persian. */
+const LOCALE = LANG === 'fa' ? 'fa-IR' : [];
+
+document.documentElement.lang = LANG;
+document.documentElement.dir = LANG === 'fa' ? 'rtl' : 'ltr';
+
+const FA = {
+    // calls.html
+    'Calls · 2gether': 'تماس‌ها · 2gether',
+    'Sign in': 'ورود',
+    'Username': 'نام کاربری',
+    'Username:': 'نام کاربری:',
+    'Password': 'رمز عبور',
+    'At least 8 characters.': 'دست‌کم ۸ نویسه.',
+    'Open in the 2gether app': 'باز کردن در برنامهٔ 2gether',
+    'New here?': 'تازه‌وارد هستید؟',
+    'Create an account': 'ساختن حساب',
+    'Calls': 'تماس‌ها',
+    'Reconnecting…': 'در حال اتصال دوباره…',
+    'Settings': 'تنظیمات',
+    'Contacts': 'مخاطبین',
+    'Recent': 'اخیر',
+    'Add a contact by username': 'افزودن مخاطب با نام کاربری',
+    'Add': 'افزودن',
+    'No contacts yet. Add someone by their exact username.': 'هنوز مخاطبی ندارید. کسی را با نام کاربری دقیقش اضافه کنید.',
+    'Recent calls': 'تماس‌های اخیر',
+    'No calls yet.': 'هنوز تماسی نداشته‌اید.',
+    'Back': 'بازگشت',
+    'Account': 'حساب',
+    'Photo': 'عکس',
+    'Remove': 'حذف',
+    'Choose…': 'انتخاب…',
+    'Change password': 'تغییر رمز عبور',
+    'Appearance': 'ظاهر',
+    'Theme': 'پوسته',
+    'System': 'مانند دستگاه',
+    'Light': 'روشن',
+    'Dark': 'تیره',
+    'Language': 'زبان',
+    'Sign out': 'خروج از حساب',
+    'Decline': 'رد کردن',
+    'Accept as a voice call': 'پاسخ به‌صورت تماس صوتی',
+    'Voice': 'صوتی',
+    'Accept with video': 'پاسخ با تصویر',
+    'Video': 'تصویری',
+    'Call': 'تماس',
+    'Your camera': 'دوربین شما',
+    'Call duration': 'مدت تماس',
+    'Mute microphone': 'بی‌صدا کردن میکروفون',
+    'Unmute microphone': 'روشن کردن میکروفون',
+    'Turn camera off': 'خاموش کردن دوربین',
+    'Turn camera on': 'روشن کردن دوربین',
+    'Switch between front and back camera': 'جابه‌جایی دوربین جلو و عقب',
+    'End call': 'پایان تماس',
+    'Cancel call': 'لغو تماس',
+    'Current password': 'رمز عبور فعلی',
+    'New password': 'رمز عبور جدید',
+    'Cancel': 'انصراف',
+    'Change': 'تغییر',
+    'Your name': 'نام شما',
+    'Name': 'نام',
+    'Save': 'ذخیره',
+
+    // calls.js
+    'Yesterday': 'دیروز',
+    'You have been signed out. Please sign in again.': 'از حساب خارج شدید. لطفاً دوباره وارد شوید.',
+    'Create account': 'ساختن حساب',
+    'Already have an account?': 'حساب دارید؟',
+    'Choose your password': 'رمز عبورتان را انتخاب کنید',
+    'Set password and sign in': 'تعیین رمز و ورود',
+    'This invite link has expired or was already used. Sign in, or ask for a new link.':
+        'این پیوند دعوت منقضی شده یا پیش‌تر استفاده شده است. وارد شوید یا پیوند تازه‌ای بخواهید.',
+    'Wrong username or password.': 'نام کاربری یا رمز عبور نادرست است.',
+    'Your password was changed.': 'رمز عبورتان تغییر کرد.',
+    'Your name: {name}. Change it': 'نام شما: {name}. تغییر دادن',
+    'Your photo was changed.': 'عکستان تغییر کرد.',
+    "Couldn't read that picture.": 'این تصویر خوانده نشد.',
+    'Your photo was removed.': 'عکستان حذف شد.',
+    'Your contacts see this name. They find you by your username, {username}.':
+        'مخاطبانتان این نام را می‌بینند. شما را با نام کاربری‌تان، {username}، پیدا می‌کنند.',
+    'Your name was changed.': 'نامتان تغییر کرد.',
+    'Your contacts now see your username.': 'مخاطبانتان اکنون نام کاربری شما را می‌بینند.',
+    'Call declined': 'تماس رد شد',
+    'Call cancelled': 'تماس لغو شد',
+    'No answer': 'پاسخی داده نشد',
+    'Missed call': 'تماس بی‌پاسخ',
+    'Call ended': 'تماس پایان یافت',
+    'Connecting…': 'در حال اتصال…',
+    'Missed call from {name}': 'تماس بی‌پاسخ از {name}',
+    'Video call': 'تماس تصویری',
+    'Voice call': 'تماس صوتی',
+    'Online': 'آنلاین',
+    'Never seen': 'تاکنون دیده نشده',
+    'Camera off': 'دوربین خاموش',
+    'Seen {time}': 'بازدید {time}',
+    'Seen yesterday {time}': 'بازدید دیروز {time}',
+    'Seen {date}': 'بازدید {date}',
+    'Remove {name} from contacts': 'حذف {name} از مخاطبین',
+    'Voice call {name}': 'تماس صوتی با {name}',
+    'Video call {name}': 'تماس تصویری با {name}',
+    '{name} added to your contacts.': '{name} به مخاطبینتان اضافه شد.',
+    'There is no user called “{name}”.': 'کاربری به نام «{name}» وجود ندارد.',
+    'Remove {name}?': '{name} حذف شود؟',
+    '{name} will no longer be in your contacts. You can add them again later.':
+        '{name} دیگر در مخاطبینتان نخواهد بود. بعداً می‌توانید دوباره اضافه‌اش کنید.',
+    '{name} removed from your contacts': '{name} از مخاطبینتان حذف شد',
+    '{call}, {duration}': '{call}، {duration}',
+    'Incoming video call': 'تماس تصویری ورودی',
+    'Incoming voice call': 'تماس صوتی ورودی',
+    'Outgoing video call': 'تماس تصویری خروجی',
+    'Outgoing voice call': 'تماس صوتی خروجی',
+    'Missed video call': 'تماس تصویری بی‌پاسخ',
+    'Missed voice call': 'تماس صوتی بی‌پاسخ',
+    'Video call, no answer': 'تماس تصویری، بی‌پاسخ',
+    'Voice call, no answer': 'تماس صوتی، بی‌پاسخ',
+    'Video call, cancelled': 'تماس تصویری، لغو شد',
+    'Voice call, cancelled': 'تماس صوتی، لغو شد',
+    'Video call, declined': 'تماس تصویری، رد شد',
+    'Voice call, declined': 'تماس صوتی، رد شد',
+    'Video call, busy': 'تماس تصویری، مشغول',
+    'Voice call, busy': 'تماس صوتی، مشغول',
+    'Video call in progress': 'تماس تصویری در جریان',
+    'Voice call in progress': 'تماس صوتی در جریان',
+    'Video call, ringing': 'تماس تصویری، در حال زنگ',
+    'Voice call, ringing': 'تماس صوتی، در حال زنگ',
+    'Call {name} back (video)': 'تماس تصویری دوباره با {name}',
+    'Call {name} back (voice)': 'تماس صوتی دوباره با {name}',
+    'Add {name} to contacts': 'افزودن {name} به مخاطبین',
+    '{name} no longer has an account.': '{name} دیگر حساب کاربری ندارد.',
+    '{n} missed': '{n} بی‌پاسخ',
+    'Accept': 'پاسخ',
+    '{name} is calling…': '{name} در حال تماس است…',
+    '{name} is calling': '{name} تماس می‌گیرد',
+    'Incoming video call from {name}': 'تماس تصویری ورودی از {name}',
+    'Incoming voice call from {name}': 'تماس صوتی ورودی از {name}',
+    'This call has already ended.': 'این تماس پیش‌تر پایان یافته است.',
+    'Calling…': 'در حال تماس…',
+    'Ringing…': 'در حال زنگ خوردن…',
+    'Calls need a secure (https) connection to use the microphone.':
+        'برای استفاده از میکروفون، تماس به اتصال امن (https) نیاز دارد.',
+    "Couldn't use the microphone: {error}": 'استفاده از میکروفون ممکن نشد: {error}',
+    "Couldn't use the camera; this is a voice call.": 'استفاده از دوربین ممکن نشد؛ این یک تماس صوتی است.',
+    '{name} is on another call': '{name} در تماس دیگری است',
+    "Couldn't join the call: {error}": 'پیوستن به تماس ممکن نشد: {error}',
+    'There is no other camera.': 'دوربین دیگری وجود ندارد.',
+
+    // the server's messages (docs/calls-api.md) that people can meet
+    'registration is closed': 'ثبت‌نام بسته است.',
+    'invalid username': 'نام کاربری نامعتبر است.',
+    'no such user': 'چنین کاربری وجود ندارد.',
+    "that's you": 'این خود شما هستید.',
+    'the name can have at most 64 characters, without control characters':
+        'نام حداکثر ۶۴ نویسه می‌تواند داشته باشد، بدون نویسه‌های کنترلی.',
+    'the password is too long': 'رمز عبور بیش از حد بلند است.',
+    'the password must have at least 8 characters': 'رمز عبور باید دست‌کم ۸ نویسه داشته باشد.',
+    'the picture is too large': 'تصویر بیش از حد بزرگ است.',
+    'the picture must be a JPEG': 'تصویر باید JPEG باشد.',
+    'this username is taken': 'این نام کاربری گرفته شده است.',
+    'wrong password': 'رمز عبور نادرست است.',
+    "you can't call yourself": 'نمی‌توانید با خودتان تماس بگیرید.',
+    'no such call': 'این تماس وجود ندارد.',
+    'wrong username or password': 'نام کاربری یا رمز عبور اشتباه است',
+};
+
+/**
+ * [s] in the UI's language, its {placeholders} filled from [vars]. In Persian the values are
+ * isolated (FSI…PDI), so a Latin username keeps its place in a right-to-left sentence.
+ */
+function t(s, vars) {
+    let fa = LANG === 'fa';
+    let r = (fa && FA[s]) || s;
+    if(!vars)
+        return r;
+    return r.replace(/\{(\w+)\}/g, (m, k) =>
+        k in vars ? (fa ? '⁨' + vars[k] + '⁩' : String(vars[k])) : m);
+}
+
+/** Digits in the UI's language. */
+function digits(s) {
+    s = String(s);
+    return LANG === 'fa' ? s.replace(/[0-9]/g, d => '۰۱۲۳۴۵۶۷۸۹'[d]) : s;
+}
+
+/** Translates the page's own text: text nodes, labels, placeholders and the title. */
+function translatePage(root = document.body) {
+    if(LANG === 'en')
+        return;
+    let walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
+    for(let n = walker.nextNode(); n; n = walker.nextNode()) {
+        let s = n.nodeValue.trim();
+        if(s && FA[s])
+            n.nodeValue = n.nodeValue.replace(s, FA[s]);
+    }
+    for(let e of root.querySelectorAll('[aria-label], [title], [placeholder]')) {
+        for(let a of ['aria-label', 'title', 'placeholder']) {
+            let v = e.getAttribute(a);
+            if(v && FA[v])
+                e.setAttribute(a, FA[v]);
+        }
+    }
+    if(FA[document.title])
+        document.title = FA[document.title];
+}

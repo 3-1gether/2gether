@@ -1,0 +1,31 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <string name="setup_hint">نشانی سرور 2gether خود را وارد کنید تا با مخاطبانتان تماس بگیرید، یا نشانی هر سرور Galène را برای جلسه‌ها.</string>
+    <string name="connect">اتصال</string>
+    <string name="switch_server_title">اتصال به %1$s؟</string>
+    <string name="switch_server">پیوندی از برنامه می‌خواهد از این پس از این سرور استفاده کند. فقط اگر آن را می‌شناسید وصل شوید: این سرور رمز عبوری را که با آن وارد می‌شوید خواهد دید.</string>
+    <string name="bad_address">این شبیه نشانی سرور نیست.</string>
+    <string name="cannot_reach">دسترسی به سرور ممکن نشد: %1$s</string>
+    <string name="untrusted_certificate">گواهی این سرور را مرجع معتبری امضا نکرده است (سرورهای Galène اغلب گواهی خودامضا دارند).\n\nفقط اگر این اثر انگشت با data/cert.pem سرور یکی است به آن اعتماد کنید:\n\n%1$s</string>
+    <string name="changed_certificate">گواهی این سرور از آخرین باری که به آن اعتماد کردید تغییر کرده است. ممکن است کسی اتصال را شنود کند.\n\nاثر انگشت جدید:\n\n%1$s</string>
+    <string name="trust">اعتماد</string>
+    <string name="certificate_rejected">گواهی مورد اعتماد نیست.</string>
+    <string name="try_again">تلاش دوباره</string>
+    <string name="downloading">در حال دریافت %1$s</string>
+    <string name="saved">%1$s در «Downloads» ذخیره شد</string>
+    <string name="save_failed">ذخیرهٔ %1$s ممکن نشد</string>
+    <string name="channel_name">جلسه یا تماس در جریان</string>
+    <string name="in_meeting">در جلسه</string>
+    <string name="leave_meeting">از جلسه خارج می‌شوید؟</string>
+    <string name="leave">خروج</string>
+    <string name="in_call">در تماس</string>
+    <string name="leave_call">تماس را قطع می‌کنید؟</string>
+    <string name="ringing_channel">تماس‌های ورودی</string>
+    <string name="incoming_video">تماس تصویری ورودی</string>
+    <string name="incoming_voice">تماس صوتی ورودی</string>
+    <string name="accept">پاسخ</string>
+    <string name="decline">رد کردن</string>
+    <string name="full_screen_calls">برای نمایش تماس‌های ورودی روی صفحهٔ قفل، به 2gether اجازهٔ اعلان‌های تمام‌صفحه بدهید. بدون آن، تماس‌ها فقط به‌صورت اعلان زنگ می‌خورند.</string>
+    <string name="open_settings">باز کردن تنظیمات</string>
+    <string name="not_now">حالا نه</string>
+</resources>

@@ -1,0 +1,334 @@
+// Browser end-to-end test for the back office (web/admin/, docs/calls-api.md "Back office"):
+// browser only, administrators only; accounts (add with an invite link, rename, roles, new
+// sign-in link, delete) and the calls going on with their quality.  Also: the site has no
+// start page or meeting, admin or stats pages any more.  Headless Chromium over CDP with a
+// fake camera, no npm dependencies (Node >= 22).
+//
+// The server needs writable groups and a global admin (to make the first administrator):
+//   D/data/config.json: {"writableGroups": true, "users": {"admin": {"password": "adminpw", "permissions": "admin"}}}
+//   twogether -insecure -http 127.0.0.1:8580 -static web -data D/data -groups D/groups -turn ""
+//
+// Run:  BASE_URL=http://127.0.0.1:8580 node tests/backoffice-e2e.mjs
+// Env:  BASE_URL (required), ADMIN_USER=admin, ADMIN_PASS=adminpw, CHROMIUM=/usr/bin/chromium,
+//       SCREENSHOTS=<dir> to save screenshots.
+
+import { spawn } from 'node:child_process';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { tmpdir } from 'node:os';
+import { join } from 'node:path';
+
+const BASE = (process.env.BASE_URL || '').replace(/\/$/, '');
+if (!BASE) { console.error('Set BASE_URL, e.g. BASE_URL=http://127.0.0.1:8580'); process.exit(2); }
+const SHOTS = process.env.SCREENSHOTS || '';
+const RUN = Math.random().toString(36).slice(2, 7);
+const [BOSS, PAT, KIM, NEWBIE] = ['boss', 'pat', 'kim', 'new'].map((n) => `${n}-${RUN}`);
+const PASSWORD = 'correct horse';
+const OFFICE = `${BASE}/admin/`;
+const API = `${BASE}/calls-api/v1/`;
+const basic = 'Basic ' + Buffer.from(`${process.env.ADMIN_USER || 'admin'}:${process.env.ADMIN_PASS || 'adminpw'}`).toString('base64');
+const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
+
+async function call(method, path, body, auth = basic) {
+  const r = await fetch(API + path, { method, headers: { Authorization: auth, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
+  return { status: r.status, body: r.status === 204 ? null : await r.json().catch(() => null) };
+}
+
+/** An account with a password (through an invite, as people get one); its session. */
+async function account(username, admin = false) {
+  const inv = await call('POST', 'admin/accounts', { username });
+  if (inv.status !== 201) throw new Error(`add ${username}: ${inv.status}`);
+  const c = await call('POST', 'claim', { username, code: inv.body.code, password: PASSWORD });
+  if (admin) await call('PUT', `admin/roles/${username}`, { admin: true });
+  return c.body.session;
+}
+
+// ---------- browser ----------
+
+const profile = mkdtempSync(join(tmpdir(), 'twogether-office-'));
+const chrome = spawn(process.env.CHROMIUM || '/usr/bin/chromium', [
+  '--headless=new', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream',
+  '--autoplay-policy=no-user-gesture-required', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
+  '--no-first-run', '--no-default-browser-check', '--disable-background-timer-throttling',
+  '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--window-size=1280,800', 'about:blank',
+], { stdio: ['ignore', 'ignore', 'pipe'] });
+const browserWs = await new Promise((resolve, reject) => {
+  let buf = '';
+  const t = setTimeout(() => reject(new Error('Chromium did not start')), 20000);
+  chrome.stderr.on('data', (d) => { buf += d; const m = buf.match(/DevTools listening on (ws:\/\/\S+)/); if (m) { clearTimeout(t); resolve(m[1]); } });
+});
+
+function connect(url) {
+  const ws = new WebSocket(url);
+  let id = 0;
+  const pending = new Map(), listeners = [];
+  ws.onmessage = (e) => {
+    const m = JSON.parse(e.data);
+    if (m.id && pending.has(m.id)) { pending.get(m.id)(m); pending.delete(m.id); } else if (m.method) for (const l of listeners) l(m);
+  };
+  const call = (method, params = {}) => new Promise((res, rej) => {
+    const i = ++id;
+    pending.set(i, (m) => (m.error ? rej(new Error(`${method}: ${m.error.message}`)) : res(m.result)));
+    ws.send(JSON.stringify({ id: i, method, params }));
+  });
+  return { call, on: (f) => listeners.push(f), opened: new Promise((r) => { ws.onopen = r; }) };
+}
+
+const browser = connect(browserWs);
+await browser.opened;
+const tabs = [];
+
+/** A tab in its own browser context; with app=true, a fake Android bridge. */
+async function tab(name, { app = false } = {}) {
+  const { browserContextId } = await browser.call('Target.createBrowserContext', {});
+  const { targetId } = await browser.call('Target.createTarget', { url: 'about:blank', browserContextId });
+  const page = connect(`ws://${new URL(browserWs).host}/devtools/page/${targetId}`);
+  await page.opened;
+  const logs = [];
+  page.on((m) => {
+    if (m.method === 'Runtime.exceptionThrown')
+      logs.push('EXCEPTION ' + (m.params.exceptionDetails.exception?.description || m.params.exceptionDetails.text));
+  });
+  await page.call('Runtime.enable');
+  await page.call('Page.enable');
+  await page.call('Emulation.setFocusEmulationEnabled', { enabled: true });
+  if (app) await page.call('Page.addScriptToEvaluateOnNewDocument', { source: 'window.TwogetherNative = {};' });
+  const ev = async (expression) => {
+    const r = await page.call('Runtime.evaluate', { expression, awaitPromise: true, returnByValue: true, userGesture: true });
+    if (r.exceptionDetails) throw new Error(`${name}: ${r.exceptionDetails.exception?.description || r.exceptionDetails.text}`);
+    return r.result?.value;
+  };
+  const t = {
+    name, ev, logs,
+    async goto(url) {
+      const loaded = new Promise((r) => page.on((m) => { if (m.method === 'Page.loadEventFired') r(); }));
+      await page.call('Page.navigate', { url });
+      await Promise.race([loaded, sleep(10000)]);
+    },
+    async waitFor(expr, label, timeout = 15000) {
+      const end = Date.now() + timeout;
+      let last;
+      while (Date.now() < end) {
+        try { last = await ev(expr); if (last) return last; } catch (e) { last = e.message; }
+        await sleep(200);
+      }
+      throw new Error(`${name}: timed out waiting for ${label} (last: ${JSON.stringify(last)})`);
+    },
+    click: (sel) => ev(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); if (!e) throw new Error('no ' + ${JSON.stringify(sel)}); e.click(); return true; })()`),
+    fill: (sel, v) => ev(`(() => { const e = document.querySelector(${JSON.stringify(sel)}); e.value = ${JSON.stringify(v)}; return true; })()`),
+    submit: (sel) => ev(`document.querySelector(${JSON.stringify(sel)}).requestSubmit(); true`),
+    async shot(file) {
+      if (!SHOTS) return;
+      const { data } = await page.call('Page.captureScreenshot', { format: 'png' });
+      writeFileSync(join(SHOTS, `${file}.png`), Buffer.from(data, 'base64'));
+    },
+    phone: () => page.call('Emulation.setDeviceMetricsOverride', { width: 390, height: 800, deviceScaleFactor: 2, mobile: true }),
+  };
+  tabs.push(t);
+  return t;
+}
+
+const visible = (sel) => `(() => { const e = document.querySelector(${JSON.stringify(sel)}); return !!e && !e.closest('[hidden]') && e.getClientRects().length > 0; })()`;
+const text = (sel) => `(document.querySelector(${JSON.stringify(sel)})?.textContent ?? '')`;
+const row = (u) => `document.querySelector('#accounts .row[data-username=${JSON.stringify(u)}]')`;
+const rowText = (u) => `(${row(u)}?.textContent ?? '')`;
+const manage = async (t, u) => {
+  await t.ev(`${row(u)}.querySelector('button').click(); true`);
+  await t.waitFor(visible('#account-dialog'), `${u}'s dialog`);
+};
+const contactRow = (u) => `[...document.querySelectorAll('#contacts .row')].find((r) => r.dataset.username === ${JSON.stringify(u)})`;
+
+async function signInCalls(t, user) {
+  await t.goto(`${BASE}/calls/`);
+  await t.waitFor(visible('#auth-form'), 'calls sign-in');
+  await t.fill('#auth-username', user);
+  await t.fill('#auth-password', PASSWORD);
+  await t.click('#auth-submit');
+  await t.waitFor(visible('#home'), `${user} in calls`);
+}
+
+const results = [];
+async function step(name, f) {
+  const t0 = Date.now();
+  try {
+    await f();
+    results.push(true);
+    console.log(`ok   ${name} (${Date.now() - t0}ms)`);
+  } catch (e) {
+    results.push(false);
+    console.log(`FAIL ${name}: ${e.message}`);
+    for (const t of tabs) await t.shot(`fail-${results.length}-${t.name}`).catch(() => {});
+    throw e;
+  }
+}
+
+// ---------- tests ----------
+
+let exitCode = 0;
+try {
+  const boss = await tab('boss');
+  let newbieSession;
+
+  await step('the site is the calls app: no start page, meeting, admin or stats pages', async () => {
+    const root = await fetch(`${BASE}/`, { redirect: 'manual' });
+    if (root.status < 300 || root.status > 308 || root.headers.get('location') !== '/calls/') throw new Error(`/: ${root.status} ${root.headers.get('location')}`);
+    for (const p of ['/index.html', '/manage.html', '/stats.html', '/change-password.html', '/group/test/', '/mainpage.js'])
+      if ((await fetch(BASE + p)).status !== 404) throw new Error(`${p} still exists`);
+    await boss.goto(`${BASE}/calls/`);
+    const brand = await boss.ev(`(() => { const b = document.querySelector('#home .brand'); return [b.tagName, b.textContent, !!b.querySelector('img.logo')].join(); })()`);
+    if (brand !== 'SPAN,2gether,true') throw new Error(`calls title: ${brand}`);
+  });
+
+  await step('in the Android app: only a note to use a browser', async () => {
+    const app = await tab('app', { app: true });
+    await app.goto(OFFICE);
+    await app.waitFor(`${visible('#in-app')} && !${visible('#auth')} && !${visible('#office')}`, 'browser-only note');
+  });
+
+  await step('a calling account that is not an administrator is turned away', async () => {
+    await account(BOSS, true);
+    await account(PAT);
+    await account(KIM);
+    await boss.goto(OFFICE);
+    await boss.waitFor(visible('#auth-form'), 'sign-in form');
+    if (await boss.ev(`document.documentElement.lang + document.documentElement.dir`) !== 'enltr') throw new Error('not English');
+    await boss.fill('#auth-username', PAT);
+    await boss.fill('#auth-password', PASSWORD);
+    await boss.submit('#auth-form');
+    await boss.waitFor(`${text('#auth-error')} === 'This account is not an administrator.' && !${visible('#office')} && !localStorage.getItem('twogether-admin-session')`, 'refused');
+    await boss.fill('#auth-password', 'wrong password');
+    await boss.submit('#auth-form');
+    await boss.waitFor(`${text('#auth-error')} === 'wrong username or password'`, 'wrong password');
+  });
+
+  await step('an administrator signs in and sees every account', async () => {
+    await boss.fill('#auth-username', BOSS);
+    await boss.fill('#auth-password', PASSWORD);
+    await boss.submit('#auth-form');
+    await boss.waitFor(`${visible('#office')} && ${text('#office-user')} === ${JSON.stringify(BOSS)} && !!${row(PAT)} && !!${row(BOSS)}`, 'office');
+    const tags = await boss.ev(`[${row(BOSS)}.querySelector('.tag')?.textContent, ${row(PAT)}.querySelector('.tag')?.textContent ?? null, ${row(PAT)}.querySelector('.row-sub').textContent].join('|')`);
+    if (tags !== 'Admin||Never seen') throw new Error(`rows: ${tags}`);
+    await boss.goto(OFFICE);
+    await boss.waitFor(`${visible('#office')} && !!${row(PAT)}`, 'still signed in after a reload');
+    await boss.shot('office');
+  });
+
+  await step('add an account: an invite link that works once', async () => {
+    await boss.click('#add-button');
+    await boss.waitFor(visible('#add-dialog'), 'add dialog');
+    await boss.fill('#add-username', PAT);
+    await boss.submit('#add-form');
+    await boss.waitFor(`${text('#add-error')} === 'this username is taken'`, 'taken');
+    await boss.fill('#add-username', NEWBIE);
+    await boss.fill('#add-name', 'Newbie N');
+    await boss.submit('#add-form');
+    await boss.waitFor(`${visible('#link-dialog')} && ${text('#link-text')}.startsWith('Send this link to Newbie N.')`, 'invite link');
+    await boss.shot('invite-link');
+    const url = new URL(await boss.ev(`document.getElementById('link-url').value`));
+    if (url.origin + url.pathname !== `${BASE}/invite/${NEWBIE}` || !url.searchParams.get('code')) throw new Error(`link: ${url}`);
+    await boss.click('#link-dialog [type=submit]');
+    await boss.waitFor(`${rowText(NEWBIE)}.includes('Invited, not joined yet') && ${row(NEWBIE)}.querySelector('.row-title').textContent === 'Newbie N' + ${JSON.stringify(NEWBIE)}`, 'invited row');
+    const claim = (password) => call('POST', 'claim', { username: NEWBIE, code: url.searchParams.get('code'), password }, '');
+    const c = await claim(PASSWORD);
+    if (c.status !== 200) throw new Error(`claim: ${c.status}`);
+    newbieSession = c.body.session;
+    if ((await claim('another password')).status !== 410) throw new Error('the link worked twice');
+    await boss.waitFor(`${rowText(NEWBIE)}.includes('Never seen')`, 'joined', 12000);
+  });
+
+  await step('rename, roles (never your own), a new sign-in link that signs them out', async () => {
+    await manage(boss, BOSS);
+    if (await boss.ev(`${visible('#account-role')} || ${visible('#account-delete')}`)) throw new Error('can change their own role or delete themselves');
+    await boss.click('#account-dialog [type=submit]');
+    await manage(boss, NEWBIE);
+    await boss.click('#account-rename');
+    await boss.fill('#rename-input', 'Nina');
+    await boss.submit('#rename-form');
+    await boss.waitFor(`!${visible('#account-dialog')} && ${row(NEWBIE)}.querySelector('.row-title').firstChild.textContent === 'Nina'`, 'renamed');
+    await manage(boss, NEWBIE);
+    if (await boss.ev(text('#account-role')) !== 'Make admin') throw new Error('role button');
+    await boss.click('#account-role');
+    await boss.waitFor(`${row(NEWBIE)}.querySelector('.tag')?.textContent === 'Admin'`, 'admin now');
+    await manage(boss, NEWBIE);
+    await boss.click('#account-role');
+    await boss.waitFor(`!${row(NEWBIE)}.querySelector('.tag')`, 'not admin');
+    await manage(boss, NEWBIE);
+    if (await boss.ev(text('#account-invite')) !== 'New sign-in link') throw new Error('invite button');
+    await boss.click('#account-invite');
+    await boss.waitFor(`${visible('#confirm-dialog')} && ${text('#confirm-text')}.includes('signed out')`, 'confirm');
+    await boss.click('#confirm-ok');
+    await boss.waitFor(`${visible('#link-dialog')} && ${text('#link-title')} === 'New sign-in link'`, 'new link');
+    await boss.click('#link-dialog [type=submit]');
+    if ((await call('GET', 'me', undefined, `Bearer ${newbieSession}`)).status !== 401) throw new Error('still signed in');
+    await boss.waitFor(`${rowText(NEWBIE)}.includes('Invited, not joined yet')`, 'invited again');
+  });
+
+  await step('calls now: who is calling whom, and how well it flows', async () => {
+    const [p, k] = [await tab('pat'), await tab('kim')];
+    await signInCalls(p, PAT);
+    await signInCalls(k, KIM);
+    await p.fill('#add-username', KIM);
+    await p.submit('#add-form');
+    await p.waitFor(`!!${contactRow(KIM)}`, 'kim in contacts');
+    await p.ev(`${contactRow(KIM)}.querySelector('.call-video').click(); true`);
+    await k.waitFor(visible('#incoming'), 'kim rings');
+    await k.click('#accept-video');
+    await boss.waitFor(`(() => { const r = document.querySelector('#live .live-call');
+      return !!r && r.querySelector('.row-title').textContent === ${JSON.stringify(`${PAT} → ${KIM}`)}
+        && /^Video call · \\d\\d:\\d\\d$/.test(r.querySelector('.row-sub').textContent)
+        && [...r.querySelectorAll('.quality')].filter((q) => /sends \\d+ kbit\\/s|sends [\\d.]+ Mbit\\/s/.test(q.textContent)).length === 2; })()`, 'the call with both sides flowing', 30000);
+    if (await boss.ev(visible('#live-empty'))) throw new Error('"no calls" shown during a call');
+    await boss.shot('calls-now');
+    await p.click('#hangup');
+    await boss.waitFor(`!document.querySelector('#live .live-call') && ${visible('#live-empty')}`, 'call over', 12000);
+    await boss.waitFor(`${rowText(PAT)}.includes('last call')`, 'last call shown');
+  });
+
+  await step('delete an account: confirmed, then gone', async () => {
+    await manage(boss, NEWBIE);
+    await boss.click('#account-delete');
+    await boss.waitFor(`${visible('#confirm-dialog')} && ${text('#confirm-text')}.startsWith('Delete Nina?')`, 'confirm');
+    await boss.click('#confirm-dialog [data-close]');
+    if (!await boss.ev(`!!${row(NEWBIE)}`)) throw new Error('deleted without confirming');
+    await manage(boss, NEWBIE);
+    await boss.click('#account-delete');
+    await boss.waitFor(visible('#confirm-dialog'), 'confirm again');
+    await boss.click('#confirm-ok');
+    await boss.waitFor(`!${row(NEWBIE)} && ${text('#toast')} === 'Nina was deleted'`, 'deleted');
+    if ((await call('GET', 'admin/accounts')).body.some((a) => a.username === NEWBIE)) throw new Error('still on the server');
+  });
+
+  await step('phone width: no sideways scrolling', async () => {
+    await boss.phone();
+    await boss.goto(OFFICE);
+    await boss.waitFor(`${visible('#office')} && !!${row(PAT)}`, 'office on a phone');
+    const w = await boss.ev(`[document.documentElement.scrollWidth, innerWidth].join()`);
+    const [sw, iw] = w.split(',').map(Number);
+    if (sw > iw) throw new Error(`scrolls sideways: ${w}`);
+    await boss.shot('office-phone');
+  });
+
+  await step('sign out: the session ends', async () => {
+    const s = await boss.ev(`localStorage.getItem('twogether-admin-session')`);
+    await boss.click('#signout');
+    await boss.waitFor(`${visible('#auth-form')} && !localStorage.getItem('twogether-admin-session')`, 'signed out');
+    await sleep(500);
+    if ((await call('GET', 'me', undefined, `Bearer ${s}`)).status !== 401) throw new Error('session still valid');
+  });
+
+  await step('no script errors', async () => {
+    const bad = tabs.flatMap((t) => t.logs.map((l) => `${t.name}: ${l}`));
+    if (bad.length) throw new Error(bad.join('\n'));
+  });
+} catch (e) {
+  exitCode = 1;
+  for (const t of tabs) if (t.logs.length) console.log(`\n${t.name}:\n  ` + t.logs.slice(-10).join('\n  '));
+} finally {
+  try { await browser.call('Browser.close'); } catch {}
+  chrome.kill();
+  await sleep(300);
+  try { rmSync(profile, { recursive: true, force: true }); } catch {}
+}
+
+const failed = results.filter((ok) => !ok).length;
+console.log(`\n${results.length - failed} passed, ${failed} failed`);
+process.exit(exitCode || (failed ? 1 : 0));

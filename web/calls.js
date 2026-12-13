@@ -1,0 +1,1649 @@
+// 2gether calls: one-to-one video and voice calls (docs/calls-api.md).
+//
+// Signs in to the calls API, keeps an event socket open (incoming calls, presence),
+// and runs a call by joining its Galène group with the per-call token through
+// protocol.js, publishing the camera/microphone and receiving the peer's.
+
+'use strict';
+
+const API = new URL('../calls-api/v1/', location.href).href;
+const GALENE_WS = new URL('../ws', location.href).href.replace(/^http/, 'ws');
+const SESSION_KEY = 'twogether-calls-session';
+const USER_KEY = 'twogether-calls-user';
+const NAME_KEY = 'twogether-calls-name';
+const AVATAR_KEY = 'twogether-calls-avatar';
+const PHOTO_SIZE = 256;
+const SEEN_KEY = 'twogether-calls-seen';
+translatePage();
+const TITLE = document.title;
+
+/* ---------- icons (Lucide, ISC licence) ---------- */
+
+const ICONS = {
+    video: '<path d="m16 13 5.22 3.48a.5.5 0 0 0 .78-.42V7.87a.5.5 0 0 0-.75-.43L16 10.5"/><rect x="2" y="6" width="14" height="12" rx="2"/>',
+    'video-off': '<path d="M10.66 6H14a2 2 0 0 1 2 2v2.5l5.25-3.06a.5.5 0 0 1 .75.43v8.2"/><path d="M16 16a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h2"/><path d="m2 2 20 20"/>',
+    mic: '<path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/>',
+    'mic-off': '<path d="m2 2 20 20"/><path d="M18.89 13.23A7.12 7.12 0 0 0 19 12v-2"/><path d="M5 10v2a7 7 0 0 0 12 5"/><path d="M15 9.34V5a3 3 0 0 0-5.68-1.33"/><path d="M9 9v3a3 3 0 0 0 5.12 2.12"/><path d="M12 19v3"/>',
+    phone: '<path d="M22 16.92v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.5 19.5 0 0 1-6-6 19.79 19.79 0 0 1-3.07-8.67A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91a16 16 0 0 0 6 6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7A2 2 0 0 1 22 16.92z"/>',
+    'phone-off': '<path d="M10.68 13.31a16 16 0 0 0 3.41 2.6l1.27-1.27a2 2 0 0 1 2.11-.45 12.84 12.84 0 0 0 2.81.7 2 2 0 0 1 1.72 2v3a2 2 0 0 1-2.18 2 19.79 19.79 0 0 1-8.63-3.07 19.42 19.42 0 0 1-3.33-2.67m-2.67-3.34a19.79 19.79 0 0 1-3.07-8.63A2 2 0 0 1 4.11 2h3a2 2 0 0 1 2 1.72 12.84 12.84 0 0 0 .7 2.81 2 2 0 0 1-.45 2.11L8.09 9.91"/><path d="M22 2 2 22"/>',
+    'switch-camera': '<path d="M11 19H4a2 2 0 0 1-2-2V7a2 2 0 0 1 2-2h5"/><path d="M13 5h7a2 2 0 0 1 2 2v10a2 2 0 0 1-2 2h-5"/><circle cx="12" cy="12" r="3"/><path d="m18 22-3-3 3-3"/><path d="m6 2 3 3-3 3"/>',
+    'arrow-in': '<path d="M17 7 7 17"/><path d="M17 17H7V7"/>',
+    'arrow-out': '<path d="M7 7h10v10"/><path d="M7 17 17 7"/>',
+    'user-plus': '<path d="M16 21v-2a4 4 0 0 0-4-4H6a4 4 0 0 0-4 4v2"/><circle cx="9" cy="7" r="4"/><path d="M19 8v6M22 11h-6"/>',
+    'log-out': '<path d="M9 21H5a2 2 0 0 1-2-2V5a2 2 0 0 1 2-2h4"/><path d="m16 17 5-5-5-5"/><path d="M21 12H9"/>',
+    key: '<circle cx="7.5" cy="15.5" r="5.5"/><path d="m21 2-9.6 9.6"/><path d="m15.5 7.5 3 3L22 7l-3-3"/>',
+    settings: '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
+    'arrow-left': '<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>',
+    'chevron-right': '<path d="m9 18 6-6-6-6"/>',
+    moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
+    globe: '<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>',
+    image: '<rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>',
+    pencil: '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>',
+    x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+};
+
+function setIcon(svg, name) {
+    svg.dataset.icon = name;
+    svg.setAttribute('viewBox', '0 0 24 24');
+    svg.setAttribute('fill', 'none');
+    svg.setAttribute('stroke', 'currentColor');
+    svg.setAttribute('stroke-width', '2');
+    svg.setAttribute('stroke-linecap', 'round');
+    svg.setAttribute('stroke-linejoin', 'round');
+    svg.setAttribute('aria-hidden', 'true');
+    svg.innerHTML = ICONS[name];
+}
+
+function icon(name) {
+    let svg = document.createElementNS('http://www.w3.org/2000/svg', 'svg');
+    setIcon(svg, name);
+    return svg;
+}
+
+/* ---------- small helpers ---------- */
+
+const $ = id => document.getElementById(id);
+
+function el(tag, className, text) {
+    let e = document.createElement(tag);
+    if(className)
+        e.className = className;
+    if(text !== undefined)
+        e.textContent = text;
+    return e;
+}
+
+function load(key) {
+    try {
+        return localStorage.getItem(key);
+    } catch(e) {
+        return null;
+    }
+}
+
+function save(key, value) {
+    try {
+        if(value === null)
+            localStorage.removeItem(key);
+        else
+            localStorage.setItem(key, value);
+    } catch(e) {
+        console.warn(e);
+    }
+}
+
+function hue(name) {
+    let h = 0;
+    for(let c of name)
+        h = (h * 31 + c.codePointAt(0)) % 360;
+    return h;
+}
+
+/** What to call a user: their name, or their username if they have none. */
+function shown(name, username) {
+    return name || username;
+}
+
+/** Object URLs of pictures by "username:version"; fetched with the session, so not an <img src>. */
+const pictures = new Map();
+
+function picture(username, version) {
+    let key = `${username}:${version}`;
+    if(!pictures.has(key))
+        pictures.set(key, fetch(`${API}avatars/${encodeURIComponent(username)}?v=${version}`,
+                                {headers: {Authorization: `Bearer ${session}`}})
+            .then(r => r.ok ? r.blob() : Promise.reject(new Error(r.status)))
+            .then(b => URL.createObjectURL(b), () => {
+                pictures.delete(key); // try again next time
+                return null;
+            }));
+    return pictures.get(key);
+}
+
+/** The user's picture if they have one (version > 0), over the initial of their label. */
+function setAvatar(e, label, username, version) {
+    e.textContent = [...label][0] || '?';
+    e.style.setProperty('--h', hue(label));
+    let key = version ? `${username}:${version}` : '';
+    e.dataset.picture = key;
+    if(key)
+        picture(username, version).then(url => {
+            if(url && e.dataset.picture === key) {
+                let img = el('img');
+                img.alt = '';
+                img.src = url;
+                e.prepend(img);
+            }
+        });
+}
+
+function avatar(label, username, version, online) {
+    let a = el('span', 'avatar');
+    a.setAttribute('aria-hidden', 'true');
+    setAvatar(a, label, username, version);
+    if(online !== undefined)
+        a.append(el('span', 'dot' + (online ? ' online' : '')));
+    return a;
+}
+
+function iconButton(name, label, onclick) {
+    let b = el('button', 'icon-btn');
+    b.type = 'button';
+    b.setAttribute('aria-label', label);
+    b.title = label;
+    b.append(icon(name));
+    b.onclick = onclick;
+    return b;
+}
+
+let toastTimer = null;
+function toast(message) {
+    let t = $('toast');
+    t.textContent = message;
+    t.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(() => { t.hidden = true; }, 4000);
+}
+
+function announce(message) {
+    let a = $('announcer');
+    a.textContent = '';
+    setTimeout(() => { a.textContent = message; }, 50);
+}
+
+function duration(seconds) {
+    seconds = Math.max(0, Math.round(seconds));
+    let h = Math.floor(seconds / 3600), m = Math.floor(seconds / 60) % 60, s = seconds % 60;
+    let mm = h ? String(m).padStart(2, '0') : String(m);
+    return digits((h ? h + ':' : '') + mm + ':' + String(s).padStart(2, '0'));
+}
+
+function when(iso) {
+    let d = new Date(iso), now = new Date();
+    if(d.toDateString() === now.toDateString())
+        return d.toLocaleTimeString(LOCALE, {hour: '2-digit', minute: '2-digit'});
+    let yesterday = new Date(now - 86400000);
+    if(d.toDateString() === yesterday.toDateString())
+        return t('Yesterday');
+    return d.toLocaleDateString(LOCALE, {day: 'numeric', month: 'short'});
+}
+
+/** The Android app's bridge (window.TwogetherNative), when running in it. */
+function native(fn, ...args) {
+    let n = window.TwogetherNative;
+    if(!n || typeof n[fn] !== 'function')
+        return;
+    try {
+        n[fn](...args);
+    } catch(e) {
+        console.warn(`TwogetherNative.${fn}:`, e);
+    }
+}
+
+/* ---------- the API ---------- */
+
+let session = load(SESSION_KEY);
+let me = load(USER_KEY) || '';
+let myName = load(NAME_KEY) || '';
+let myAvatar = Number(load(AVATAR_KEY)) || 0;
+let config = {registration: false, push: false};
+
+class ApiError extends Error {
+    constructor(status, message) {
+        super(message);
+        this.status = status;
+    }
+}
+
+async function api(method, path, body) {
+    let headers = {};
+    if(session)
+        headers.Authorization = `Bearer ${session}`;
+    let blob = body instanceof Blob;
+    if(body !== undefined)
+        headers['Content-Type'] = blob ? body.type : 'application/json';
+    let r = await fetch(API + path, {
+        method, headers, body: body === undefined || blob ? body : JSON.stringify(body),
+    });
+    let data = null;
+    if(r.status !== 204) {
+        try {
+            data = await r.json();
+        } catch(e) {
+            data = null;
+        }
+    }
+    if(!r.ok) {
+        if(r.status === 401 && session && path !== 'login' && path !== 'register')
+            signedOut(t('You have been signed out. Please sign in again.'));
+        throw new ApiError(r.status, t((data && data.error) || `${r.status} ${r.statusText}`));
+    }
+    return data;
+}
+
+/* ---------- signing in ---------- */
+
+let registering = false;
+
+function showScreen(name) {
+    $('auth').hidden = name !== 'auth';
+    $('home').hidden = name !== 'home';
+    $('settings').hidden = name !== 'settings';
+}
+
+/** An invite code for an account without a password ({user, code}): the form chooses it. */
+let claiming = null;
+
+function setRegistering(r) {
+    registering = r && config.registration;
+    claiming = null;
+    $('auth-username').readOnly = false;
+    $('auth-title').textContent = t(registering ? 'Create an account' : 'Sign in');
+    $('auth-submit').textContent = t(registering ? 'Create account' : 'Sign in');
+    $('auth-password').autocomplete = registering ? 'new-password' : 'current-password';
+    $('auth-hint').hidden = !registering;
+    $('auth-switch').hidden = !config.registration;
+    $('auth-switch-text').textContent = t(registering ? 'Already have an account?' : 'New here?');
+    $('auth-toggle').textContent = t(registering ? 'Sign in' : 'Create an account');
+    $('auth-error').textContent = '';
+}
+
+function setClaiming(user, code) {
+    setRegistering(false);
+    claiming = {user, code};
+    $('auth-title').textContent = t('Choose your password');
+    $('auth-submit').textContent = t('Set password and sign in');
+    $('auth-username').value = user;
+    $('auth-username').readOnly = true;
+    $('auth-password').autocomplete = 'new-password';
+    $('auth-hint').hidden = false;
+    $('auth-switch').hidden = true;
+}
+
+$('auth-toggle').onclick = () => {
+    setRegistering(!registering);
+    $('auth-username').focus();
+};
+
+$('auth-form').onsubmit = async e => {
+    e.preventDefault();
+    askNotificationPermission();
+    unlockAudio();
+    let username = $('auth-username').value.trim();
+    let password = $('auth-password').value;
+    $('auth-submit').disabled = true;
+    $('auth-error').textContent = '';
+    try {
+        let r = claiming ?
+            await api('POST', 'claim', {username, code: claiming.code, password}) :
+            await api('POST', registering ? 'register' : 'login', {username, password});
+        $('auth-password').value = '';
+        if(claiming)
+            setRegistering(false);
+        signedIn(r.session, r.username, r.name, r.avatar);
+    } catch(err) {
+        if(claiming && err.status === 410) {
+            setRegistering(false); // back to signing in, in case they already chose one
+            $('auth-error').textContent =
+                t('This invite link has expired or was already used. Sign in, or ask for a new link.');
+            return;
+        }
+        $('auth-error').textContent = err.status === 401 ? t('Wrong username or password.') : err.message;
+    } finally {
+        $('auth-submit').disabled = false;
+    }
+};
+
+function signedIn(s, username, name, avatar) {
+    session = s;
+    me = username;
+    save(SESSION_KEY, s);
+    save(USER_KEY, username);
+    setMyProfile(name || '', avatar || 0);
+    showScreen('home');
+    native('registerPush', location.origin, s);
+    openEvents();
+    refreshContacts();
+    refreshHistory();
+    runPendingLink();
+}
+
+function signedOut(message) {
+    if(!session)
+        return;
+    native('unregisterPush');
+    session = null;
+    save(SESSION_KEY, null);
+    save(USER_KEY, null);
+    save(NAME_KEY, null);
+    save(AVATAR_KEY, null);
+    pictures.clear();
+    closeEvents();
+    if(current)
+        endCall();
+    for(let id of [...incoming.keys()])
+        dismissIncoming(id);
+    contacts = [];
+    contactsLoaded = false;
+    historyEntries = [];
+    renderContacts();
+    renderHistory();
+    showScreen('auth');
+    setRegistering(false);
+    $('auth-error').textContent = message || '';
+    $('auth-username').focus();
+}
+
+$('signout').onclick = () => {
+    let s = session;
+    signedOut();
+    fetch(API + 'logout', {method: 'POST', headers: {Authorization: `Bearer ${s}`}, signal: AbortSignal.timeout(5000)})
+        .catch(() => {})
+        // The app shows its server picker now, and only now.
+        .finally(() => native('signedOut'));
+};
+
+$('password-button').onclick = () => {
+    $('password-error').textContent = '';
+    $('password-form').reset();
+    $('password-dialog').showModal();
+};
+
+$('password-cancel').onclick = () => $('password-dialog').close();
+
+$('password-form').onsubmit = async e => {
+    e.preventDefault();
+    try {
+        await api('POST', 'password', {old: $('old-password').value, new: $('new-password').value});
+        $('password-dialog').close();
+        toast(t('Your password was changed.'));
+    } catch(err) {
+        $('password-error').textContent = err.message;
+    }
+};
+
+function setMyProfile(name, avatar) {
+    myName = name;
+    myAvatar = avatar;
+    save(NAME_KEY, name || null);
+    save(AVATAR_KEY, avatar ? String(avatar) : null);
+    $('settings-name').textContent = shown(name, me);
+    $('settings-username').textContent = me;
+    setAvatar($('settings-avatar'), shown(name, me), me, avatar);
+    setAvatar($('me-avatar'), shown(name, me), me, avatar);
+    $('name-button').setAttribute('aria-label', t('Your name: {name}. Change it', {name: shown(name, me)}));
+    $('photo-remove').hidden = !avatar;
+}
+
+/** The middle square of a picture, as a small JPEG. */
+async function squarePhoto(file) {
+    let img = await createImageBitmap(file);
+    let side = Math.min(img.width, img.height);
+    let canvas = document.createElement('canvas');
+    canvas.width = canvas.height = PHOTO_SIZE;
+    canvas.getContext('2d').drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side,
+                                      0, 0, PHOTO_SIZE, PHOTO_SIZE);
+    img.close();
+    return new Promise((resolve, reject) =>
+        canvas.toBlob(b => b ? resolve(b) : reject(new Error('no JPEG')), 'image/jpeg', 0.85));
+}
+
+$('photo-choose').onclick = () => $('photo-input').click();
+
+$('photo-input').onchange = async () => {
+    let file = $('photo-input').files[0];
+    $('photo-input').value = '';
+    if(!file)
+        return;
+    try {
+        let r = await api('PUT', 'avatar', await squarePhoto(file));
+        setMyProfile(myName, r.avatar);
+        toast(t('Your photo was changed.'));
+    } catch(err) {
+        toast(err instanceof ApiError ? err.message : t("Couldn't read that picture."));
+    }
+};
+
+$('photo-remove').onclick = async () => {
+    try {
+        await api('DELETE', 'avatar');
+        setMyProfile(myName, 0);
+        toast(t('Your photo was removed.'));
+    } catch(err) {
+        toast(err.message);
+    }
+};
+
+/* ---------- settings ---------- */
+
+// A history entry, so that the back button (the phone's too) closes the settings.
+$('settings-button').onclick = () => {
+    history.pushState({settings: true}, '', '#settings');
+    showScreen('settings');
+    $('settings-back').focus();
+};
+$('settings-back').onclick = () => history.back();
+window.addEventListener('popstate', () => {
+    if(!$('settings').hidden) {
+        showScreen('home');
+        $('settings-button').focus();
+    }
+});
+
+/* Theme and language: a row with the current choice; tapping it opens a menu of the options. */
+const THEMES = {system: 'System', light: 'Light', dark: 'Dark'};
+const LANGS = {system: 'System', en: 'English', fa: 'فارسی'};
+
+function showChoices() {
+    $('theme-value').textContent = t(THEMES[twogetherTheme.chosen()]);
+    let l = langChoice();
+    $('lang-value').textContent = l === 'system' ? t('System') : LANGS[l];
+    $('lang-value').lang = l === 'system' ? '' : l;
+}
+showChoices();
+
+for(let [button, dialog, chosen] of [['theme-button', 'theme-dialog', twogetherTheme.chosen], ['lang-button', 'lang-dialog', langChoice]]) {
+    $(button).onclick = () => {
+        // Tick the stored choice: a page restored from history (the app does that when a new
+        // language restarts its screen) brings its old radios back.
+        for(let radio of $(dialog).querySelectorAll('input'))
+            radio.checked = radio.value === chosen();
+        $(dialog).showModal();
+    };
+}
+
+for(let radio of document.querySelectorAll('input[name=theme]')) {
+    radio.onchange = () => {
+        twogetherTheme.set(radio.value);
+        native('setTheme', radio.value);
+        showChoices();
+        $('theme-dialog').close();
+    };
+}
+
+for(let radio of document.querySelectorAll('input[name=lang]')) {
+    radio.onchange = () => {
+        try {
+            if(radio.value === 'system')
+                localStorage.removeItem(LANG_KEY);
+            else
+                localStorage.setItem(LANG_KEY, radio.value);
+        } catch(e) {
+            /* private mode: this page only */
+        }
+        native('setLanguage', radio.value);
+        location.reload();
+    };
+}
+
+$('name-button').onclick = () => {
+    $('name-error').textContent = '';
+    $('name-input').value = myName;
+    $('name-hint').textContent = t('Your contacts see this name. They find you by your username, {username}.', {username: me});
+    $('name-dialog').showModal();
+};
+
+$('name-cancel').onclick = () => $('name-dialog').close();
+
+$('name-form').onsubmit = async e => {
+    e.preventDefault();
+    let name = $('name-input').value.trim();
+    try {
+        await api('PUT', 'name', {name});
+        setMyProfile(name, myAvatar);
+        $('name-dialog').close();
+        toast(t(name ? 'Your name was changed.' : 'Your contacts now see your username.'));
+    } catch(err) {
+        $('name-error').textContent = err.message;
+    }
+};
+
+/* ---------- the event socket ---------- */
+
+let events = null;
+let eventsDelay = 1000;
+let eventsTimer = null;
+
+function openEvents() {
+    closeEvents();
+    if(!session)
+        return;
+    // The session goes inside the socket, not in its URL, which servers log.
+    let ws = new WebSocket(`${API.replace(/^http/, 'ws')}events`);
+    events = ws;
+    let s = session;
+    ws.onopen = () => {
+        ws.send(JSON.stringify({session: s}));
+        eventsDelay = 1000;
+        $('offline').hidden = true;
+        refreshContacts();
+        refreshHistory();
+    };
+    ws.onmessage = e => {
+        try {
+            handleEvent(JSON.parse(e.data));
+        } catch(err) {
+            console.error(err);
+        }
+    };
+    ws.onclose = () => {
+        if(events !== ws)
+            return;
+        events = null;
+        $('offline').hidden = false;
+        // A revoked session is refused: the API answers 401 and we sign out.
+        api('GET', 'me').catch(() => {});
+        eventsTimer = setTimeout(openEvents, eventsDelay);
+        eventsDelay = Math.min(eventsDelay * 2, 30000);
+    };
+}
+
+function closeEvents() {
+    clearTimeout(eventsTimer);
+    eventsTimer = null;
+    if(events) {
+        let ws = events;
+        events = null;
+        ws.close();
+    }
+    $('offline').hidden = true;
+}
+
+function reconnectNow() {
+    if(session && !events) {
+        eventsDelay = 1000;
+        openEvents();
+    }
+}
+window.addEventListener('online', reconnectNow);
+document.addEventListener('visibilitychange', () => {
+    if(!document.hidden)
+        reconnectNow();
+});
+
+const ENDED = {
+    declined: {out: t('Call declined'), in: t('Call declined')},
+    cancelled: {out: t('Call cancelled'), in: t('Call cancelled')},
+    missed: {out: t('No answer'), in: t('Missed call')},
+    ended: {out: t('Call ended'), in: t('Call ended')},
+};
+
+function handleEvent(ev) {
+    switch(ev.type) {
+    case 'incoming':
+        gotIncoming(ev.call);
+        break;
+    case 'accepted':
+        if(current && current.id === ev.id && current.dir === 'out' && current.state === 'ringing') {
+            current.state = 'connecting';
+            stopTone();
+            setStatus(t('Connecting…'));
+            joinCall();
+        }
+        break;
+    case 'answered-elsewhere':
+        // also sent to the device that accepted
+        if(!(current && current.id === ev.id))
+            dismissIncoming(ev.id);
+        break;
+    case 'declined':
+    case 'cancelled':
+    case 'missed':
+    case 'ended': {
+        let call = incoming.get(ev.id);
+        if(call) {
+            dismissIncoming(ev.id);
+            if(ev.type !== 'declined')
+                notify(t('Missed call from {name}', {name: shown(call.name, call.from)}), t(call.video ? 'Video call' : 'Voice call'), 'missed-' + ev.id);
+        }
+        if(current && current.id === ev.id)
+            endCall(ENDED[ev.type][current.dir]);
+        refreshHistory();
+        break;
+    }
+    case 'presence':
+        setPresence(ev.username, ev.online, ev.seen);
+        break;
+    case 'profile':
+        profileChanged(ev.username, ev.name, ev.avatar);
+        break;
+    }
+}
+
+/* ---------- contacts ---------- */
+
+let contacts = [];
+/** Whether contacts has been fetched since signing in (Recent offers to add the others). */
+let contactsLoaded = false;
+
+async function refreshContacts() {
+    try {
+        contacts = await api('GET', 'contacts');
+        contactsLoaded = true;
+        renderContacts();
+        renderHistory();
+    } catch(e) {
+        console.warn(e);
+    }
+}
+
+function renderContacts() {
+    let ul = $('contacts');
+    let focused = ul.contains(document.activeElement) && document.activeElement.getAttribute('aria-label');
+    ul.textContent = '';
+    // The most recent call with you first, then alphabetical.
+    let lastCall = new Map();
+    for(let h of historyEntries) {
+        let t = Date.parse(h.started) || 0;
+        if(t > (lastCall.get(h.peer) || 0))
+            lastCall.set(h.peer, t);
+    }
+    let called = c => lastCall.get(c.username) || 0;
+    let sorted = [...contacts].sort((a, b) =>
+        (called(b) - called(a)) || shown(a.name, a.username).localeCompare(shown(b.name, b.username)));
+    for(let c of sorted) {
+        let label = shown(c.name, c.username);
+        let li = el('li', 'row');
+        li.dataset.username = c.username;
+        let main = el('div', 'row-main');
+        let sub = el('span', 'row-sub' + (c.online ? ' online' : ''));
+        sub.append(el('span', '', presenceText(c)));
+        main.append(rowTitle(c.name, c.username), sub);
+        let remove = iconButton('x', t('Remove {name} from contacts', {name: label}), () => removeContact(c.username, label));
+        remove.classList.add('subtle', 'remove');
+        let voice = iconButton('phone', t('Voice call {name}', {name: label}), () => startCall(c.username, false, c));
+        voice.classList.add('call-voice');
+        let video = iconButton('video', t('Video call {name}', {name: label}), () => startCall(c.username, true, c));
+        video.classList.add('call-video');
+        li.append(avatar(label, c.username, c.avatar, c.online), main, voice, video, remove);
+        ul.append(li);
+    }
+    $('contacts-empty').hidden = contacts.length > 0;
+    if(focused)
+        [...ul.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === focused)?.focus();
+}
+
+/** A user changed their name or picture: us (on another device) or one of our contacts. */
+function profileChanged(username, name, avatar) {
+    if(username === me) {
+        setMyProfile(name, avatar);
+        return;
+    }
+    for(let x of [...contacts.filter(c => c.username === username),
+                  ...historyEntries.filter(h => h.peer === username)])
+        Object.assign(x, {name, avatar});
+    for(let call of incoming.values())
+        if(call.from === username)
+            Object.assign(call, {name, avatar});
+    renderContacts();
+    renderHistory();
+    if(current && current.peer === username) {
+        Object.assign(current, {name, avatar});
+        $('call-name').textContent = shown(name, username);
+        setCallPicture(shown(name, username), username, avatar);
+    }
+}
+
+function setPresence(username, online, seen) {
+    let c = contacts.find(c => c.username === username);
+    if(c && (c.online !== online || (seen && c.seen !== seen))) {
+        c.online = online;
+        if(seen)
+            c.seen = seen;
+        renderContacts();
+    }
+}
+
+/** A row's title: the name, then the username (it stays visible: anyone can pick any name). */
+function rowTitle(name, username) {
+    let title = el('span', 'row-title', shown(name, username));
+    if(name)
+        title.append(el('span', 'row-username', username));
+    return title;
+}
+
+/** "Online", or when they were last online. */
+function presenceText(c) {
+    if(c.online)
+        return t('Online');
+    if(!c.seen)
+        return t('Never seen');
+    let d = new Date(c.seen), now = new Date();
+    let time = d.toLocaleTimeString(LOCALE, {hour: '2-digit', minute: '2-digit'});
+    if(d.toDateString() === now.toDateString())
+        return t('Seen {time}', {time});
+    if(d.toDateString() === new Date(now - 86400000).toDateString())
+        return t('Seen yesterday {time}', {time});
+    return t('Seen {date}', {date: d.toLocaleDateString(LOCALE, {day: 'numeric', month: 'short'})});
+}
+
+/** Adds a contact by exact username; rejects with the API's error (404: no such user). */
+async function addContact(username) {
+    await api('PUT', `contacts/${encodeURIComponent(username)}`);
+    await refreshContacts();
+}
+
+$('add-form').onsubmit = async e => {
+    e.preventDefault();
+    let username = $('add-username').value.trim();
+    if(!username)
+        return;
+    $('add-error').textContent = '';
+    try {
+        await addContact(username);
+        $('add-username').value = '';
+        announce(t('{name} added to your contacts.', {name: username}));
+    } catch(err) {
+        $('add-error').textContent = err.status === 404 ?
+            t('There is no user called “{name}”.', {name: username}) : err.message;
+    }
+};
+
+/** Asks a yes/no question in a modal dialog; resolves to true if confirmed. */
+function confirmDialog(title, text, ok) {
+    let d = $('confirm-dialog');
+    $('confirm-title').textContent = title;
+    $('confirm-text').textContent = text;
+    $('confirm-ok').textContent = ok;
+    d.returnValue = '';
+    d.showModal();
+    $('confirm-cancel').focus();
+    return new Promise(resolve => d.addEventListener(
+        'close', () => resolve(d.returnValue === 'ok'), {once: true}));
+}
+
+$('confirm-cancel').onclick = () => $('confirm-dialog').close('cancel');
+
+async function removeContact(username, label) {
+    let ok = await confirmDialog(t('Remove {name}?', {name: label}),
+        t('{name} will no longer be in your contacts. You can add them again later.', {name: label}),
+        t('Remove'));
+    if(!ok)
+        return;
+    try {
+        await api('DELETE', `contacts/${encodeURIComponent(username)}`);
+        await refreshContacts();
+        toast(t('{name} removed from your contacts', {name: label}));
+    } catch(err) {
+        toast(err.message);
+    }
+}
+
+/* ---------- history ---------- */
+
+let historyEntries = [];
+
+async function refreshHistory() {
+    try {
+        historyEntries = await api('GET', 'calls');
+    } catch(e) {
+        console.warn(e);
+        return;
+    }
+    renderHistory();
+    renderContacts(); // sorted by recent calls too
+    // Catch up with what happened while the event socket was down.
+    for(let id of [...incoming.keys()]) {
+        let h = historyEntries.find(h => h.id === id);
+        if(h && h.status !== 'ringing')
+            dismissIncoming(id);
+    }
+    if(current && current.id) {
+        let h = historyEntries.find(h => h.id === current.id);
+        if(h && !['ringing', 'active'].includes(h.status))
+            endCall(ENDED[h.status === 'completed' ? 'ended' : h.status]?.[current.dir] || t('Call ended'));
+    }
+}
+
+function isMissed(h) {
+    return h.direction === 'in' && (h.status === 'missed' || h.status === 'cancelled');
+}
+
+function describe(h) {
+    let kind = h.video ? 'video call' : 'voice call';
+    let Kind = h.video ? 'Video call' : 'Voice call';
+    switch(h.status) {
+    case 'completed': {
+        let call = t(`${h.direction === 'in' ? 'Incoming' : 'Outgoing'} ${kind}`);
+        if(!h.answered || !h.ended)
+            return call;
+        return t('{call}, {duration}', {call, duration: duration((new Date(h.ended) - new Date(h.answered)) / 1000)});
+    }
+    case 'missed': return t(h.direction === 'in' ? `Missed ${kind}` : `${Kind}, no answer`);
+    case 'cancelled': return t(h.direction === 'in' ? `Missed ${kind}` : `${Kind}, cancelled`);
+    case 'declined': return t(`${Kind}, declined`);
+    case 'busy': return t(`${Kind}, busy`);
+    case 'active': return t(`${Kind} in progress`);
+    default: return t(`${Kind}, ringing`);
+    }
+}
+
+function renderHistory() {
+    let ul = $('history');
+    ul.textContent = '';
+    for(let h of historyEntries) {
+        let li = el('li', 'row' + (isMissed(h) ? ' missed' : ''));
+        li.dataset.id = h.id;
+        let main = el('div', 'row-main');
+        let sub = el('span', 'row-sub');
+        sub.append(icon(h.direction === 'in' ? 'arrow-in' : 'arrow-out'),
+                   el('span', 'status', `${describe(h)} · ${when(h.started)}`));
+        let label = shown(h.name, h.peer);
+        main.append(rowTitle(h.name, h.peer), sub);
+        let back = iconButton(h.video ? 'video' : 'phone',
+                              t(h.video ? 'Call {name} back (video)' : 'Call {name} back (voice)', {name: label}),
+                              () => startCall(h.peer, h.video, h));
+        back.classList.add('call-back');
+        li.append(avatar(label, h.peer, h.avatar), main);
+        // Someone who called (or was called) but isn't a contact yet.
+        if(contactsLoaded && !contacts.some(c => c.username === h.peer))
+            li.append(iconButton('user-plus', t('Add {name} to contacts', {name: label}), () => addContact(h.peer).then(
+                () => toast(t('{name} added to your contacts.', {name: label})),
+                err => toast(err.status === 404 ? t('{name} no longer has an account.', {name: label}) : err.message))));
+        li.append(back);
+        ul.append(li);
+    }
+    $('history-empty').hidden = historyEntries.length > 0;
+    updateMissedBadge();
+}
+
+function updateMissedBadge() {
+    let seen = Number(load(SEEN_KEY)) || 0;
+    let n = $('history-panel').hidden ?
+        historyEntries.filter(h => isMissed(h) && Date.parse(h.started) > seen).length : 0;
+    $('missed-badge').hidden = n === 0;
+    $('missed-badge').textContent = digits(n);
+    $('missed-badge').setAttribute('aria-label', t('{n} missed', {n: digits(n)}));
+}
+
+/* ---------- tabs ---------- */
+
+function selectTab(name) {
+    for(let t of ['contacts', 'history']) {
+        let on = t === name;
+        $('tab-' + t).setAttribute('aria-selected', on);
+        $('tab-' + t).tabIndex = on ? 0 : -1;
+        $(t + '-panel').hidden = !on;
+    }
+    if(name === 'history')
+        save(SEEN_KEY, String(Date.now()));
+    updateMissedBadge();
+}
+
+$('tab-contacts').onclick = () => selectTab('contacts');
+$('tab-history').onclick = () => selectTab('history');
+for(let t of document.querySelectorAll('[role=tab]')) {
+    t.onkeydown = e => {
+        if(e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')
+            return;
+        let other = t.id === 'tab-contacts' ? 'history' : 'contacts';
+        selectTab(other);
+        $('tab-' + other).focus();
+    };
+}
+
+/* ---------- sounds and notifications ---------- */
+
+let audioCtx = null;
+let toneGain = null;
+let toneTimer = null;
+
+// Created on a tap so that tones may play later, but suspended while silent: on a phone a
+// running context is a media player, which would take the volume keys away from the call.
+function unlockAudio() {
+    try {
+        audioCtx = audioCtx || new AudioContext();
+        if(!toneGain)
+            audioCtx.suspend().catch(() => {});
+    } catch(e) {
+        console.warn(e);
+    }
+}
+document.addEventListener('pointerdown', unlockAudio);
+
+/** A ringtone ('ring') or the ringback tone the caller hears ('ringback'), synthesised. */
+function tone(kind) {
+    stopTone();
+    unlockAudio();
+    if(!audioCtx)
+        return;
+    let ctx = audioCtx;
+    ctx.resume().catch(() => {});
+    let gain = ctx.createGain();
+    gain.connect(ctx.destination);
+    toneGain = gain;
+    let beep = (freqs, start, length, volume) => {
+        for(let f of freqs) {
+            let o = ctx.createOscillator();
+            let g = ctx.createGain();
+            o.frequency.value = f;
+            g.gain.setValueAtTime(0, start);
+            g.gain.linearRampToValueAtTime(volume, start + 0.02);
+            g.gain.setValueAtTime(volume, start + length - 0.03);
+            g.gain.linearRampToValueAtTime(0, start + length);
+            o.connect(g).connect(gain);
+            o.start(start);
+            o.stop(start + length);
+        }
+    };
+    let play = () => {
+        let t = ctx.currentTime + 0.05;
+        if(kind === 'ring') {
+            for(let i = 0; i < 6; i++)
+                beep([i % 2 ? 784 : 659], t + i * 0.18, 0.16, 0.22);
+        } else {
+            beep([440, 480], t, 1.6, 0.06);
+        }
+    };
+    play();
+    toneTimer = setInterval(play, kind === 'ring' ? 2600 : 4000);
+    if(kind === 'ring' && navigator.vibrate) {
+        try {
+            navigator.vibrate([700, 500, 700, 500, 700, 500, 700, 500, 700]);
+        } catch(e) {
+            /* not allowed yet */
+        }
+    }
+}
+
+function stopTone() {
+    clearInterval(toneTimer);
+    toneTimer = null;
+    if(toneGain) {
+        toneGain.disconnect();
+        toneGain = null;
+    }
+    if(audioCtx)
+        audioCtx.suspend().catch(() => {});
+    if(navigator.vibrate) {
+        try {
+            navigator.vibrate(0);
+        } catch(e) {
+            /* ignore */
+        }
+    }
+}
+
+function askNotificationPermission() {
+    if('Notification' in window && Notification.permission === 'default')
+        Notification.requestPermission().catch(() => {});
+}
+
+/** A system notification, only when the page is hidden and we may. */
+function notify(title, body, tag) {
+    if(!document.hidden || !('Notification' in window) || Notification.permission !== 'granted')
+        return null;
+    try {
+        let n = new Notification(title, {body, tag, icon: '/favicon.svg', requireInteraction: tag && !tag.startsWith('missed-')});
+        n.onclick = () => {
+            window.focus();
+            n.close();
+        };
+        return n;
+    } catch(e) {
+        // Chrome on Android only allows notifications from a service worker.
+        return null;
+    }
+}
+
+/* ---------- incoming calls ---------- */
+
+/** Calls ringing for us, by id: {id, from, video}. */
+const incoming = new Map();
+let shownIncoming = null;
+let incomingNotification = null;
+
+function gotIncoming(call) {
+    if(incoming.has(call.id) || (current && current.id === call.id))
+        return;
+    incoming.set(call.id, call);
+    if(!current && !shownIncoming)
+        showIncoming(call);
+}
+
+function showIncoming(call) {
+    shownIncoming = call.id;
+    let label = shown(call.name, call.from);
+    setAvatar($('incoming-avatar'), label, call.from, call.avatar);
+    $('incoming-name').textContent = label;
+    $('incoming-username').textContent = call.from;
+    $('incoming-username').hidden = !call.name;
+    $('incoming-kind').textContent = t(call.video ? 'Incoming video call' : 'Incoming voice call');
+    $('accept-video-wrap').hidden = !call.video;
+    $('accept-voice').setAttribute('aria-label', t(call.video ? 'Accept as a voice call' : 'Accept'));
+    $('accept-voice-label').textContent = t(call.video ? 'Voice' : 'Accept');
+    $('incoming').hidden = false;
+    document.title = t('{name} is calling…', {name: label});
+    announce(t(call.video ? 'Incoming video call from {name}' : 'Incoming voice call from {name}', {name: label}));
+    tone('ring');
+    (call.video ? $('accept-video') : $('accept-voice')).focus();
+    incomingNotification = notify(t('{name} is calling', {name: label}), t(call.video ? 'Video call' : 'Voice call'), call.id);
+}
+
+function dismissIncoming(id) {
+    incoming.delete(id);
+    if(shownIncoming !== id)
+        return;
+    shownIncoming = null;
+    $('incoming').hidden = true;
+    document.title = TITLE;
+    stopTone();
+    if(incomingNotification) {
+        incomingNotification.close();
+        incomingNotification = null;
+    }
+    let next = incoming.values().next().value;
+    if(next && !current)
+        showIncoming(next);
+}
+
+$('decline').onclick = () => {
+    let id = shownIncoming;
+    if(!id)
+        return;
+    dismissIncoming(id);
+    api('POST', `calls/${id}/decline`).catch(e => console.warn(e));
+};
+$('accept-voice').onclick = () => incoming.get(shownIncoming) && accept(incoming.get(shownIncoming), false);
+$('accept-video').onclick = () => incoming.get(shownIncoming) && accept(incoming.get(shownIncoming), true);
+
+/* ---------- deep links: #accept=<id>, #decline=<id> ---------- */
+
+let pendingLink = null;
+
+function readLink() {
+    let m = location.hash.match(/^#(accept|decline)=([A-Za-z0-9_-]+)$/);
+    if(!m)
+        return;
+    history.replaceState(null, '', location.pathname + location.search);
+    pendingLink = {action: m[1], id: m[2]};
+}
+/* ---------- invite links: #u=<username> ---------- */
+
+/**
+ * An invite (docs/calls-api.md, Invite links) names the account to sign in with; the
+ * password never travels in a link.  Read once and removed from the address.
+ */
+function readInvite() {
+    // #u=…[&code=…] from links, ?u=… from the app (an intent: URL can't carry a fragment)
+    let params = new URLSearchParams(location.search);
+    let link = location.hash.startsWith('#u=') ? new URLSearchParams(location.hash.slice(1)) :
+        params.has('u') ? params : null;
+    if(!link)
+        return;
+    let user = (link.get('u') || '').trim();
+    let code = link.get('code') || '';
+    params.delete('u');
+    params.delete('code');
+    history.replaceState(null, '', location.pathname + (params.size ? '?' + params : ''));
+    if(session || !user)
+        return; // already signed in, maybe as someone else: keep that
+    if(code) {
+        setClaiming(user, code);
+    } else {
+        setRegistering(false);
+        $('auth-username').value = user;
+    }
+    $('auth-password').focus();
+    // In a phone's browser, offer the app; the app opens the same page.
+    // shortcut: assumes the server is on https (the app always opens https), true but for local tests.
+    let inApp = new URLSearchParams({u: user});
+    if(code)
+        inApp.set('code', code);
+    $('open-app').href = `twogether://${location.host}${location.pathname}#${inApp}`;
+    $('open-app').hidden = !!window.TwogetherNative || !/Android/i.test(navigator.userAgent);
+    return true;
+}
+
+window.addEventListener('hashchange', () => {
+    readInvite();
+    readLink();
+    if(session && !$('home').hidden)
+        runPendingLink();
+});
+
+async function runPendingLink() {
+    let link = pendingLink;
+    pendingLink = null;
+    if(!link)
+        return;
+    if(link.action === 'decline') {
+        dismissIncoming(link.id);
+        try {
+            await api('POST', `calls/${link.id}/decline`);
+            toast(t('Call declined'));
+        } catch(e) {
+            if(e.status !== 401)
+                toast(t('This call has already ended.'));
+        }
+        return;
+    }
+    let call = incoming.get(link.id);
+    if(!call) {
+        try {
+            let h = (await api('GET', 'calls')).find(h => h.id === link.id);
+            if(h && h.direction === 'in' && h.status === 'ringing')
+                call = {id: h.id, from: h.peer, name: h.name, avatar: h.avatar, video: h.video};
+        } catch(e) {
+            console.warn(e);
+        }
+    }
+    if(call)
+        accept(call, call.video);
+    else
+        toast(t('This call has already ended.'));
+}
+
+/* ---------- the call ---------- */
+
+/**
+ * The current call: {id, peer (username), name, avatar, video, dir: 'in'|'out', state: 'ringing'|
+ * 'connecting'|'active'|'ended', group, token, sendVideo, facing}.
+ */
+let current = null;
+/** The Galène connection of the current call. */
+let sc = null;
+let localStream = null;
+let timer = null;
+
+/** The other person's picture on the call screen, and a blurred copy of it behind (or their colour). */
+function setCallPicture(label, username, version) {
+    setAvatar($('call-avatar'), label, username, version);
+    let call = $('call');
+    call.style.setProperty('--peer-h', hue(label));
+    call.style.removeProperty('--peer-photo');
+    if(version)
+        picture(username, version).then(url => {
+            if(url && current && current.peer === username)
+                call.style.setProperty('--peer-photo', `url("${url}")`);
+        });
+}
+
+/** Tells the other side whether our camera is on, so they show our picture instead of black video. */
+function sendCamera(conn) {
+    let v = localStream && localStream.getVideoTracks()[0];
+    if(conn && v)
+        try {
+            conn.userMessage('camera', '', {on: v.enabled}, true);
+        } catch(e) {
+            console.warn(e);
+        }
+}
+
+function setStatus(text) {
+    $('call-status').textContent = text;
+}
+
+function showCall() {
+    let c = current;
+    $('call-name').textContent = shown(c.name, c.peer);
+    setCallPicture(shown(c.name, c.peer), c.peer, c.avatar);
+    setStatus(t(c.dir === 'out' ? 'Calling…' : 'Connecting…'));
+    $('call-timer').hidden = true;
+    $('call').hidden = false;
+    $('call').className = 'call theme-dark';
+    updateControls();
+    $('hangup').setAttribute('aria-label', t(c.dir === 'out' && c.state === 'ringing' ? 'Cancel call' : 'End call'));
+    $('hangup').focus();
+    native('callState', 'incall', !!c.video);
+}
+
+function updateControls() {
+    let c = current;
+    if(!c)
+        return;
+    let audio = localStream && localStream.getAudioTracks()[0];
+    let video = localStream && localStream.getVideoTracks()[0];
+    let muted = !!audio && !audio.enabled;
+    $('mute').setAttribute('aria-pressed', muted);
+    $('mute').setAttribute('aria-label', t(muted ? 'Unmute microphone' : 'Mute microphone'));
+    setIcon($('mute').querySelector('svg'), muted ? 'mic-off' : 'mic');
+    let cameraOff = !!video && !video.enabled;
+    $('camera').hidden = !video;
+    $('flip').hidden = !video || cameraOff;
+    $('camera').setAttribute('aria-pressed', cameraOff);
+    $('camera').setAttribute('aria-label', t(cameraOff ? 'Turn camera on' : 'Turn camera off'));
+    setIcon($('camera').querySelector('svg'), cameraOff ? 'video-off' : 'video');
+    let call = $('call');
+    call.classList.toggle('local-video', !!video && !cameraOff);
+    call.classList.toggle('preview', !!video && !cameraOff && c.state !== 'active');
+    $('local-video').classList.toggle('mirror', c.facing !== 'environment');
+    let rv = $('remote-video').srcObject;
+    let peerVideo = c.state === 'active' && !!rv && rv.getVideoTracks().length > 0;
+    call.classList.toggle('remote-video', peerVideo && !c.peerCameraOff);
+    call.classList.toggle('peer-camera-off', peerVideo && !!c.peerCameraOff);
+}
+
+function stopStream(s) {
+    if(s)
+        for(let t of s.getTracks())
+            t.stop();
+}
+
+/** Real time first: when the network or the phone can't keep up, the browser lowers the
+ *  resolution and keeps the frame rate, rather than letting the video stutter or lag. */
+function motion(track) {
+    if(track)
+        track.contentHint = 'motion';
+}
+
+async function getMedia(c) {
+    if(!navigator.mediaDevices)
+        throw new Error(t('Calls need a secure (https) connection to use the microphone.'));
+    let stream;
+    try {
+        stream = await navigator.mediaDevices.getUserMedia({
+            audio: true,
+            video: c.sendVideo ? {facingMode: 'user', width: {ideal: 1280}, height: {ideal: 720}} : false,
+        });
+    } catch(e) {
+        if(!c.sendVideo)
+            throw new Error(t("Couldn't use the microphone: {error}", {error: e.message}));
+        try {
+            stream = await navigator.mediaDevices.getUserMedia({audio: true});
+        } catch(e2) {
+            throw new Error(t("Couldn't use the microphone: {error}", {error: e2.message}));
+        }
+        c.sendVideo = false;
+        toast(t("Couldn't use the camera; this is a voice call."));
+    }
+    if(current !== c) {
+        stopStream(stream);
+        return false;
+    }
+    localStream = stream;
+    motion(stream.getVideoTracks()[0]);
+    c.facing = 'user';
+    $('local-video').srcObject = stream;
+    updateControls();
+    return true;
+}
+
+/** Calls a username; `who` has their name and picture, if known. */
+async function startCall(peer, video, who = {}) {
+    if(current)
+        return;
+    unlockAudio();
+    let c = {peer, name: who.name, avatar: who.avatar, video, dir: 'out', state: 'ringing', sendVideo: video};
+    current = c;
+    showCall();
+    try {
+        if(!await getMedia(c))
+            return;
+    } catch(e) {
+        endCall(e.message);
+        return;
+    }
+    let r;
+    try {
+        r = await api('POST', 'calls', {to: peer, video});
+    } catch(e) {
+        if(current !== c)
+            return;
+        if(e.status === 409) {
+            setStatus(t('{name} is on another call', {name: shown(c.name, peer)}));
+            setTimeout(() => current === c && endCall(), 2500);
+        } else {
+            endCall(e.message);
+        }
+        refreshHistory();
+        return;
+    }
+    if(current !== c) {
+        api('POST', `calls/${r.id}/cancel`).catch(() => {});
+        return;
+    }
+    Object.assign(c, {id: r.id, group: r.group, token: r.token});
+    setStatus(t('Ringing…'));
+    tone('ringback');
+    refreshHistory();
+}
+
+async function accept(call, video) {
+    if(current)
+        return;
+    unlockAudio();
+    dismissIncoming(call.id);
+    let c = {id: call.id, peer: call.from, name: call.name, avatar: call.avatar, video: call.video, dir: 'in', state: 'connecting', sendVideo: video && call.video};
+    current = c;
+    showCall();
+    try {
+        if(!await getMedia(c))
+            return;
+        let r = await api('POST', `calls/${call.id}/accept`);
+        if(current !== c) {
+            api('POST', `calls/${call.id}/end`).catch(() => {});
+            return;
+        }
+        Object.assign(c, {group: r.group, token: r.token});
+        joinCall();
+    } catch(e) {
+        if(current === c)
+            endCall(e.status === 404 || e.status === 409 ? t('This call has already ended.') : e.message);
+    }
+    refreshHistory();
+}
+
+function closeConnection() {
+    if(sc) {
+        let conn = sc;
+        sc = null;
+        conn.close();
+    }
+}
+
+/** Joins the call's group, publishes our media and asks for the peer's. */
+function joinCall() {
+    let c = current;
+    if(!c || !c.group)
+        return;
+    closeConnection();
+    let conn = new ServerConnection();
+    sc = conn;
+    conn.onconnected = () => {
+        conn.join(c.group, me, {type: 'token', token: c.token}).catch(e => console.error(e));
+    };
+    conn.onjoined = (kind, group, perms, status, data, error, message) => {
+        if(sc !== conn || current !== c)
+            return;
+        if(kind === 'fail') {
+            hangup(t("Couldn't join the call: {error}", {error: message || error}));
+        } else if(kind === 'join') {
+            publish(conn);
+            conn.request({'': c.video ? ['audio', 'video'] : ['audio']});
+            sendCamera(conn);
+        }
+    };
+    conn.onusermessage = (id, dest, username, time, privileged, kind, error, value) => {
+        if(kind === 'camera' && sc === conn && current === c) {
+            c.peerCameraOff = !(value && value.on);
+            updateControls();
+        }
+    };
+    conn.ondownstream = s => {
+        sendCamera(conn); // they (re)joined: tell them how our camera is
+        s.ondowntrack = () => gotRemote(s);
+        s.onclose = replace => {
+            if(!replace && current === c && $('remote-video').srcObject === s.stream) {
+                $('remote-video').srcObject = null;
+                if(c.state === 'active')
+                    setStatus(t('Reconnecting…'));
+                updateControls();
+            }
+        };
+        s.onerror = e => console.warn(e);
+    };
+    conn.onerror = e => console.warn(e);
+    conn.onclose = () => {
+        if(sc !== conn)
+            return;
+        sc = null;
+        // A dropped network: rejoin while the call lasts (the token is valid until it ends).
+        if(current === c && c.state !== 'ended') {
+            setStatus(t('Reconnecting…'));
+            c.retry = setTimeout(() => current === c && joinCall(), 2000);
+        }
+    };
+    conn.connect(GALENE_WS);
+}
+
+function publish(conn) {
+    if(!localStream)
+        return;
+    let up = conn.newUpStream();
+    up.label = 'camera';
+    up.setStream(localStream);
+    up.onerror = e => console.warn(e);
+    for(let t of localStream.getTracks()) {
+        let tr = up.pc.addTransceiver(t, {direction: 'sendonly', streams: [localStream]});
+        if(t.kind === 'audio')
+            preferRed(tr);
+    }
+}
+
+/** Audio with redundancy (RED) first: each packet also carries the previous bit of speech, so
+ *  a lost packet doesn't make a gap. Plain Opus if the server doesn't take it. */
+function preferRed(transceiver) {
+    try {
+        let codecs = RTCRtpReceiver.getCapabilities('audio').codecs;
+        let red = codecs.filter(c => c.mimeType.toLowerCase() === 'audio/red');
+        if(red.length)
+            transceiver.setCodecPreferences([...red, ...codecs.filter(c => !red.includes(c))]);
+    } catch(e) {
+        console.warn(e);
+    }
+}
+
+function gotRemote(s) {
+    let c = current;
+    if(!c)
+        return;
+    let v = $('remote-video');
+    if(v.srcObject !== s.stream)
+        v.srcObject = s.stream;
+    v.play().catch(() => {});
+    if(c.state !== 'active') {
+        c.state = 'active';
+        stopTone();
+        startTimer();
+        $('hangup').setAttribute('aria-label', t('End call'));
+    }
+    setStatus('');
+    updateControls();
+}
+
+function startTimer() {
+    let t0 = Date.now();
+    let tick = () => { $('call-timer').textContent = duration((Date.now() - t0) / 1000); };
+    tick();
+    $('call-timer').hidden = false;
+    clearInterval(timer);
+    timer = setInterval(tick, 1000);
+}
+
+/** Leaves the call screen; the server is told by hangup(), or already knows. */
+function endCall(reason) {
+    let c = current;
+    if(!c)
+        return;
+    c.state = 'ended';
+    current = null;
+    clearTimeout(c.retry);
+    clearInterval(timer);
+    timer = null;
+    stopTone();
+    closeConnection();
+    stopStream(localStream);
+    localStream = null;
+    $('remote-video').srcObject = null;
+    $('local-video').srcObject = null;
+    $('call').hidden = true;
+    native('callState', 'idle', !!c.video);
+    if(reason)
+        toast(reason);
+    refreshHistory();
+    let next = incoming.values().next().value;
+    if(next)
+        showIncoming(next);
+}
+
+function hangupAction(c) {
+    if(c.dir === 'out' && c.state === 'ringing')
+        return 'cancel';
+    return 'end';
+}
+
+function hangup(reason) {
+    let c = current;
+    if(!c)
+        return;
+    if(c.id)
+        api('POST', `calls/${c.id}/${hangupAction(c)}`).catch(() => {});
+    endCall(reason);
+}
+
+$('hangup').onclick = () => hangup();
+
+// Tapping the other side's video hides the name and buttons; tapping again brings them back.
+$('remote-video').onclick = () => $('call').classList.toggle('bare');
+
+// The self view can be dragged; it settles in the nearest corner.
+{
+    let v = $('local-video'), start = null;
+    v.onpointerdown = e => {
+        if($('call').classList.contains('preview'))
+            return;
+        start = {x: e.clientX, y: e.clientY};
+        v.setPointerCapture(e.pointerId);
+        v.style.transition = 'none';
+    };
+    v.onpointermove = e => {
+        if(start)
+            v.style.translate = `${e.clientX - start.x}px ${e.clientY - start.y}px`;
+    };
+    v.onpointerup = v.onpointercancel = () => {
+        if(!start)
+            return;
+        start = null;
+        let r = v.getBoundingClientRect();
+        v.dataset.corner = (r.top + r.height / 2 < innerHeight / 2 ? 't' : 'b') +
+            (r.left + r.width / 2 < innerWidth / 2 ? 'l' : 'r');
+        v.style.translate = '';
+        // Glide from where it was dropped into the corner.
+        let to = v.getBoundingClientRect();
+        v.style.translate = `${r.left - to.left}px ${r.top - to.top}px`;
+        v.getBoundingClientRect();
+        v.style.transition = '';
+        v.style.translate = '';
+    };
+}
+
+$('mute').onclick = () => {
+    let t = localStream && localStream.getAudioTracks()[0];
+    if(t)
+        t.enabled = !t.enabled;
+    updateControls();
+};
+
+$('camera').onclick = () => {
+    let t = localStream && localStream.getVideoTracks()[0];
+    if(t)
+        t.enabled = !t.enabled;
+    sendCamera(sc);
+    updateControls();
+};
+
+$('flip').onclick = async () => {
+    let c = current;
+    let old = localStream && localStream.getVideoTracks()[0];
+    if(!c || !old)
+        return;
+    let facing = c.facing === 'environment' ? 'user' : 'environment';
+    let get = video => navigator.mediaDevices.getUserMedia({video});
+    let deviceId = old.getSettings().deviceId;
+    // Phones can't always open both cameras at once.
+    old.stop();
+    let stream;
+    try {
+        stream = await get({facingMode: {exact: facing}});
+    } catch(e) {
+        // No camera facing that way (a laptop): take the next one, if any.
+        let cams = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
+        let next = cams[(cams.findIndex(d => d.deviceId === deviceId) + 1) % Math.max(cams.length, 1)];
+        if(cams.length > 1 && next)
+            stream = await get({deviceId: {exact: next.deviceId}}).catch(() => null);
+        if(!stream) {
+            toast(t('There is no other camera.'));
+            stream = await get(deviceId ? {deviceId: {exact: deviceId}} : true).catch(() => null);
+            facing = c.facing;
+        }
+    }
+    if(current !== c || !stream) {
+        stopStream(stream);
+        return;
+    }
+    let track = stream.getVideoTracks()[0];
+    motion(track);
+    localStream.removeTrack(old);
+    localStream.addTrack(track);
+    c.facing = facing;
+    for(let up of Object.values(sc ? sc.up : {}))
+        for(let sender of up.pc.getSenders())
+            if(sender.track === old)
+                await sender.replaceTrack(track);
+    $('local-video').srcObject = localStream;
+    updateControls();
+};
+
+// Leaving the page ends the call (or the ringing) for the other side too, and
+// takes us offline: a page kept in the back/forward cache must not look online.
+window.addEventListener('pagehide', () => {
+    if(current && current.id && session)
+        fetch(`${API}calls/${current.id}/${hangupAction(current)}`, {
+            method: 'POST', keepalive: true, headers: {Authorization: `Bearer ${session}`},
+        }).catch(() => {});
+    closeEvents();
+});
+window.addEventListener('pageshow', e => {
+    if(e.persisted) {
+        if(current)
+            endCall();
+        reconnectNow();
+    }
+});
+
+/* ---------- start ---------- */
+
+async function start() {
+    for(let svg of document.querySelectorAll('svg[data-icon]'))
+        setIcon(svg, svg.dataset.icon);
+    try {
+        config = await api('GET', 'config');
+    } catch(e) {
+        console.warn(e);
+    }
+    if(location.hash === '#settings')
+        history.replaceState(null, '', location.pathname + location.search);
+    readLink();
+    let invited = !session && (location.hash.startsWith('#u=') || new URLSearchParams(location.search).has('u'));
+    if(session) {
+        readInvite(); // dropped: already signed in
+        try {
+            let r = await api('GET', 'me');
+            signedIn(session, r.username, r.name, r.avatar);
+            return;
+        } catch(e) {
+            // offline: carry on with what we know, the event socket will retry
+            if(session) {
+                signedIn(session, me, myName, myAvatar);
+                return;
+            }
+        }
+    }
+    showScreen('auth');
+    setRegistering(false);
+    if(!(invited && readInvite()))
+        $('auth-username').focus();
+}
+
+start();
