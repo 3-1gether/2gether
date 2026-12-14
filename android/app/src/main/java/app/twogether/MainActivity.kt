@@ -10,7 +10,6 @@ import android.app.PictureInPictureParams
 import android.app.UiModeManager
 import android.content.ContentValues
 import android.content.Intent
-import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
@@ -165,11 +164,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        when (intent.action) {
-            Updater.ACTION_STATUS -> installStatus(intent)
-            ACTION_STOP_SHARING -> screen?.stop()
-            else -> open(intent)
-        }
+        if (intent.action == ACTION_STOP_SHARING) screen?.stop() else open(intent)
     }
 
     /** uiMode changes are handled here, not by a restart, so a call survives a theme change: recolour the system bars. */
@@ -404,6 +399,7 @@ class MainActivity : ComponentActivity() {
 
     /** Once per start: whether the server offers a newer version of the app. */
     private fun checkForUpdate() {
+        Updater.file(this).delete() // the last update's download, installed by now
         val server = prefs.getString(KEY_SERVER, null) ?: return
         val pin = prefs.getString("$KEY_PIN${runCatching { URI(server).authority }.getOrNull()}", null)
         val current = packageManager.getPackageInfo(packageName, 0).longVersionCode
@@ -433,30 +429,14 @@ class MainActivity : ComponentActivity() {
         val server = prefs.getString(KEY_SERVER, null) ?: return
         val pin = prefs.getString("$KEY_PIN${runCatching { URI(server).authority }.getOrNull()}", null)
         val progress = AlertDialog.Builder(this).setMessage(R.string.update_downloading).setCancelable(false).show()
-        val apk = File(cacheDir, "update.apk")
+        val apk = Updater.file(this).apply { parentFile?.mkdirs() }
         thread {
             val error = Updater.download(server, pin, apk)
-                ?: runCatching { Updater.install(this, apk) }.exceptionOrNull()?.let { it.message ?: it.toString() }
-            apk.delete() // the installer has its own copy
             runOnUiThread {
                 progress.dismiss()
-                if (error != null) Toast.makeText(this, getString(R.string.update_failed, error), Toast.LENGTH_LONG).show()
+                val failed = error ?: runCatching { Updater.install(this, apk) }.exceptionOrNull()?.let { it.message ?: it.toString() }
+                if (failed != null) Toast.makeText(this, getString(R.string.update_failed, failed), Toast.LENGTH_LONG).show()
             }
-        }
-    }
-
-    /** Android's installer: it needs the user's yes (or failed). Success restarts the app. */
-    private fun installStatus(intent: Intent) {
-        when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
-            PackageInstaller.STATUS_PENDING_USER_ACTION -> {
-                @Suppress("DEPRECATION") // the typed getter is Android 13+
-                intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)?.let(::startActivity)
-            }
-            PackageInstaller.STATUS_SUCCESS, PackageInstaller.STATUS_FAILURE_ABORTED -> {}
-            else -> Toast.makeText(
-                this, getString(R.string.update_failed, intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: ""),
-                Toast.LENGTH_LONG,
-            ).show()
         }
     }
 

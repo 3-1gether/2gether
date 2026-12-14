@@ -1,10 +1,8 @@
 package app.twogether
 
 import android.app.Activity
-import android.app.PendingIntent
 import android.content.Intent
-import android.content.pm.PackageInstaller
-import android.os.Build
+import androidx.core.content.FileProvider
 import org.json.JSONObject
 import java.io.File
 import java.io.IOException
@@ -16,8 +14,6 @@ import java.security.GeneralSecurityException
  * install it over this one (Android only accepts it signed with the same key).
  */
 object Updater {
-    const val ACTION_STATUS = "app.twogether.INSTALL_STATUS"
-
     class Offer(val code: Long, val name: String)
 
     /** Blocking: the server's APK if it's newer than this app, else null (also when unreachable). */
@@ -54,30 +50,18 @@ object Updater {
         }
     }
 
-    /** Hands [apk] to Android's installer, which asks the user; the outcome comes to
-     *  [MainActivity] as an [ACTION_STATUS] intent. */
+    /** Where the download goes (res/xml/files.xml shares it with the installer); the next start clears it. */
+    fun file(activity: Activity) = File(activity.cacheDir, "updates/2gether.apk")
+
+    /** Hands [apk] to Android's installer, which asks the user, installs it, and ends with
+     *  "App installed" and an Open button that starts the new version. */
     fun install(activity: Activity, apk: File) {
-        val installer = activity.packageManager.packageInstaller
-        val params = PackageInstaller.SessionParams(PackageInstaller.SessionParams.MODE_FULL_INSTALL).apply {
-            setAppPackageName(activity.packageName)
-            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) {
-                setRequireUserAction(PackageInstaller.SessionParams.USER_ACTION_NOT_REQUIRED) // asked anyway the first time
-            }
-        }
-        installer.openSession(installer.createSession(params)).use { session ->
-            apk.inputStream().use { input ->
-                session.openWrite("2gether.apk", 0, apk.length()).use { out ->
-                    input.copyTo(out)
-                    session.fsync(out)
-                }
-            }
-            val status = PendingIntent.getActivity(
-                activity, 0, Intent(activity, MainActivity::class.java).setAction(ACTION_STATUS),
-                // Mutable: the installer adds the outcome.
-                PendingIntent.FLAG_MUTABLE or PendingIntent.FLAG_UPDATE_CURRENT,
-            )
-            session.commit(status.intentSender)
-        }
+        val uri = FileProvider.getUriForFile(activity, "${activity.packageName}.files", apk)
+        activity.startActivity(
+            Intent(Intent.ACTION_VIEW)
+                .setDataAndType(uri, "application/vnd.android.package-archive")
+                .addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION),
+        )
     }
 
     private const val TIMEOUT_MS = 10_000

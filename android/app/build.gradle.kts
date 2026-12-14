@@ -19,8 +19,8 @@ android {
         minSdk = 29
         targetSdk = 35
         // Raise both for every APK put on the server: phones update to a higher versionCode.
-        versionCode = 3
-        versionName = "1.2"
+        versionCode = 4
+        versionName = "1.3"
     }
 
     buildTypes {

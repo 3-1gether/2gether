@@ -73,6 +73,17 @@
             android:name=".DeclineReceiver"
             android:exported="false" />
 
+        <!-- Hands a downloaded update to Android's installer (Updater). -->
+        <provider
+            android:name="androidx.core.content.FileProvider"
+            android:authorities="app.twogether.files"
+            android:exported="false"
+            android:grantUriPermissions="true">
+            <meta-data
+                android:name="android.support.FILE_PROVIDER_PATHS"
+                android:resource="@xml/files" />
+        </provider>
+
         <service
             android:name=".MeetingService"
             android:exported="false"
