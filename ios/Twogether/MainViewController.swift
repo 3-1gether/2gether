@@ -14,7 +14,7 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
     /// every function returns at once.
     private static let bridge = """
         window.TwogetherNative = Object.freeze(Object.fromEntries(
-            ['registerPush', 'unregisterPush', 'signedOut', 'callState', 'setLanguage', 'setTheme'].map(fn =>
+            ['registerPush', 'unregisterPush', 'signedOut', 'callState', 'setLanguage', 'setTheme', 'audioRoutes', 'setAudioRoute', 'watchBattery'].map(fn =>
                 [fn, (...args) => window.webkit.messageHandlers.twogether.postMessage({fn, args})])));
         """
 
@@ -38,6 +38,8 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
 
     /// A call in the calls web app (TwogetherNative.callState).
     private(set) var inCall = false
+    /// Where the call's sound goes; the page shows it (nativeAudio) and chooses.
+    private let routes = AudioRoutes()
 
     private var server: String? { defaults.string(forKey: Self.keyServer) }
 
@@ -56,6 +58,9 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         buildOffline()
         makeWebView()
         Ringer.shared.main = self
+        routes.changed = { [weak self] state in
+            self?.web.evaluateJavaScript("typeof nativeAudio === 'function' && nativeAudio(\(state))", completionHandler: nil)
+        }
     }
 
     /// The first page: a twogether:// link, a call accepted on the call screen, the server's calls
@@ -293,8 +298,35 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         Ringer.shared.stopRinging()
     }
 
+    private var batteryObservers: [NSObjectProtocol] = []
+
+    /// The page shows a low battery, ours and the others' (WebKit has no navigator.getBattery):
+    /// nativeBattery({level, charging}) now and on every change, during the call.
+    private func watchBattery() {
+        guard inCall, batteryObservers.isEmpty else { return }
+        UIDevice.current.isBatteryMonitoringEnabled = true
+        let report = { [weak self] in
+            let d = UIDevice.current
+            guard d.batteryLevel >= 0 else { return } // unknown (the simulator)
+            let charging = d.batteryState == .charging || d.batteryState == .full
+            self?.web.evaluateJavaScript("typeof nativeBattery === 'function' && nativeBattery({level: \(d.batteryLevel), charging: \(charging)})", completionHandler: nil)
+        }
+        batteryObservers = [UIDevice.batteryLevelDidChangeNotification, UIDevice.batteryStateDidChangeNotification].map {
+            NotificationCenter.default.addObserver(forName: $0, object: nil, queue: .main) { _ in report() }
+        }
+        report()
+    }
+
     private func setInCall(_ active: Bool, video: Bool) {
         inCall = active
+        if active {
+            routes.start(video: video)
+        } else {
+            routes.stop()
+            batteryObservers.forEach(NotificationCenter.default.removeObserver)
+            batteryObservers = []
+            UIDevice.current.isBatteryMonitoringEnabled = false
+        }
         // Voice calls: the screen goes off at the ear.
         UIDevice.current.isProximityMonitoringEnabled = active && !video
         if !active { Ringer.shared.callEnded() }
@@ -320,6 +352,12 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
             // shortcut: iOS reads the app's language at launch, so its own screens change at the next start; the web pages change at once.
             let lang = text(0)
             if lang == "en" || lang == "fa" { defaults.set([lang!], forKey: "AppleLanguages") } else { defaults.removeObject(forKey: "AppleLanguages") }
+        case "audioRoutes":
+            if inCall { routes.request() }
+        case "setAudioRoute":
+            if inCall, let id = text(0) { routes.set(id) }
+        case "watchBattery":
+            watchBattery()
         case "setTheme":
             defaults.set(text(0), forKey: Self.keyTheme)
             view.window?.overrideUserInterfaceStyle = Self.style(text(0))

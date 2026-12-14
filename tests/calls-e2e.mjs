@@ -18,7 +18,7 @@
 // Side effects: accounts alice-<run>, bob-<run> and carol-<run> are created.
 
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -193,9 +193,11 @@ async function signIn(t, user, password = PASSWORD) {
 }
 
 async function addContact(t, name) {
+  await t.click('#add-open');
+  await t.waitFor(visible('#add-dialog'), 'the add dialog');
   await t.fill('#add-username', name);
   await t.ev(`document.getElementById('add-form').requestSubmit(); true`, true);
-  await t.waitFor(`!!${contactRow(name)}`, `${name} in contacts`);
+  await t.waitFor(`!!${contactRow(name)} && !document.getElementById('add-dialog').open`, `${name} in contacts`);
 }
 
 async function history(t) {
@@ -319,9 +321,14 @@ try {
 
   await step('contacts by exact username, with presence', async () => {
     await alice.waitFor(`${visible('#contacts-empty')}`, 'no contacts yet');
+    // The round button at the bottom corner asks for the username.
+    const fab = await alice.ev(`(() => { const r = document.getElementById('add-open').getBoundingClientRect(); return r.bottom > innerHeight - 100 && r.right > innerWidth / 2; })()`);
+    if (!fab) throw new Error('the add button is not at the bottom right');
+    await alice.click('#add-open');
     await alice.fill('#add-username', `nobody-${RUN}`);
     await alice.ev(`document.getElementById('add-form').requestSubmit(); true`, true);
-    await alice.waitFor(`${text('#add-error')}.includes('There is no user')`, 'unknown user refused');
+    await alice.waitFor(`${text('#add-error')}.includes('There is no user') && document.getElementById('add-dialog').open`, 'unknown user refused');
+    await alice.click('#add-cancel');
     await addContact(alice, BOB);
     await alice.waitFor(`${contactRow(BOB)}.querySelector('.row-sub').textContent === 'Online' && !!${contactRow(BOB)}.querySelector('.dot.online')`, 'bob online');
     await addContact(bob, ALICE);
@@ -497,6 +504,10 @@ try {
     if (await alice.ev(visible('#add-person'))) throw new Error('can add before the call is answered');
     await bob.click('#accept-video');
     await alice.waitFor(`${inCall} && ${visible('#add-person')}`, 'alice in the call, can add someone');
+    // At the top, as in WhatsApp; the self view below it.
+    const place = await alice.ev(`(() => { const a = document.getElementById('add-person').getBoundingClientRect(), v = document.getElementById('local-video').getBoundingClientRect();
+      return { top: document.getElementById('add-person').parentElement.classList.contains('call-top') && a.bottom < 120, clear: a.bottom <= v.top || a.right <= v.left }; })()`);
+    if (!place.top || !place.clear) throw new Error(`add button: ${JSON.stringify(place)}`);
     groupCallId = await alice.ev('current.id');
     await alice.click('#add-person');
     await alice.waitFor(`${visible('#add-person-dialog')} && [...document.querySelectorAll('#add-person-list .pick')].map((b) => b.dataset.username).join() === ${JSON.stringify(CAROL)}`, 'only carol offered');
@@ -557,6 +568,126 @@ try {
     if (h.status !== 'completed' || h.video || h.direction !== 'in') throw new Error(JSON.stringify(h));
   });
 
+  await step('app: speaker button, audio output choice', async () => {
+    // The app's side of the bridge: two routes to start with.
+    await bob.ev(`window.routeState = { routes: [{ id: 'e', type: 'earpiece', name: '' }, { id: 's', type: 'speaker', name: '' }], current: 'e' };
+      Object.assign(TwogetherNative, {
+        audioRoutes: () => { bridgeCalls.push(['audioRoutes']); nativeAudio(routeState); },
+        setAudioRoute: (id) => { bridgeCalls.push(['setAudioRoute', id]); routeState.current = id; nativeAudio(routeState); },
+      }); true`);
+    const pressed = (id) => `document.getElementById(${JSON.stringify(id)}).getAttribute('aria-pressed')`;
+    await bob.ev(`${contactButton(ALICE, 'call-voice')}.click(); true`, true);
+    await alice.waitFor(ringingFrom(BOB), 'alice rings');
+    await alice.click('#accept-voice');
+    await bob.waitFor(`${inCall} && ${visible('#audio-route')} && ${pressed('audio-route')} === 'false'`, 'speaker button, off');
+    if (await alice.ev(visible('#audio-route'))) throw new Error('a browser without the app has a speaker button');
+    await bob.click('#audio-route');
+    await bob.waitFor(`bridgeCalls.at(-1).join() === 'setAudioRoute,s' && ${pressed('audio-route')} === 'true'`, 'speaker on');
+    // A Bluetooth headset connects: a choice of three.
+    await bob.ev(`routeState.routes.push({ id: 'b', type: 'bluetooth', name: 'Buds' }); nativeAudio(routeState); true`);
+    await bob.waitFor(`document.getElementById('audio-route').getAttribute('aria-haspopup') === 'dialog'`, 'a choice');
+    await bob.click('#audio-route');
+    await bob.waitFor(`${visible('#audio-dialog')} && [...document.querySelectorAll('#audio-list .pick')].map((b) => b.textContent + ':' + b.getAttribute('aria-checked')).join() === 'Phone:false,Speaker:true,Buds:false'`, 'three routes, the speaker chosen');
+    await bob.ev(`document.querySelectorAll('#audio-list .pick')[2].click(); true`, true);
+    await bob.waitFor(`!document.getElementById('audio-dialog').open && bridgeCalls.at(-1).join() === 'setAudioRoute,b' && document.getElementById('audio-route').getAttribute('aria-label') === 'Audio output: Buds'`, 'Bluetooth chosen');
+  });
+
+  await step('ask for help: the app shares its screen, the helper taps, swipes and presses Back', async () => {
+    // The Android app: 320×640 frames over a message port; the accessibility service is on.
+    await bob.ev(`Object.assign(TwogetherNative, {
+        startScreenShare: () => {
+          bridgeCalls.push(['startScreenShare']);
+          const ch = new MessageChannel(), c = document.createElement('canvas'), x = c.getContext('2d');
+          [c.width, c.height] = [320, 640];
+          let n = 0;
+          window.screenPort = ch.port1;
+          window.postMessage('twogether-screen', '*', [ch.port2]);
+          ch.port1.postMessage(window.control === false ? 'control:0' : 'control:1');
+          window.screenTimer = setInterval(() => { x.fillStyle = n++ % 2 ? '#c33' : '#3c3'; x.fillRect(0, 0, 320, 640); ch.port1.postMessage(c.toDataURL('image/jpeg').split(',')[1]); }, 100);
+        },
+        stopScreenShare: () => { bridgeCalls.push(['stopScreenShare']); clearInterval(window.screenTimer); },
+        remoteInput: (json) => bridgeCalls.push(['remoteInput', json]),
+      }); updateControls(); true`);
+    const pressed = `document.getElementById('share-screen').getAttribute('aria-pressed')`;
+    await bob.waitFor(`${visible('#share-screen')} && document.getElementById('share-screen').getAttribute('aria-label') === 'Ask for help'`, 'Ask for help in the app');
+    if (await alice.ev(visible('#share-screen'))) throw new Error('a browser can ask for help (it cannot be controlled)');
+    await bob.click('#share-screen');
+    const tile = `document.querySelector('#grid .tile.screen.control')`;
+    const sees = `(document.getElementById('call').classList.contains('has-screen') && document.querySelectorAll('#grid .tile').length === 2
+      && ${tile} && ${tile}.querySelector('video').videoWidth === 320 && !${tile}.querySelector('video').paused
+      && ${tile}.querySelector('.tile-name').textContent === ${JSON.stringify(`${BOB}'s screen`)} && ${tile}.querySelectorAll('.tile-nav button').length === 3)`;
+    await alice.waitFor(sees, "alice sees bob's screen, with Back, Home and Recent apps", 20000);
+    if (await bob.ev(pressed) !== 'true') throw new Error('Ask for help not pressed');
+    await mediaFlows(alice, ['audio']);
+    await alice.shot('help-helper');
+    // A tap a quarter across and three quarters down the picture; a swipe up; Back.
+    const input = (from, to) => ['pointerdown', 'pointerup'].map((type, i) => {
+      const [fx, fy] = i ? to : from;
+      return `(() => { const v = ${tile}.querySelector('video'), r = v.getBoundingClientRect(), s = Math.min(r.width / v.videoWidth, r.height / v.videoHeight);
+        const x = r.left + (r.width - v.videoWidth * s) / 2 + ${fx} * v.videoWidth * s, y = r.top + (r.height - v.videoHeight * s) / 2 + ${fy} * v.videoHeight * s;
+        (${i} ? window : v).dispatchEvent(new PointerEvent('${type}', { bubbles: true, clientX: x, clientY: y, pointerId: 1 })); return true; })()`;
+    });
+    for (const e of input([0.25, 0.75], [0.25, 0.75])) await alice.ev(e, true);
+    for (const e of input([0.5, 0.8], [0.5, 0.2])) await alice.ev(e, true);
+    await alice.ev(`${tile}.querySelector('.tile-nav button').click(); true`, true);
+    await bob.waitFor(`bridgeCalls.filter((c) => c[0] === 'remoteInput').length === 3`, "bob's app gets three inputs");
+    const got = (await bob.ev(`bridgeCalls.filter((c) => c[0] === 'remoteInput').map((c) => JSON.parse(c[1]))`));
+    const near = (a, b) => Math.abs(a - b) < 0.01;
+    if (!(got[0].type === 'tap' && near(got[0].x, 0.25) && near(got[0].y, 0.75))) throw new Error(`tap: ${JSON.stringify(got[0])}`);
+    if (!(got[1].type === 'swipe' && near(got[1].y, 0.8) && near(got[1].y2, 0.2))) throw new Error(`swipe: ${JSON.stringify(got[1])}`);
+    if (got[2].type !== 'key' || got[2].key !== 'back') throw new Error(`key: ${JSON.stringify(got[2])}`);
+    if (await alice.ev(`document.getElementById('call').classList.contains('bare')`)) throw new Error('taps on the screen hid the buttons');
+    // Stopped by bob; then view only (no control allowed): no taps, no buttons.
+    await bob.click('#share-screen');
+    await bob.waitFor(`bridgeCalls.at(-1)[0] === 'stopScreenShare' && ${pressed} === 'false'`, 'bob stopped');
+    await alice.waitFor(`!document.getElementById('call').classList.contains('has-screen') && !document.querySelector('#grid .tile')`, 'the screen is gone for alice');
+    await bob.ev('window.control = false; true');
+    await bob.click('#share-screen');
+    await alice.waitFor(`document.querySelector('#grid .tile.screen:not(.control)')?.querySelector('.tile-name').textContent === ${JSON.stringify(`${BOB}'s screen (view only)`)} && !document.querySelector('.tile-nav')`, 'view only');
+    // Stopped from Android's own controls: 'end' on the port.
+    await bob.ev(`screenPort.postMessage('end'); true`);
+    await bob.waitFor(`${pressed} === 'false'`, 'bob stopped by Android');
+    await alice.waitFor(`!document.querySelector('#grid .tile')`, 'gone again');
+  });
+
+  await step('weak connection and low battery, shown on both sides', async () => {
+    await bob.ev(`nativeBattery({ level: 0.1, charging: false }); true`);
+    await bob.waitFor(`${text('#call-alerts')}.includes('Your battery is low (10%)')`, 'bob sees his battery');
+    await alice.waitFor(`${toast(`${BOB}'s battery is low (10%)`)} && ${text('#call-alerts')}.includes(${JSON.stringify(`${BOB}'s battery is low (10%)`)})`, "alice told about bob's battery");
+    await bob.ev(`current.weak = true; updateStatus(); true`);
+    await bob.waitFor(`${text('#call-alerts')}.includes('Your connection is weak')`, 'bob sees his connection');
+    await alice.waitFor(`${text('#call-alerts')}.includes(${JSON.stringify(`${BOB}'s connection is weak`)})`, "alice sees bob's connection");
+    await alice.shot('alerts-phone');
+    await bob.ev(`current.weak = false; nativeBattery({ level: 0.1, charging: true }); true`);
+    await alice.waitFor(`document.getElementById('call-alerts').hidden`, 'fine again');
+    await bob.click('#hangup');
+    for (const t of [alice, bob]) await t.waitFor(idle, `${t.name} idle`);
+    if (await bob.ev(visible('#audio-route'))) throw new Error('speaker button after the call');
+  });
+
+  await step('call waiting: carol calls alice during a call; declined, then answered', async () => {
+    await addContact(carol, ALICE);
+    await alice.ev(`${contactButton(BOB, 'call-voice')}.click(); true`, true);
+    await bob.waitFor(ringingFrom(ALICE), 'bob rings');
+    await bob.click('#accept-voice');
+    await alice.waitFor(inCall, 'alice in call');
+    await carol.ev(`${contactButton(ALICE, 'call-video')}.click(); true`, true);
+    await alice.waitFor(`${visible('#waiting')} && ${text('#waiting-text')} === ${JSON.stringify(`${CAROL} is calling`)} && ${inCall}`, 'alice sees the waiting call, still in hers');
+    await carol.waitFor(`${text('#call-status')} === 'Ringing…'`, 'carol hears it ring');
+    await alice.shot('call-waiting-phone');
+    await alice.click('#waiting-decline');
+    await carol.waitFor(idle + ` && ${toast('declined')}`, 'carol declined');
+    await alice.waitFor(`!${visible('#waiting')} && ${inCall}`, 'alice still with bob');
+    await carol.ev(`${contactButton(ALICE, 'call-video')}.click(); true`, true);
+    await alice.waitFor(visible('#waiting'), 'waiting again');
+    await alice.click('#waiting-answer');
+    await bob.waitFor(idle, 'bob left: alice ended their call');
+    await alice.waitFor(`${inCall} && current.peer === ${JSON.stringify(CAROL)}`, 'alice with carol');
+    await carol.waitFor(inCall, 'carol with alice');
+    await carol.click('#hangup');
+    for (const t of [alice, carol]) await t.waitFor(idle, `${t.name} idle`);
+  });
+
   await step('history: missed calls highlighted, call back', async () => {
     await bob.waitFor(`${visible('#missed-badge')} && Number(${text('#missed-badge')}) >= 2`, 'missed badge');
     await bob.click('#tab-history');
@@ -598,6 +729,37 @@ try {
     await bob.ev(`location.hash = '#decline=${id}'; true`);
     await alice.waitFor(idle + ` && ${toast('declined')}`, 'declined through the link');
     await bob.waitFor(idle, 'bob idle');
+    // #call= ("Call back" on the apps' missed-call notifications)
+    await bob.ev(`location.hash = '#call=${encodeURIComponent(ALICE)}&video=0'; true`);
+    await alice.waitFor(ringingFrom(BOB) + ` && ${text('#incoming-kind')} === 'Incoming voice call'`, 'the call back rings');
+    if (await bob.ev('location.hash') !== '') throw new Error('link kept in the address');
+    await alice.click('#decline');
+    await bob.waitFor(idle, 'bob idle again');
+  });
+
+  await step('an Android app too old to update itself is offered the APK', async () => {
+    mkdirSync(join(DATA_DIR, 'app'), { recursive: true });
+    writeFileSync(join(DATA_DIR, 'app', 'android.json'), JSON.stringify({ versionCode: 2, versionName: '1.1' }));
+    writeFileSync(join(DATA_DIR, 'app', 'android.apk'), 'PK not really an apk');
+    const ua = 'Mozilla/5.0 (Linux; Android 14; Pixel 8; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.0.0 Mobile Safari/537.36';
+    const old = await tab('old-app', { bridge: true });
+    await old.page.call('Emulation.setUserAgentOverride', { userAgent: ua });
+    await old.goto(APP);
+    await old.waitFor(`${visible('#update-dialog')} && ${text('#update-text')}.includes('1.1')`, 'asked to update');
+    const apk = await old.ev(`fetch('/calls-api/v1/app/android.apk').then((r) => [r.status, r.headers.get('content-type')].join())`);
+    if (apk !== '200,application/vnd.android.package-archive') throw new Error(`apk: ${apk}`);
+    // An app that updates itself isn't asked by the page.
+    const current = await tab('current-app', { bridge: true });
+    await current.page.call('Emulation.setUserAgentOverride', { userAgent: ua });
+    await current.page.call('Page.addScriptToEvaluateOnNewDocument', { source: 'TwogetherNative.audioRoutes = () => {};' });
+    await current.goto(APP);
+    await sleep(1500);
+    if (await current.ev(visible('#update-dialog'))) throw new Error('a current app was asked');
+    rmSync(join(DATA_DIR, 'app'), { recursive: true, force: true });
+    for (const t of [old, current]) {
+      await t.close();
+      tabs.splice(tabs.indexOf(t), 1);
+    }
   });
 
   await step('names: set from the top bar, seen live by contacts, when ringing and in history', async () => {
@@ -841,6 +1003,24 @@ try {
       return { old: a, bad: await closed };
     })()`);
     if (r.old !== 'open' || r.bad !== 'closed') throw new Error(JSON.stringify(r));
+  });
+
+  await step("contacts: a person's card, to call or remove them (no remove button in the list)", async () => {
+    if (await alice.ev(`!!${contactRow(CAROL)}.querySelector('.remove')`)) throw new Error('a remove button in the list');
+    await alice.ev(`${contactRow(CAROL)}.querySelector('.row-open').click(); true`, true);
+    await alice.waitFor(`${visible('#contact-dialog')} && ${text('#contact-name')} === ${JSON.stringify(CAROL)} && ${text('#contact-presence')} !== ''
+      && document.getElementById('contact-photo').getBoundingClientRect().width >= 160`, "carol's card, with a large picture");
+    await alice.shot('contact-card-phone');
+    await alice.click('#contact-voice');
+    await carol.waitFor(ringingFrom(ALICE), 'the card calls');
+    await alice.click('#hangup');
+    await carol.waitFor(idle, 'carol idle');
+    await alice.ev(`${contactRow(CAROL)}.querySelector('.row-open').click(); true`, true);
+    await alice.waitFor(visible('#contact-dialog'), 'the card again');
+    await alice.click('#contact-remove');
+    await alice.waitFor(`${visible('#confirm-dialog')} && ${text('#confirm-title')} === ${JSON.stringify(`Remove ${CAROL}?`)}`, 'asked first');
+    await alice.click('#confirm-ok');
+    await alice.waitFor(`!${contactRow(CAROL)} && ${toast('removed')}`, 'carol removed');
   });
 
   await step('no script errors', async () => {

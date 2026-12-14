@@ -16,6 +16,7 @@ import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509TrustManager
+import org.json.JSONObject
 
 // The one-to-one calls protocol (docs/calls-api.md) without Android types, so unit tests run it.
 
@@ -33,7 +34,8 @@ data class Incoming(
     /** What to call the caller. */
     val shown: String get() = name.ifEmpty { from }
 }
-data class Cancelled(val id: String) : CallPush
+/** Stop ringing for [id]; [missed] is the call, when the user missed it (not declined or answered elsewhere). */
+data class Cancelled(val id: String, val missed: Incoming? = null) : CallPush
 
 private val CALL_ID = Regex("[A-Za-z0-9_-]{1,64}")
 
@@ -41,16 +43,39 @@ private val CALL_ID = Regex("[A-Za-z0-9_-]{1,64}")
 fun parsePush(data: Map<String, String>): CallPush? {
     val id = data["id"]?.takeIf { CALL_ID.matches(it) } ?: return null
     return when (data["type"]) {
-        "incoming" -> Incoming(
-            id = id,
-            // FCM rejects the key "from"; servers send "caller" ("from" is accepted too).
-            from = (data["caller"] ?: data["from"])?.takeIf { it.isNotEmpty() } ?: return null,
-            video = data["video"] == "1",
-            server = data["server"] ?: return null,
-            name = data["name"]?.trim().orEmpty(),
-            avatar = data["avatar"]?.toLongOrNull() ?: 0,
-        )
-        "cancelled" -> Cancelled(id)
+        "incoming" -> call(id, data)
+        "cancelled" -> Cancelled(id, if (data["missed"] == "1") call(id, data) else null)
+        else -> null
+    }
+}
+
+private fun call(id: String, data: Map<String, String>): Incoming? {
+    // FCM rejects the key "from"; servers send "caller" ("from" is accepted too).
+    val from = (data["caller"] ?: data["from"])?.takeIf { it.isNotEmpty() } ?: return null
+    val server = data["server"] ?: return null
+    return Incoming(id, from, data["video"] == "1", server, data["name"]?.trim().orEmpty(), data["avatar"]?.toLongOrNull() ?: 0)
+}
+
+/** A helper's input on the shared screen (Ask for help): positions are fractions of the screen. */
+sealed interface RemoteInput
+/** A tap (the same start and end; a long [ms] is a long press) or a swipe. */
+data class RemoteGesture(val x: Float, val y: Float, val x2: Float, val y2: Float, val ms: Long) : RemoteInput
+/** "back", "home" or "recents". */
+data class RemoteKey(val key: String) : RemoteInput
+
+/** Null for anything malformed: it comes from the other people in the call. */
+fun parseRemoteInput(json: String): RemoteInput? {
+    val o = runCatching { JSONObject(json) }.getOrNull() ?: return null
+    fun frac(k: String) = o.optDouble(k, Double.NaN).takeIf { it in 0.0..1.0 }?.toFloat()
+    val ms = o.optLong("ms", 50).coerceIn(1, 3000)
+    return when (o.optString("type")) {
+        "tap" -> {
+            val x = frac("x") ?: return null
+            val y = frac("y") ?: return null
+            RemoteGesture(x, y, x, y, ms)
+        }
+        "swipe" -> RemoteGesture(frac("x") ?: return null, frac("y") ?: return null, frac("x2") ?: return null, frac("y2") ?: return null, ms)
+        "key" -> o.optString("key").takeIf { it in setOf("back", "home", "recents") }?.let(::RemoteKey)
         else -> null
     }
 }
@@ -79,11 +104,17 @@ fun isCallsPage(url: String?, server: String): Boolean {
 
 fun acceptUrl(server: String, id: String) = "${server.trimEnd('/')}/calls/#accept=$id"
 
+/** Calls [user] back from the web app (a missed-call notification). */
+fun callUrl(server: String, user: String, video: Boolean) =
+    "${server.trimEnd('/')}/calls/#call=${URLEncoder.encode(user, "UTF-8").replace("+", "%20")}&video=${if (video) 1 else 0}"
+
 fun apiUrl(server: String, path: String) = "${server.trimEnd('/')}/calls-api/v1/$path"
 
 /** The calls API as the signed-in user; [pin] is the certificate fingerprint the user trusted for the server. */
 class CallsAccount(val server: String, val session: String, val pin: String?) {
-    fun addPushToken(token: String) = send("POST", apiUrl(server, "push"), """{"token":${json(token)},"platform":"android"}""")
+    /** [version] is this app's, as the back office shows it: "1.1 (2)". */
+    fun addPushToken(token: String, version: String) =
+        send("POST", apiUrl(server, "push"), """{"token":${json(token)},"platform":"android","version":${json(version)}}""")
 
     fun removePushToken(token: String) = send("DELETE", apiUrl(server, "push/" + URLEncoder.encode(token, "UTF-8")))
 
@@ -151,6 +182,13 @@ class CallsAccount(val server: String, val session: String, val pin: String?) {
 /** The same fingerprint format the WebView's certificate prompt shows and pins. */
 fun fingerprint(der: ByteArray): String =
     MessageDigest.getInstance("SHA-256").digest(der).joinToString(":") { "%02X".format(it) }
+
+/** A connection to [url] that also trusts the certificate the user pinned for the server. */
+fun connect(url: String, pin: String?): HttpURLConnection {
+    val conn = URL(url).openConnection() as HttpURLConnection
+    if (pin != null && conn is HttpsURLConnection) trustPinned(conn, pin)
+    return conn
+}
 
 private fun trustPinned(conn: HttpsURLConnection, pin: String) {
     val tls = SSLContext.getInstance("TLS")

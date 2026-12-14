@@ -1,5 +1,5 @@
-//! The back office (web/admin/): accounts and the calls going on, for the calls group's
-//! administrators.  An administrator is an account with Galène's `admin` permission in the
+//! The back office (web/admin/): accounts, the calls going on and past calls, for the calls
+//! group's administrators.  An administrator is an account with Galène's `admin` permission in the
 //! calls group, signed in with a calls session; the admin API's credentials (Basic) work too.
 
 use super::*;
@@ -11,7 +11,7 @@ fn fail(e: ApiError) -> Response {
     e.into_response()
 }
 
-fn rfc3339(t: OffsetDateTime) -> String {
+pub(super) fn rfc3339(t: OffsetDateTime) -> String {
     t.format(&time::format_description::well_known::Rfc3339).unwrap_or_default()
 }
 
@@ -38,7 +38,7 @@ async fn check(headers: &HeaderMap) -> Result<Option<String>, Response> {
 }
 
 /// Every account: its profile, role, whether it has a password (else a pending invite's
-/// expiry), presence, last call and how many phones get its calls.
+/// expiry), presence, last call and the phones that get its calls.
 pub(super) async fn accounts(headers: HeaderMap) -> AdminResult {
     check(&headers).await?;
     let desc = config::store().get_description(&settings().group).map_err(|e| fail(internal(e)))?;
@@ -53,10 +53,12 @@ pub(super) async fn accounts(headers: HeaderMap) -> AdminResult {
             let online = st.conns.contains_key(u);
             let data = st.user(u);
             let last_call = data.history.iter().map(|e| e.started).max().map(rfc3339);
+            let devices: Vec<Value> =
+                data.push.iter().map(|p| json!({"platform": p.platform, "version": p.version, "registered": p.registered})).collect();
             json!({
                 "username": u, "name": data.name, "avatar": data.avatar, "admin": is_admin(&desc, d),
                 "password": !d.password.kind.is_empty(), "invite": invite, "online": online,
-                "seen": data.seen, "lastCall": last_call, "devices": data.push.len(),
+                "seen": data.seen, "lastCall": last_call, "devices": devices,
             })
         })
         .collect();
@@ -226,7 +228,8 @@ pub(super) async fn delete_account(headers: HeaderMap, UrlPath(user): UrlPath<St
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
-/// A connection's tracks in one: total bitrate (bit/s), worst loss (0..1) and jitter (ms).
+/// A connection's tracks in one: total bitrate (bit/s), worst loss (0..1), jitter and
+/// round-trip time (ms, 0 if not measured).
 fn summary(conns: Option<&Value>) -> Value {
     let tracks: Vec<&Value> =
         conns.and_then(Value::as_array).into_iter().flatten().filter_map(|c| c["tracks"].as_array()).flatten().collect();
@@ -240,7 +243,60 @@ fn summary(conns: Option<&Value>) -> Value {
     codecs.sort_by_key(|c| !c.starts_with("video/"));
     codecs.dedup();
     let codecs: Vec<&str> = codecs.iter().map(|c| c.split_once('/').map_or(*c, |(_, n)| n)).collect();
-    json!({"bitrate": sum("bitrate"), "loss": max("loss"), "jitter": max("jitter"), "codecs": codecs})
+    json!({"bitrate": sum("bitrate"), "loss": max("loss"), "jitter": max("jitter"), "rtt": max("rtt"), "codecs": codecs})
+}
+
+/// For each person in a call's group, what the server receives from them (`up`) and sends
+/// them (`down`).
+async fn flows(group: &str) -> Vec<(String, Value, Value)> {
+    let mut out = vec![];
+    for c in galene::group::get(group).map(|g| g.get_clients(None)).unwrap_or_default() {
+        let Some(rx) = c.stats() else { continue };
+        let Ok(Ok(v)) = tokio::time::timeout(Duration::from_secs(2), rx).await else { continue };
+        out.push((c.username(), summary(v.get("up")), summary(v.get("down"))));
+    }
+    out
+}
+
+/// Adds what the server sees now of each person in an answered call to its quality record.
+pub(super) async fn sample(id: &str, group: &str) {
+    let flows = flows(group).await;
+    let mut st = lock();
+    let Some(c) = st.calls.get_mut(id) else { return };
+    for (user, up, down) in flows.into_iter().filter(|(_, up, down)| !(up.is_null() && down.is_null())) {
+        let i = c.quality.iter().position(|(u, _)| *u == user).unwrap_or_else(|| {
+            c.quality.push((user, store::Quality::default()));
+            c.quality.len() - 1
+        });
+        c.quality[i].1.add(&up, &down);
+    }
+}
+
+/// Logs a finished call (or a busy attempt) for `GET admin/history`.
+pub(super) fn log(st: &mut State, id: &str, c: &Call, status: &str, ended: OffsetDateTime) {
+    // Those still ringing when it ended missed it.
+    let added: Vec<Value> = c
+        .added
+        .iter()
+        .map(|a| json!({"username": a.user, "by": a.by, "state": if a.state == "ringing" { "missed" } else { a.state.as_str() }}))
+        .collect();
+    let quality: Vec<Value> = c.quality.iter().map(|(u, q)| q.json(u)).collect();
+    st.log_call(json!({
+        "id": id, "caller": c.caller, "callee": c.callee, "added": added, "video": c.video,
+        "started": rfc3339(c.started), "answered": c.answered.map(rfc3339), "ended": rfc3339(ended),
+        "status": status, "quality": quality,
+    }));
+}
+
+/// Past calls, newest first; `?limit=` (default 100).
+pub(super) async fn past_calls(headers: HeaderMap, Query(q): Query<std::collections::HashMap<String, String>>) -> AdminResult {
+    check(&headers).await?;
+    let limit = match q.get("limit") {
+        Some(n) => n.parse().map_err(|_| fail(err(StatusCode::BAD_REQUEST, "bad limit")))?,
+        None => 100,
+    };
+    let list: Vec<Value> = lock().log.iter().take(limit).cloned().collect();
+    Ok(reply(StatusCode::OK, json!(list)))
 }
 
 /// The calls ringing or going on; for each person in one, what the server receives from them
@@ -263,12 +319,8 @@ pub(super) async fn calls(headers: HeaderMap) -> AdminResult {
         .collect();
     let mut out = vec![];
     for (id, group, caller, callee, video, answered, added) in list {
-        let mut people = vec![];
-        for c in galene::group::get(&group).map(|g| g.get_clients(None)).unwrap_or_default() {
-            let Some(rx) = c.stats() else { continue };
-            let Ok(Ok(v)) = tokio::time::timeout(Duration::from_secs(2), rx).await else { continue };
-            people.push(json!({"username": c.username(), "up": summary(v.get("up")), "down": summary(v.get("down"))}));
-        }
+        let people: Vec<Value> =
+            flows(&group).await.into_iter().map(|(u, up, down)| json!({"username": u, "up": up, "down": down})).collect();
         out.push(json!({
             "id": id, "caller": caller, "callee": callee, "video": video, "added": added,
             "answered": answered.map(rfc3339), "people": people,

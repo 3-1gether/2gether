@@ -33,6 +33,12 @@ feature; nothing here changes Galène's protocol, files or API, so Galène clien
   video as AV1, then VP9, then VP8 (each phone sends the first it can encode; the server
   forwards it without re-encoding, so the others must be able to decode it), and audio as
   RED (Opus with each packet also carrying the previous one), then Opus.
+- **Busy and call waiting**: a call (or an add) for someone is refused as `busy` while a call
+  rings for them (one they haven't answered, or an add still ringing) or while they ring someone
+  (their own call not yet answered), so two never ring at once. Someone in an answered call can
+  still be rung: the new call rings as usual (the apps show it as a waiting call). Accepting it
+  takes them out of the call they're in first, as `end` there would (a two-person call ends for
+  the other too; a group call goes on without them).
 - **Sessions**: login returns a random bearer token (32 bytes, base64url), valid 180 days,
   stored hashed (SHA-256) in `data/var/call-sessions.json`. Changing the password (through
   `POST password`, which keeps the session that made the change, or by the admin) or deleting
@@ -47,8 +53,11 @@ feature; nothing here changes Galène's protocol, files or API, so Galène clien
   *version* (`avatar`, the upload time in ms; 0 for none) changes with every upload, so
   clients fetch `avatars/<username>?v=<version>` and cache it for good.
 - **Name**, **contacts** (per user, by exact username), **call history** (last 200 calls per user) and
-  **push tokens** (each with the session and the server URL it was registered with; a token
-  belongs to the last account that registered it) are stored in `data/var/calls/<username>.json`.
+  **push tokens** (each with the session and the server URL it was registered with, the app's
+  version and when it last registered; a token belongs to the last account that registered it)
+  are stored in `data/var/calls/<username>.json`.
+- **Past calls** for the back office (the last 1000, with each person's connection quality) are
+  stored in `data/var/call-log.json`.
 
 ## HTTP API
 
@@ -73,14 +82,14 @@ Failed logins are delayed 200 ms, as Galène does for passwords.
 | `GET contacts` | → `[{"username", "name", "avatar", "online": bool, "seen"}]`; `seen`: when they were last online (their last event socket closed), ms since the epoch, 0 if never |
 | `PUT contacts/<username>` | → 204; 404 if no such account |
 | `DELETE contacts/<username>` | → 204 |
-| `POST calls` | `{"to", "video": bool}` → 201 `{"id", "group", "token"}`; rings the callee. 409 `busy` if the callee is in a call or ringing (the caller's history gets a `busy` entry). |
-| `POST calls/<id>/accept` | → `{"id", "group", "token"}` (the callee, or someone added while it rings for them) |
+| `POST calls` | `{"to", "video": bool}` → 201 `{"id", "group", "token"}`; rings the callee. 409 `busy` if a call rings for the callee or they ring someone (Busy and call waiting, above; the caller's history gets a `busy` entry). |
+| `POST calls/<id>/accept` | → `{"id", "group", "token"}` (the callee, or someone added while it rings for them); first leaves any other call they're in, as `end` would |
 | `POST calls/<id>/decline` | → 204 (the same) |
 | `POST calls/<id>/cancel` | → 204 (caller, before answer) |
-| `POST calls/<id>/add` | `{"to"}` → 204: someone in the answered call adds another account; it rings for them as a call from the adder (`incoming` with `with`), for 45 s. 409 `already in the call`, `busy`, `the call is full` (6 people, those ringing included) or `you are not in the call`; 404 no such user. |
+| `POST calls/<id>/add` | `{"to"}` → 204: someone in the answered call adds another account; it rings for them as a call from the adder (`incoming` with `with`), for 45 s. 409 `already in the call`, `busy` (as for `POST calls`), `the call is full` (6 people, those ringing included) or `you are not in the call`; 404 no such user. |
 | `POST calls/<id>/end` | → 204 (anyone in it, after answer). Two people: the call ends for both. A group call (anyone was added): they leave, and it goes on while two people are in it, or one with someone ringing; otherwise it ends. |
 | `GET calls` | → history, newest first: `[{"id", "peer", "name", "avatar" (the peer's current ones), "direction": "in"\|"out", "video", "started", "answered", "ended", "status": "ringing"\|"active"\|"completed"\|"missed"\|"declined"\|"cancelled"\|"busy", "with"?}]` (times RFC 3339, `null` until set). In a group call `peer` is whom you called or who added you, and `with` the others who were in it, `[{"username", "name"}]`. |
-| `POST push` | `{"token": "<FCM registration token>", "platform": "android"}`, or the iOS app's VoIP push token (hex) with `"platform": "ios"` (`"ios-sandbox"` when run from Xcode) → 204; another platform, or an iOS token that isn't hex → 400 |
+| `POST push` | `{"token": "<FCM registration token>", "platform": "android", "version"?: "1.3 (4)"}`, or the iOS app's VoIP push token (hex) with `"platform": "ios"` (`"ios-sandbox"` when run from Xcode) → 204; another platform, an iOS token that isn't hex, or a `version` over 32 characters or with control characters → 400. The apps register on every start, which keeps the version and registration time up to date. |
 | `DELETE push/<token>` | → 204 |
 
 ### Back office
@@ -93,13 +102,14 @@ API's credentials (HTTP Basic: a global admin, or a calls account with the `admi
 
 | Request | |
 |---|---|
-| `GET admin/accounts` | → `[{"username", "name", "avatar", "admin": bool, "password": bool, "invite", "online": bool, "seen", "lastCall", "devices"}, …]`: `password` false for an account that hasn't chosen one (then `invite` is its pending invite's expiry, or null if it expired); `seen` as in `GET contacts`; `lastCall` the start of the latest call in its history (or null); `devices` how many phones get its calls (push tokens) |
+| `GET admin/accounts` | → `[{"username", "name", "avatar", "admin": bool, "password": bool, "invite", "online": bool, "seen", "lastCall", "devices"}, …]`: `password` false for an account that hasn't chosen one (then `invite` is its pending invite's expiry, or null if it expired); `seen` as in `GET contacts`; `lastCall` the start of the latest call in its history (or null); `devices` the phones that get its calls (push tokens), `[{"platform": "android"\|"ios"\|"ios-sandbox", "version": "1.3 (4)" ("" if the app didn't say), "registered": ms since the epoch (0 if unknown)}]` |
 | `POST admin/accounts` | `{"username", "name"?}` → 201 `{"code", "expires"}`: a new account without a password, and its invite. 400 bad username or name, 409 taken. A deleted account's leftovers never reach a new one with the same name. |
 | `POST admin/invites/<username>` | → `{"code", "expires"}` for an account without a password: its current invite code, or a new one valid for 7 days (`data/var/call-invites.json`). 409 if it has a password, unless the body is `{"reset": true}`: then the password goes, the account is signed out everywhere, and a new code is made. 404 if no such account. |
 | `PUT admin/names/<username>` | `{"name"}` → 204, with the rules of `PUT name`; 404 if no such account. Sends a `profile` event. |
 | `PUT admin/roles/<username>` | `{"admin": bool}` → 204: gives or takes the `admin` permission (the account's other permissions stay) |
 | `DELETE admin/accounts/<username>` | → 204: the account, its sessions, invite, data and picture |
-| `GET admin/calls` | → `[{"id", "caller", "callee", "added": [{"username", "state"}], "video", "answered", "people": [{"username", "up", "down"}]}]`: the calls ringing (`answered` null) or going on; `up` is what the server receives from that person and `down` what it sends them, each `{"bitrate"` (bit/s), `"loss"` (0–1, the worst track), `"jitter"` (ms)`}` or null |
+| `GET admin/calls` | → `[{"id", "caller", "callee", "added": [{"username", "state"}], "video", "answered", "people": [{"username", "up", "down"}]}]`: the calls ringing (`answered` null) or going on; `up` is what the server receives from that person and `down` what it sends them, each `{"bitrate"` (bit/s), `"loss"` (0–1, the worst track), `"jitter"`, `"rtt"` (ms, 0 if not measured), `"codecs"` (video first, e.g. `["AV1", "opus"]`)`}` or null. `rtt` is the round trip of the connection's ICE consent checks. |
+| `GET admin/history?limit=` | → past calls, newest first (`limit` default 100, at most the 1000 kept): `[{"id", "caller", "callee", "added": [{"username", "by", "state": "joined"\|"left"\|"declined"\|"missed"}], "video", "started", "answered" (null if never), "ended", "status": "completed"\|"missed"\|"declined"\|"cancelled"\|"busy", "quality": [{"username", "codecs", "loss", "maxLoss", "rtt", "jitter", "up", "down"}]}]` (times RFC 3339). `quality` is sampled every 5 s while an answered call goes on, from what `GET admin/calls` shows: per person the averages of `loss` (0–1) and `rtt` and `jitter` (ms, null if never measured), each the worse of the two directions, the worst loss, and the average bit rates it sent (`up`) and got (`down`). Whether someone went through the TURN relay isn't known: with the built-in TURN server behind a NAT, relayed packets reach the server from a local address. Calls going on when the server stops are not kept. |
 
 A call rings for 45 s, then becomes `missed`. An answered call ends on `end`, or when both
 participants have left its group (with a 30 s grace period for reconnecting); anyone still in
@@ -149,18 +159,25 @@ All values are strings:
 
 ```json
 {"type": "incoming", "id": "…", "caller": "alice", "name": "Alice Liddell", "avatar": "1765615200123", "video": "1", "server": "https://host:8443"}
-{"type": "cancelled", "id": "…"}
+{"type": "cancelled", "id": "…", "server": "https://host:8443"}
+{"type": "cancelled", "id": "…", "missed": "1", "caller": "alice", "name": "Alice Liddell", "avatar": "1765615200123", "video": "1", "server": "https://host:8443"}
 ```
 
 FCM reserves the data keys `from`, `message_type`, `notification` and any key starting with
 `google` or `gcm` (it rejects the whole message), hence `caller`.
 
-`server` is the base URL of that device's own `POST push` request (store it with the token):
-the app ignores pushes whose `server` isn't the server it registered with, and a caller may
-reach the server under another address than the callee.
+`server`, in every push, is the base URL of that device's own `POST push` request (stored with
+the token): the app ignores pushes whose `server` isn't the server it registered with, and a
+caller may reach the server under another address than the callee.
 
-`cancelled` is sent to the callee's devices when the call is cancelled, missed, declined
-on another device or answered elsewhere, so they stop ringing. Tokens that FCM reports as
+`cancelled` is sent to the devices still ringing for a call so they stop: the callee's when the
+call is cancelled, missed (45 s without an answer), declined on another device or answered
+elsewhere; someone added's when they don't answer in time, decline or answer on another device,
+or the call ends while they still ring. When the person missed the call (the caller cancelled
+it or it rang out, or for someone added, it rang out or ended first), it also carries
+`"missed": "1"` and who called, as `incoming` does (`caller`, `name`, `avatar`, `video`; for
+someone added, `caller` is who added them), so the app can show a missed-call notification.
+Declined or answered on another device: no `missed`. Tokens that FCM reports as
 `UNREGISTERED` are dropped.
 
 iOS tokens get the same data as an Apple VoIP push (PushKit): HTTP/2 `POST /3/device/<token>` to
@@ -170,13 +187,59 @@ iOS tokens get the same data as an Apple VoIP push (PushKit): HTTP/2 `POST /3/de
 `iss` the team id, renewed every 40 minutes). The body is the data object itself. Tokens Apple
 answers with 410, `BadDeviceToken` or `DeviceTokenNotForTopic` are dropped.
 
+## Android app updates
+
+The server can offer the Android app's APK, which the app checks for on start. The administrator
+puts two files in the data directory (`-data`):
+
+- `data/app/android.apk`, the signed APK;
+- `data/app/android.json`, `{"versionCode": 5, "versionName": "1.4"}` (the APK's).
+
+| Request (no auth) | |
+|---|---|
+| `GET app/android` | → `{"versionCode": 5, "versionName": "1.4", "size": <the APK's bytes>}`; 404 unless both files are there |
+| `GET app/android.apk` | → the APK, `application/vnd.android.package-archive`, with `Content-Length`, `Content-Disposition: attachment; filename="2gether-<versionName>.apk"` (characters other than letters, digits, `.`, `_` and `-` become `_`), `Cache-Control: no-cache`, and ranges (`Range`, 206) to resume a download; 404 unless both files are there |
+
+Replace the APK before the JSON when updating, so an app never sees a new version with the old
+file. The back office shows the version on offer and marks Android phones whose app reported an
+older `versionCode` (the number in parentheses of the `POST push` `version`), or no version, as
+outdated.
+
 ## Web app
 
 `/calls/` (`web/calls.html`): sign in or register, contacts, video and voice call buttons,
 the incoming-call screen, the in-call screen (joins `group` with `token` through
-`protocol.js`), and history (Recent; people there who aren't contacts can be added from it). It deep-links `/calls/#accept=<id>` (accept the call and join it)
-and `#decline=<id>`, on load and on `hashchange` (the app may open the link in a page that
-already shows `/calls/`).
+`protocol.js`), and history (Recent; people there who aren't contacts can be added from it). It deep-links `/calls/#accept=<id>` (accept the call and join it),
+`#decline=<id>` and `#call=<username>&video=0|1` (call someone: "Call back" on the apps'
+missed-call notifications), on load and on `hashchange` (the app may open the link in a page
+that already shows `/calls/`).
+
+**Ask for help** (the Android app only: browsers and iPhones can't be controlled): the phone
+shares its screen as a second up stream labelled `screenshare` (through the bridge below), and
+the others can tap, swipe and press Back, Home and Recent apps on it. Everyone requests
+`{"": [kinds], "screenshare": ["video"]}`, so a shared screen also reaches voice calls; it shows
+as large as it gets, the people in a row under it. Galène user messages in the call's group
+(`userMessage(kind, dest, value)`):
+
+- `help`, to everyone, `{"control": bool}`: whether the sharer's helpers may control it (the
+  app's accessibility service is on); sent when sharing starts and to anyone who joins.
+- `control`, to the sharer's client id: `{"type": "tap", "x", "y", "ms"}` (a long `ms` is a long
+  press), `{"type": "swipe", "x", "y", "x2", "y2", "ms"}` or `{"type": "key", "key": "back" |
+  "home" | "recents"}`; positions are fractions (0–1) of the shared screen. The sharer's page
+  passes them to the app (`remoteInput`) only while it shares with control on.
+- `status`, to everyone, `{"weak": bool, "battery": percent | null}`: the sender's own link to
+  the server is weak (a round trip over 400 ms or over 5 % loss of what it sends, twice in a row
+  at 2 s apart; fine again after three good looks), and its battery is at 15 % or less and not
+  charging. Sent when either changes and to anyone who joins; everyone shows them under the
+  name ("Alice's connection is weak", "Your battery is low (12%)"), and a low battery once as a
+  notice.
+
+**Call waiting**: an `incoming` call during a call shows as a bar on the call screen, with a
+quiet beep, **Decline** and **End this call and answer** (the server rings someone in an
+answered call; see Model).
+
+An Android app too old to update itself (no `TwogetherNative.audioRoutes`) is offered the
+server's APK (Android app updates) by the page, which the app downloads like any file.
 
 ### Invite links
 
@@ -221,10 +284,37 @@ message to the app (`webkit.messageHandlers.twogether`) and returns at once, so 
   web/i18n.js), so the app's own screens and notifications follow it (Android 13 and later).
 - `TwogetherNative.setTheme(theme)`: `"system"`, `"light"` or `"dark"`, the choice in Settings,
   so the app's own screens follow it (Android 12 and later).
+- `TwogetherNative.audioRoutes()`: in a call, once the microphone is on. The app answers, and
+  again whenever the choice or the connected devices change, by calling the page's
+  `nativeAudio({"routes": [{"id", "type", "name"}], "current": id})`; `type` is `earpiece`,
+  `speaker`, `wired` or `bluetooth`, `name` a Bluetooth device's name. The first request in a
+  call picks the default, as WhatsApp does: a headset if connected, else the earpiece for a
+  voice call and the speaker for a video call. The page shows a speaker button, or with three
+  or more routes a choice.
+- `TwogetherNative.setAudioRoute(id)`: one of those routes.
+- `TwogetherNative.startScreenShare()` (Android only; **Ask for help**): unless the app's
+  accessibility service (RemoteControl) is on, the app first offers to open Android's
+  accessibility settings (once; sideloaded apps may first need App info → ⋮ → Allow restricted
+  settings) or to show the screen only. It asks Android to capture the screen, then posts the
+  page a message `"twogether-screen"` with a `MessagePort`, over which it sends `"control:1"` or
+  `"control:0"`, each changed frame as a base64 JPEG (at most 10 a second, 1280 px at most, the
+  phone's current orientation) and `"end"` when the user stops it from Android's own controls or
+  the call's notification (**Stop sharing**). The page draws them on a canvas and sends its
+  `captureStream()`.
+- `TwogetherNative.stopScreenShare()` (Android only).
+- `TwogetherNative.remoteInput(json)` (Android only): a helper's `control` message, which the
+  app checks (fractions in 0–1, `ms` up to 3 s, the three keys) and performs through its
+  accessibility service, only while it shares the screen.
+- `TwogetherNative.watchBattery()` (iOS only; WebKit has no `navigator.getBattery`): during the
+  call the app calls the page's `nativeBattery({level, charging})` now and on every change.
 
 Incoming push → a full-screen call notification (CallStyle) with a ringtone. **Accept** opens
 `<server>/calls/#accept=<id>` in the app; **Decline** calls `POST calls/<id>/decline` with the
-stored session, without opening the app.
+stored session, without opening the app. A `cancelled` push with `missed` shows "Missed voice
+call" (or video) from the caller, whose **Call back** opens `<server>/calls/#call=<caller>&video=…`
+(not while the calls page is on screen: it shows missed calls itself). iOS does the same with a
+local notification. During a call an `incoming` push doesn't ring (the call's page shows it as
+call waiting); iOS reports and ends it at once, as it must.
 
 On iOS the push rings with CallKit (the system's call screen, also on the lock screen; the name,
 with the username next to a chosen name, but no picture). **Accept** opens the same page once the

@@ -60,7 +60,19 @@
       <h2 id="accounts-title">Accounts</h2>
       <button id="add-button" class="btn primary small" type="button">Add account</button>
     </div>
+    <p id="app-offer" class="muted" hidden></p>
     <ul id="accounts" class="list"></ul>
+  </section>
+
+  <section class="office-section" aria-labelledby="past-title">
+    <h2 id="past-title">Past calls</h2>
+    <div id="past-wrap" class="table-wrap" role="region" aria-labelledby="past-title" tabindex="0" hidden>
+      <table id="past" class="past">
+        <thead><tr><th scope="col">When</th><th scope="col">People</th><th scope="col">Type</th><th scope="col">Status</th><th scope="col">Duration</th><th scope="col">Quality</th></tr></thead>
+        <tbody></tbody>
+      </table>
+    </div>
+    <p id="past-empty" class="empty muted">No past calls yet.</p>
   </section>
 </main>
 

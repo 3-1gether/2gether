@@ -1,5 +1,5 @@
-// The back office: accounts and the calls going on, for administrators (accounts with the
-// calls group's admin permission).  Browser only, English only.  API: docs/calls-api.md,
+// The back office: accounts, the calls going on and past calls, for administrators (accounts
+// with the calls group's admin permission).  Browser only, English only.  API: docs/calls-api.md,
 // "Back office".
 
 'use strict';
@@ -13,7 +13,7 @@ const $ = id => document.getElementById(id);
 const t = (s, vars) => vars ? s.replace(/\{(\w+)\}/g, (m, k) => k in vars ? String(vars[k]) : m) : s;
 const digits = String;
 
-let session = null, me = '', accounts = [], timer = null, toastTimer = null, current = null;
+let session = null, me = '', accounts = [], offer = null, timer = null, toastTimer = null, current = null;
 try {
     session = localStorage.getItem(SESSION_KEY);
 } catch(e) {
@@ -88,6 +88,7 @@ function show(id) {
 /* ---------- formatting ---------- */
 
 const shown = a => a.name || a.username;
+const nameOf = u => shown(accounts.find(a => a.username === u) || {username: u});
 
 /** A time of day today, "yesterday 21:18", or a date. */
 function when(ms) {
@@ -100,7 +101,28 @@ function when(ms) {
     return d.toLocaleDateString(LOCALE, {day: 'numeric', month: 'short'});
 }
 
-function status(a) {
+const PLATFORMS = {android: 'Android', ios: 'iPhone', 'ios-sandbox': 'iPhone (development)'};
+
+/** An Android app older than the one on offer: its version ends in "(<versionCode>)", and one
+ * that reports none predates versions. */
+function outdated(d) {
+    if(d.platform !== 'android' || !offer)
+        return false;
+    let code = /\((\d+)\)\s*$/.exec(d.version);
+    return !code || Number(code[1]) < offer.versionCode;
+}
+
+/** "Android 1.3 (4)"; with details, when it last registered (the apps do on every start). */
+function device(d, details) {
+    let s = [PLATFORMS[d.platform] || d.platform, d.version].filter(Boolean).join(' ');
+    if(outdated(d))
+        s = t('{device}, outdated', {device: s});
+    if(details && d.registered)
+        s = t('{device}, registered {when}', {device: s, when: when(d.registered)});
+    return s;
+}
+
+function status(a, details) {
     let parts = [];
     if(!a.password)
         parts.push(a.invite ? t('Invited, not joined yet') : t('Not joined; the invite has expired'));
@@ -110,8 +132,8 @@ function status(a) {
         parts.push(a.seen ? t('Seen {time}', {time: when(a.seen)}) : t('Never seen'));
     if(a.lastCall)
         parts.push(t('last call {when}', {when: when(Date.parse(a.lastCall))}));
-    if(a.devices)
-        parts.push(a.devices === 1 ? t('1 phone') : t('{n} phones', {n: digits(a.devices)}));
+    for(let d of a.devices)
+        parts.push(device(d, details));
     return parts.join(' · ');
 }
 
@@ -124,6 +146,10 @@ function rate(bps) {
 }
 
 const percent = x => new Intl.NumberFormat(LOCALE, {style: 'percent', maximumFractionDigits: 1}).format(x);
+const ms = x => digits(Math.round(x));
+const codecs = list => list && list.length ? ` (${list.map(c => ({opus: 'Opus', red: 'Opus + RED'})[c] || c).join(', ')})` : '';
+/** Highlighted: over 5 % of packets lost, or a round trip over 300 ms. */
+const poor = s => s && (s.loss > 0.05 || s.rtt > 300);
 
 function elapsed(ms) {
     let s = Math.max(0, Math.floor(ms / 1000));
@@ -193,10 +219,10 @@ function renderAccounts() {
 }
 
 function quality(p) {
-    let side = (s, text) => s && t(text, {rate: rate(s.bitrate), loss: percent(s.loss), jitter: digits(Math.round(s.jitter))})
-        + (s.codecs && s.codecs.length ? ` (${s.codecs.map(c => ({opus: 'Opus', red: 'Opus + RED'})[c] || c).join(', ')})` : '');
+    let side = (s, text) => s && t(text, {rate: rate(s.bitrate), loss: percent(s.loss), jitter: ms(s.jitter)})
+        + (s.rtt ? t(', RTT {rtt} ms', {rtt: ms(s.rtt)}) : '') + codecs(s.codecs);
     let parts = [side(p.up, 'sends {rate}, {loss} lost, jitter {jitter} ms'), side(p.down, 'gets {rate}, {loss} lost, jitter {jitter} ms')];
-    let line = el('span', 'row-sub quality' + ([p.up, p.down].some(s => s && s.loss > 0.05) ? ' bad' : ''));
+    let line = el('span', 'row-sub quality' + ([p.up, p.down].some(poor) ? ' bad' : ''));
     line.append(el('span', '', `${p.username}: ${parts.filter(Boolean).join(' · ') || t('connecting')}`));
     return line;
 }
@@ -205,13 +231,12 @@ function renderCalls(calls) {
     let ul = $('live');
     ul.textContent = '';
     $('live-empty').hidden = calls.length > 0;
-    let name = u => shown(accounts.find(a => a.username === u) || {username: u});
     for(let c of calls) {
         let li = el('li', 'row live-call');
         li.dataset.call = c.id;
         let main = el('div', 'row-main');
-        let added = (c.added || []).map(a => name(a.username) + (a.state === 'ringing' ? ' (ringing)' : ''));
-        main.append(el('span', 'row-title', `${name(c.caller)} → ${name(c.callee)}` + (added.length ? ` + ${added.join(', ')}` : '')));
+        let added = (c.added || []).map(a => nameOf(a.username) + (a.state === 'ringing' ? ' (ringing)' : ''));
+        main.append(el('span', 'row-title', `${nameOf(c.caller)} → ${nameOf(c.callee)}` + (added.length ? ` + ${added.join(', ')}` : '')));
         let what = [t(c.video ? 'Video call' : 'Voice call'), c.answered ? elapsed(Date.now() - Date.parse(c.answered)) : t('Ringing…')];
         let sub = el('span', 'row-sub');
         sub.append(el('span', '', what.join(' · ')));
@@ -221,12 +246,64 @@ function renderCalls(calls) {
     }
 }
 
+const STATUS = {completed: 'Completed', missed: 'Missed', declined: 'Declined', cancelled: 'Cancelled', busy: 'Busy'};
+
+/** One person's connection over a past call. */
+function pastQuality(p) {
+    let parts = [t('{loss} lost (worst {worst})', {loss: percent(p.loss), worst: percent(p.maxLoss)})];
+    if(p.rtt !== null)
+        parts.push(t('RTT {rtt} ms', {rtt: ms(p.rtt)}));
+    if(p.jitter !== null)
+        parts.push(t('jitter {jitter} ms', {jitter: ms(p.jitter)}));
+    parts.push(t('sends {up}, gets {down}', {up: rate(p.up), down: rate(p.down)}));
+    let line = el('span', 'quality' + (poor(p) ? ' bad' : ''), `${nameOf(p.username)}: ${parts.join(', ')}${codecs(p.codecs)}`);
+    if(poor(p))
+        line.append(' ', el('span', 'tag warn', t('poor')));
+    return line;
+}
+
+function renderPast(calls) {
+    let body = $('past').tBodies[0];
+    body.textContent = '';
+    $('past-wrap').hidden = !calls.length;
+    $('past-empty').hidden = calls.length > 0;
+    for(let c of calls) {
+        let tr = el('tr');
+        tr.dataset.call = c.id;
+        let started = el('time', '', new Date(c.started).toLocaleString(LOCALE, {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'}));
+        started.dateTime = c.started;
+        // Those who joined are just named; the others with what became of their ringing.
+        let added = c.added.map(a => nameOf(a.username) + (a.state === 'joined' || a.state === 'left' ? '' : ` (${t(a.state)})`));
+        let people = `${nameOf(c.caller)} → ${nameOf(c.callee)}` + (added.length ? ` + ${added.join(', ')}` : '');
+        let duration = c.answered ? elapsed(Date.parse(c.ended) - Date.parse(c.answered)) : '–';
+        let quality = el('td');
+        quality.append(...c.quality.map(pastQuality));
+        let time = el('td');
+        time.append(started);
+        tr.append(time, el('td', '', people), el('td', '', t(c.video ? 'Video' : 'Voice')),
+            el('td', 'status ' + c.status, t(STATUS[c.status] || c.status)), el('td', 'num', duration), quality);
+        body.append(tr);
+    }
+}
+
+function renderOffer() {
+    $('app-offer').hidden = !offer;
+    if(offer)
+        $('app-offer').textContent = t('Android app on offer: {name} ({code}), {size} MB', {name: offer.versionName,
+            code: digits(offer.versionCode), size: (offer.size / 1e6).toLocaleString(LOCALE, {maximumFractionDigits: 1})});
+}
+
 async function refresh() {
     try {
-        let [list, calls] = await Promise.all([api('GET', 'admin/accounts'), api('GET', 'admin/calls')]);
+        // The app on offer (no sign-in needed; 404 if none) before the accounts, whose phones it may outdate.
+        let [list, calls, past, app] = await Promise.all([api('GET', 'admin/accounts'), api('GET', 'admin/calls'),
+            api('GET', 'admin/history?limit=50'), fetch(API + 'app/android').then(r => r.ok ? r.json() : null).catch(() => null)]);
         accounts = list;
+        offer = app;
+        renderOffer();
         renderAccounts();
         renderCalls(calls);
+        renderPast(past);
     } catch(e) {
         console.warn(e);
     }
@@ -330,7 +407,7 @@ function openAccount(username) {
     current = a;
     avatar($('account-avatar'), a);
     $('account-name').textContent = shown(a);
-    $('account-status').textContent = (a.name ? a.username + ' · ' : '') + status(a);
+    $('account-status').textContent = (a.name ? a.username + ' · ' : '') + status(a, true);
     $('account-invite').textContent = a.password ? t('New sign-in link') : t('Invite link');
     $('account-role').textContent = a.admin ? t('Remove admin role') : t('Make admin');
     $('account-role').hidden = a.admin && a.username === me;

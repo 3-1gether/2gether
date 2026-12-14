@@ -329,8 +329,12 @@ async fn call_accept_end() {
         assert_eq!(h["status"], "active");
         assert!(h["answered"].is_string() && h["ended"].is_null());
     }
-    // In a call: busy for others.
-    assert_eq!(api("POST", "calls", &c, json!({"to": "bob"})).await.0, StatusCode::CONFLICT);
+    // In a call, another call still rings (call waiting).
+    let (code, waiting) = api("POST", "calls", &c, json!({"to": "bob"})).await;
+    assert_eq!(code, StatusCode::CREATED);
+    assert_eq!(eb1.pending()[0]["call"]["from"], "carol");
+    api("POST", &format!("calls/{}/cancel", waiting["id"].as_str().unwrap()), &c, Value::Null).await;
+    eb1.pending();
 
     // Tokens: each participant's, for this call only.
     let (ta, tb) = (call["token"].as_str().unwrap(), acc["token"].as_str().unwrap());
@@ -338,8 +342,6 @@ async fn call_accept_end() {
     perms.sort();
     assert_eq!((user.as_str(), perms), ("alice", vec!["message".to_string(), "present".to_string()]));
     assert_eq!(permission(group, tb).unwrap().0, "bob");
-    let (_, other) = api("POST", "calls", &c, json!({"to": "alice"})).await;
-    assert!(other["token"].is_null(), "alice is busy");
     assert!(permission("calls/someothercall", ta).is_err());
     assert!(permission(group, "made-up").is_err());
     let (s, t) = (config::tokens().get(ta).unwrap().0, OffsetDateTime::now_utc());
@@ -349,7 +351,7 @@ async fn call_accept_end() {
     assert_eq!(ea.pending(), vec![json!({"type": "ended", "id": id})]);
     assert_eq!(eb1.pending(), vec![json!({"type": "ended", "id": id})]);
     for s in [&a, &b1] {
-        let h = &history(s).await[0];
+        let h = history(s).await.into_iter().find(|e| e["id"] == id).unwrap();
         assert_eq!(h["status"], "completed");
         assert!(h["ended"].is_string());
     }
@@ -414,10 +416,11 @@ async fn incoming_replayed_on_connect() {
     assert!(ea.pending().is_empty(), "nothing rings for the caller");
 }
 
-/// A Galène client that only sits in a group.
+/// A Galène client that only sits in a group, with the connection statistics it is given.
 struct Dummy {
     id: String,
     name: StdMutex<String>,
+    stats: StdMutex<Option<Value>>,
 }
 
 impl galene::group::Client for Dummy {
@@ -441,10 +444,16 @@ impl galene::group::Client for Dummy {
     fn request_conns(&self, _: Arc<dyn galene::group::Client>, _: &Arc<galene::group::Group>, _: &str) {}
     fn joined(&self, _: &str, _: &str) {}
     fn kick(&self, _: &str, _: Option<&str>, _: &str) {}
+    fn stats(&self) -> Option<tokio::sync::oneshot::Receiver<Value>> {
+        let v = self.stats.lock().unwrap().clone()?;
+        let (tx, rx) = tokio::sync::oneshot::channel();
+        let _ = tx.send(v);
+        Some(rx)
+    }
 }
 
 fn join(group: &str, token: &str) -> Result<(Arc<galene::group::Group>, Arc<Dummy>), galene::group::JoinError> {
-    let d = Arc::new(Dummy { id: random(8), name: StdMutex::new(String::new()) });
+    let d = Arc::new(Dummy { id: random(8), name: StdMutex::new(String::new()), stats: StdMutex::new(None) });
     let g = galene::group::add_client(group, d.clone(), Some(creds(token)))?;
     Ok((g, d))
 }
@@ -454,14 +463,12 @@ async fn ends_when_both_leave() {
     let _serial = galene::SERIAL.lock().await;
     let _env = setup(false);
     lock().grace = Duration::from_millis(1500);
-    let (a, b, c) = (login("alice", "alice-pw").await, login("bob", "bob-pw-1").await, login("carol", "carol-pw").await);
+    let (a, b) = (login("alice", "alice-pw").await, login("bob", "bob-pw-1").await);
     let mut ea = listen(&a);
     let (_, call) = api("POST", "calls", &a, json!({"to": "bob", "video": true})).await;
     let (id, group) = (call["id"].as_str().unwrap(), call["group"].as_str().unwrap());
     let (_, acc) = api("POST", &format!("calls/{id}/accept"), &b, Value::Null).await;
     // A token for another call doesn't open this one.
-    let (_, other) = api("POST", "calls", &c, json!({"to": "alice"})).await;
-    assert!(other["token"].is_null(), "alice is busy");
     let carol_token = make_token(&format!("calls/{}", random(16)), "carol").unwrap();
     assert!(join(group, &carol_token).is_err());
     assert!(join(group, "").is_err());
@@ -739,6 +746,70 @@ async fn adding_people() {
 }
 
 #[tokio::test]
+async fn call_waiting() {
+    let _serial = galene::SERIAL.lock().await;
+    let _env = setup(false);
+    let group = settings().group;
+    config::store().update_user(&group, "dave", false, "", &UserDescription::default()).unwrap();
+    config::store().set_user_password(&group, "dave", false, Password::plain("dave-pw-1")).unwrap();
+    let (a, b, c, d) = (login("alice", "alice-pw").await, login("bob", "bob-pw-1").await, login("carol", "carol-pw").await, login("dave", "dave-pw-1").await);
+    let (mut ea, mut eb, mut ed) = (listen(&a), listen(&b), listen(&d));
+    let act = |s: &str, id: &str, what: &str, body: Value| {
+        let (s, path) = (s.to_owned(), format!("calls/{id}/{what}"));
+        async move { api("POST", &path, &s, body).await }
+    };
+    let call = |s: &str, to: &str| {
+        let s = s.to_owned();
+        let body = json!({"to": to});
+        async move {
+            let (code, v) = api("POST", "calls", &s, body).await;
+            assert_eq!(code, StatusCode::CREATED, "{v}");
+            v["id"].as_str().unwrap().to_owned()
+        }
+    };
+
+    // Alice and bob are in a call; carol calls bob: it rings for him all the same.
+    let ab = call(&a, "bob").await;
+    act(&b, &ab, "accept", Value::Null).await;
+    eb.pending();
+    let cb = call(&c, "bob").await;
+    assert_eq!(eb.wait("incoming").await["call"]["id"], cb.as_str());
+    // While it rings, no other call rings for him, nor for carol, who is ringing someone.
+    assert_eq!(api("POST", "calls", &d, json!({"to": "bob"})).await, (StatusCode::CONFLICT, json!({"error": "busy"})));
+    assert_eq!(history(&d).await[0]["status"], "busy");
+    assert_eq!(api("POST", "calls", &d, json!({"to": "carol"})).await.0, StatusCode::CONFLICT);
+    assert_eq!(act(&a, &ab, "add", json!({"to": "carol"})).await, (StatusCode::CONFLICT, json!({"error": "busy"})));
+
+    // Bob answers without hanging up first: his call with alice ends as if he had.
+    ea.pending();
+    let (code, acc) = act(&b, &cb, "accept", Value::Null).await;
+    assert_eq!(code, StatusCode::OK, "{acc}");
+    assert_eq!(ea.pending(), vec![json!({"type": "ended", "id": ab})]);
+    assert!(!lock().calls.contains_key(&ab));
+    let h = history(&b).await;
+    assert_eq!((&h[0]["id"], &h[0]["status"], &h[1]["id"], &h[1]["status"]), (&json!(cb), &json!("active"), &json!(ab), &json!("completed")));
+
+    // Someone in a call can be added to another: carol, with bob, answers dave's add; her call
+    // with bob ends.
+    let ad = call(&a, "dave").await;
+    act(&d, &ad, "accept", Value::Null).await;
+    assert_eq!(act(&d, &ad, "add", json!({"to": "carol"})).await.0, StatusCode::NO_CONTENT);
+    eb.pending();
+    assert_eq!(act(&c, &ad, "accept", Value::Null).await.0, StatusCode::OK);
+    assert!(!lock().calls.contains_key(&cb));
+    assert_eq!(eb.pending().last(), Some(&json!({"type": "ended", "id": cb})));
+    assert_eq!(lock().calls[&ad].joined(), ["alice", "dave", "carol"]);
+
+    // Leaving a group call for a waiting one: it goes on for the others.
+    let bd = call(&b, "dave").await;
+    ed.pending();
+    assert_eq!(act(&d, &bd, "accept", Value::Null).await.0, StatusCode::OK);
+    assert_eq!(ed.pending()[0], json!({"type": "ended", "id": ad}));
+    assert_eq!(lock().calls[&ad].joined(), ["alice", "carol"]);
+    assert_eq!(lock().calls[&bd].joined(), ["bob", "dave"]);
+}
+
+#[tokio::test]
 async fn full_call_and_one_to_one_end() {
     let _serial = galene::SERIAL.lock().await;
     let _env = setup(false);
@@ -793,7 +864,24 @@ async fn back_office() {
     assert_eq!(code, StatusCode::OK);
     let row = |list: &Value, u: &str| list.as_array().unwrap().iter().find(|r| r["username"] == u).cloned();
     let alice = row(&list, "alice").unwrap();
-    assert_eq!((&alice["admin"], &alice["password"], &alice["invite"], &alice["devices"]), (&json!(true), &json!(true), &Value::Null, &json!(0)));
+    assert_eq!((&alice["admin"], &alice["password"], &alice["invite"], &alice["devices"]), (&json!(true), &json!(true), &Value::Null, &json!([])));
+
+    // Her phone's app and version, updated when it registers again (on every start).
+    let push = |version: &str| api("POST", "push", &a, json!({"token": "alice-phone", "platform": "android", "version": version}));
+    for bad in ["x".repeat(33).as_str(), "1.3\n(4)", "\u{202e}4.1"] {
+        assert_eq!(push(bad).await.0, StatusCode::BAD_REQUEST, "{bad:?}");
+    }
+    let before = (now().unix_timestamp_nanos() / 1_000_000) as u64;
+    assert_eq!(push("1.3 (4)").await.0, StatusCode::NO_CONTENT);
+    assert_eq!(push("1.4 (5)").await.0, StatusCode::NO_CONTENT);
+    let devices = row(&api("GET", "admin/accounts", &a, Value::Null).await.1, "alice").unwrap()["devices"].clone();
+    let registered = devices[0]["registered"].as_u64().unwrap();
+    assert!(registered >= before, "{devices}");
+    assert_eq!(devices, json!([{"platform": "android", "version": "1.4 (5)", "registered": registered}]));
+    // An app from before versions: none.
+    api("POST", "push", &a, json!({"token": "abcd", "platform": "ios"})).await;
+    let devices = row(&api("GET", "admin/accounts", &a, Value::Null).await.1, "alice").unwrap()["devices"].clone();
+    assert_eq!((&devices[1]["platform"], &devices[1]["version"]), (&json!("ios"), &json!("")));
 
     // A new account: no password, an invite; its name; a taken or bad username is refused.
     let (code, inv) = api("POST", "admin/accounts", &a, json!({"username": "dave", "name": " Dave D "})).await;
@@ -1063,19 +1151,25 @@ async fn push_messages() {
     {
         let m = seen.lock().unwrap();
         let msg = &m.messages[3]["message"];
-        assert_eq!((&msg["token"], &msg["data"]), (&json!("bob-device"), &json!({"type": "cancelled", "id": id})));
+        let data = json!({"type": "cancelled", "id": id, "server": "http://localhost"});
+        assert_eq!((&msg["token"], &msg["data"]), (&json!("bob-device"), &data), "answered elsewhere: not missed");
         assert_eq!(msg["android"], json!({"priority": "high"}));
     }
     api("POST", &format!("calls/{id}/end"), &a, Value::Null).await;
 
-    // Cancelled: every device; the access token is reused.
+    // Cancelled by the caller: missed on every device, with who called; the access token is reused.
+    api("PUT", "name", &a, json!({"name": "Alice Liddell"})).await;
     let (_, call) = api("POST", "calls", &a, json!({"to": "bob"})).await;
     let id = call["id"].as_str().unwrap().to_owned();
     until("incoming pushes", || seen.lock().unwrap().messages.len() == 6).await;
     assert_eq!(seen.lock().unwrap().messages[4]["message"]["data"]["video"], "0");
     api("POST", &format!("calls/{id}/cancel"), &a, Value::Null).await;
     until("cancelled pushes", || seen.lock().unwrap().messages.len() == 8).await;
-    assert!(seen.lock().unwrap().messages[6..].iter().all(|m| m["message"]["data"]["type"] == "cancelled"));
+    for m in &seen.lock().unwrap().messages[6..] {
+        let server = if m["message"]["token"] == "bob-phone" { "http://phone.example:8443" } else { "http://localhost" };
+        let missed = json!({"type": "cancelled", "id": id, "missed": "1", "caller": "alice", "name": "Alice Liddell", "avatar": "0", "video": "0", "server": server});
+        assert_eq!(m["message"]["data"], missed);
+    }
     assert_eq!(seen.lock().unwrap().token_requests.len(), 1);
 
     // A device moves to the account that registers it last; logout drops a session's tokens.
@@ -1097,5 +1191,160 @@ async fn push_messages() {
     until("incoming pushes", || seen.lock().unwrap().messages.len() == n + 2).await;
     api("POST", &format!("calls/{}/decline", call["id"].as_str().unwrap()), &b, Value::Null).await;
     until("cancelled push", || seen.lock().unwrap().messages.len() == n + 3).await;
-    assert_eq!(seen.lock().unwrap().messages[n + 2]["message"]["token"], "bob-phone");
+    let msg = seen.lock().unwrap().messages[n + 2]["message"].clone();
+    assert_eq!(msg["token"], "bob-phone");
+    assert_eq!(msg["data"], json!({"type": "cancelled", "id": call["id"], "server": "http://localhost"}), "declined: not missed");
+
+    // Not answered in time: missed.
+    lock().ring_timeout = Duration::from_millis(300);
+    let n = seen.lock().unwrap().messages.len();
+    let (_, call) = api("POST", "calls", &a, json!({"to": "bob", "video": true})).await;
+    until("missed pushes", || seen.lock().unwrap().messages.len() == n + 4).await;
+    let missed = json!({"type": "cancelled", "id": call["id"], "missed": "1", "caller": "alice", "name": "Alice Liddell", "avatar": "0", "video": "1", "server": "http://localhost"});
+    assert!(seen.lock().unwrap().messages[n + 2..].iter().all(|m| m["message"]["data"] == missed));
+
+    // Someone added who doesn't answer in time, or still rings when the call ends: missed, from
+    // whoever added them.
+    let c = login("carol", "carol-pw").await;
+    api("POST", "push", &c, json!({"token": "carol-phone"})).await;
+    let n = seen.lock().unwrap().messages.len();
+    let (_, call) = api("POST", "calls", &a, json!({"to": "bob", "video": true})).await;
+    let id = call["id"].as_str().unwrap().to_owned();
+    api("POST", &format!("calls/{id}/accept"), &b, Value::Null).await;
+    api("POST", &format!("calls/{id}/add"), &b, json!({"to": "carol"})).await;
+    // Two incoming for bob, one cancelled for his other phone, carol's incoming and missed.
+    until("carol's missed push", || seen.lock().unwrap().messages.len() == n + 5).await;
+    let from_bob = json!({"type": "cancelled", "id": id, "missed": "1", "caller": "bob", "name": "", "avatar": "0", "video": "1", "server": "http://localhost"});
+    let last = || seen.lock().unwrap().messages.last().unwrap()["message"].clone();
+    assert_eq!((last()["token"].clone(), last()["data"].clone()), (json!("carol-phone"), from_bob.clone()));
+    lock().ring_timeout = Duration::from_secs(45);
+    api("POST", &format!("calls/{id}/add"), &b, json!({"to": "carol"})).await;
+    api("POST", &format!("calls/{id}/end"), &a, Value::Null).await;
+    assert!(lock().calls.contains_key(&id), "bob stays for carol");
+    api("POST", &format!("calls/{id}/end"), &b, Value::Null).await;
+    until("carol's second missed push", || seen.lock().unwrap().messages.len() == n + 7).await;
+    assert_eq!(last()["data"], from_bob);
+}
+
+// ---------- Android app updates ----------
+
+#[tokio::test]
+async fn android_app_updates() {
+    let _serial = galene::SERIAL.lock().await;
+    let env = setup(false);
+    // Nothing on offer: 404, and no sign-in needed to ask.
+    assert_eq!(api("GET", "app/android", "", Value::Null).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(raw("GET", "app/android.apk", "", vec![]).await.0, StatusCode::NOT_FOUND);
+    let dir = env.data.path().join("app");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(dir.join("android.json"), r#"{"versionCode": 5, "versionName": "1.4 \"beta\"/x"}"#).unwrap();
+    assert_eq!(api("GET", "app/android", "", Value::Null).await.0, StatusCode::NOT_FOUND, "no APK yet");
+    assert_eq!(raw("GET", "app/android.apk", "", vec![]).await.0, StatusCode::NOT_FOUND);
+
+    let apk: Vec<u8> = (0..100_000u32).map(|i| i as u8).collect();
+    std::fs::write(dir.join("android.apk"), &apk).unwrap();
+    let (code, v) = api("GET", "app/android", "", Value::Null).await;
+    assert_eq!((code, v), (StatusCode::OK, json!({"versionCode": 5, "versionName": "1.4 \"beta\"/x", "size": 100_000})));
+    let (code, headers, body) = raw("GET", "app/android.apk", "", vec![]).await;
+    assert_eq!(code, StatusCode::OK);
+    assert!(body == apk);
+    assert_eq!(headers["content-type"], "application/vnd.android.package-archive");
+    assert_eq!(headers["content-length"], "100000");
+    assert_eq!(headers["content-disposition"], r#"attachment; filename="2gether-1.4__beta__x.apk""#, "only safe characters");
+    // A broken download resumes.
+    let r = HttpRequest::builder().uri("http://localhost/calls-api/v1/app/android.apk").header("Range", "bytes=99990-").body(Body::empty()).unwrap();
+    let res = galene::web::router().oneshot(r).await.unwrap();
+    assert_eq!(res.status(), StatusCode::PARTIAL_CONTENT);
+    assert_eq!(axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap(), apk[99_990..]);
+
+    std::fs::write(dir.join("android.json"), "{").unwrap();
+    assert_eq!(api("GET", "app/android", "", Value::Null).await.0, StatusCode::INTERNAL_SERVER_ERROR, "a broken description offers nothing");
+}
+
+// ---------- the back office's past calls ----------
+
+/// A back-office request with the admin API's credentials.
+async fn admin_get(path: &str) -> (StatusCode, Value) {
+    let auth = format!("Basic {}", base64::engine::general_purpose::STANDARD.encode("root:root-pw"));
+    let r = HttpRequest::builder().uri(format!("http://localhost/calls-api/v1/admin/{path}")).header("Authorization", auth).body(Body::empty()).unwrap();
+    let res = galene::web::router().oneshot(r).await.unwrap();
+    let code = res.status();
+    let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
+    (code, serde_json::from_slice(&body).unwrap_or(Value::Null))
+}
+
+#[tokio::test]
+async fn past_calls() {
+    let _serial = galene::SERIAL.lock().await;
+    let env = setup(false);
+    let (a, b, c) = (login("alice", "alice-pw").await, login("bob", "bob-pw-1").await, login("carol", "carol-pw").await);
+    assert_eq!(api("GET", "admin/history", &b, Value::Null).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(admin_get("history").await, (StatusCode::OK, json!([])));
+
+    // An answered video call, its connections sampled while it goes on.
+    let (_, call) = api("POST", "calls", &a, json!({"to": "bob", "video": true})).await;
+    let (id, group) = (call["id"].as_str().unwrap().to_owned(), call["group"].as_str().unwrap().to_owned());
+    let (_, acc) = api("POST", &format!("calls/{id}/accept"), &b, Value::Null).await;
+    let (_, da) = join(&group, call["token"].as_str().unwrap()).unwrap();
+    let (_, db) = join(&group, acc["token"].as_str().unwrap()).unwrap();
+    let conn = |bitrate: f64, loss: f64, rtt: Option<f64>| {
+        let mut video = json!({"bitrate": bitrate, "loss": loss, "jitter": 4.0, "codec": "video/AV1"});
+        if let Some(rtt) = rtt {
+            video["rtt"] = json!(rtt);
+        }
+        json!([{"id": "c1", "tracks": [{"bitrate": 32000.0, "loss": 0.0, "codec": "audio/opus"}, video]}])
+    };
+    *da.stats.lock().unwrap() = Some(json!({"up": conn(1e6, 0.02, Some(40.0)), "down": conn(5e5, 0.0, Some(60.0))}));
+    *db.stats.lock().unwrap() = Some(json!({"down": conn(1e6, 0.1, None)})); // sends nothing
+    admin::sample(&id, &group).await;
+    *da.stats.lock().unwrap() = Some(json!({"up": conn(2e6, 0.0, Some(20.0)), "down": conn(5e5, 0.0, None)}));
+    admin::sample(&id, &group).await;
+    api("POST", &format!("calls/{id}/end"), &a, Value::Null).await;
+
+    // Declined, busy, cancelled, and a group call that ends while someone added still rings.
+    let (_, x) = api("POST", "calls", &c, json!({"to": "alice"})).await;
+    api("POST", &format!("calls/{}/decline", x["id"].as_str().unwrap()), &a, Value::Null).await;
+    let (_, x) = api("POST", "calls", &a, json!({"to": "bob"})).await;
+    assert_eq!(api("POST", "calls", &c, json!({"to": "bob"})).await.0, StatusCode::CONFLICT);
+    api("POST", &format!("calls/{}/cancel", x["id"].as_str().unwrap()), &a, Value::Null).await;
+    let (_, x) = api("POST", "calls", &a, json!({"to": "bob"})).await;
+    let group_id = x["id"].as_str().unwrap().to_owned();
+    api("POST", &format!("calls/{group_id}/accept"), &b, Value::Null).await;
+    api("POST", &format!("calls/{group_id}/add"), &b, json!({"to": "carol"})).await;
+    api("POST", &format!("calls/{group_id}/end"), &a, Value::Null).await;
+    api("POST", &format!("calls/{group_id}/end"), &b, Value::Null).await;
+
+    let (code, list) = admin_get("history").await;
+    assert_eq!(code, StatusCode::OK);
+    let list = list.as_array().unwrap().clone();
+    let who_what = |r: &Value| (r["caller"].as_str().unwrap().to_owned(), r["callee"].as_str().unwrap().to_owned(), r["status"].as_str().unwrap().to_owned());
+    let rows: Vec<_> = list.iter().map(who_what).collect();
+    let row = |c: &str, d: &str, s: &str| (c.to_owned(), d.to_owned(), s.to_owned());
+    assert_eq!(rows, [row("alice", "bob", "completed"), row("alice", "bob", "cancelled"), row("carol", "bob", "busy"), row("carol", "alice", "declined"), row("alice", "bob", "completed")], "newest first");
+    assert_eq!((&list[0]["id"], &list[0]["added"]), (&json!(group_id), &json!([{"username": "carol", "by": "bob", "state": "missed"}])));
+    assert!(list[0]["quality"].as_array().unwrap().is_empty(), "nobody joined its group");
+    for r in &list[1..4] {
+        assert!(r["answered"].is_null() && r["ended"].is_string() && r["quality"] == json!([]), "{r}");
+    }
+    assert_eq!(list[2]["started"], list[2]["ended"], "busy: over at once");
+
+    let first = &list[4];
+    assert_eq!((&first["id"], &first["video"], &first["added"]), (&json!(id), &json!(true), &json!([])));
+    let t = |k: &str| OffsetDateTime::parse(first[k].as_str().unwrap(), &time::format_description::well_known::Rfc3339).unwrap();
+    assert!(t("started") <= t("answered") && t("answered") <= t("ended"));
+    let quality = |u: &str| first["quality"].as_array().unwrap().iter().find(|q| q["username"] == u).cloned().unwrap();
+    // Averages over the samples; loss and round-trip time the worse of the two directions.
+    assert_eq!(quality("alice"), json!({"username": "alice", "codecs": ["AV1", "opus"], "loss": 0.01, "maxLoss": 0.02, "rtt": 40.0, "jitter": 4.0, "up": 1_532_000.0, "down": 532_000.0}));
+    assert_eq!(quality("bob"), json!({"username": "bob", "codecs": ["AV1", "opus"], "loss": 0.1, "maxLoss": 0.1, "rtt": null, "jitter": 4.0, "up": 0.0, "down": 1_032_000.0}));
+
+    assert_eq!(admin_get("history?limit=2").await.1.as_array().unwrap().len(), 2);
+    assert_eq!(admin_get("history?limit=lots").await.0, StatusCode::BAD_REQUEST);
+
+    // Kept across restarts; the latest 1000.
+    init(env.data.path(), env._groups.path());
+    assert_eq!(admin_get("history").await.1.as_array().unwrap().len(), 5);
+    for _ in 0..1100 {
+        lock().log_call(json!({"status": "completed"}));
+    }
+    assert_eq!(admin_get("history?limit=5000").await.1.as_array().unwrap().len(), 1000);
 }

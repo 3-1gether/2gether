@@ -28,4 +28,23 @@
     <string name="full_screen_calls">برای نمایش تماس‌های ورودی روی صفحهٔ قفل، به 2gether اجازهٔ اعلان‌های تمام‌صفحه بدهید. بدون آن، تماس‌ها فقط به‌صورت اعلان زنگ می‌خورند.</string>
     <string name="open_settings">باز کردن تنظیمات</string>
     <string name="not_now">حالا نه</string>
+    <string name="missed_channel">تماس‌های بی‌پاسخ</string>
+    <string name="missed_voice">تماس صوتی بی‌پاسخ</string>
+    <string name="missed_video">تماس تصویری بی‌پاسخ</string>
+    <string name="call_back">تماس مجدد</string>
+    <string name="sharing_screen">در حال اشتراک‌گذاری صفحه</string>
+    <string name="update_title">به‌روزرسانی 2gether</string>
+    <string name="update_text">نسخهٔ %1$s آماده است. نسخهٔ شما %2$s است.</string>
+    <string name="update_now">به‌روزرسانی</string>
+    <string name="update_later">بعداً</string>
+    <string name="update_downloading">در حال دریافت به‌روزرسانی…</string>
+    <string name="update_failed">به‌روزرسانی ممکن نشد: %1$s</string>
+    <string name="remote_control_label">2gether: کنترل این گوشی توسط کمک‌کننده</string>
+    <string name="remote_control_description">وقتی در تماس 2gether «درخواست کمک» را می‌زنید، صفحهٔ شما با افراد حاضر در تماس به اشتراک گذاشته می‌شود و آن‌ها می‌توانند تا زمانی که اشتراک‌گذاری را متوقف کنید، روی این گوشی ضربه بزنند، بکشند و دکمه‌های بازگشت، صفحهٔ اصلی و برنامه‌های اخیر را بزنند. در زمان‌های دیگر کاری نمی‌کند و چیزی از صفحه نمی‌خواند.</string>
+    <string name="help_title">اجازهٔ کنترل گوشی را می‌دهید؟</string>
+    <string name="help_text">برای اینکه کمک‌کننده بتواند روی صفحهٔ شما ضربه بزند، «2gether» را در تنظیمات دسترس‌پذیری روشن کنید. این کار فقط یک بار لازم است.\n\nاگر اندروید گفت این یک تنظیم محدودشده است: تنظیمات ← برنامه‌ها ← 2gether را باز کنید، ⋮ را بزنید و «اجازه دادن به تنظیمات محدودشده» را انتخاب کنید، سپس دوباره امتحان کنید.</string>
+    <string name="help_settings">باز کردن تنظیمات</string>
+    <string name="help_view_only">فقط نمایش صفحه</string>
+    <string name="sharing_controlled">صفحهٔ شما به اشتراک گذاشته شده است: کمک‌کننده می‌تواند آن را کنترل کند</string>
+    <string name="stop_sharing">توقف اشتراک‌گذاری</string>
 </resources>

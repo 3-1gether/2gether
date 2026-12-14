@@ -195,9 +195,7 @@ fn deliver(agent: &ureq::Agent, job: Job) {
             android["ttl"] = json!(ttl);
         }
         let mut data = job.data.clone();
-        if data["type"] == "incoming" {
-            data["server"] = json!(server);
-        }
+        data["server"] = json!(server);
         let body = json!({"message": {"token": token, "data": data, "android": android}});
         let res = agent
             .post(&url)

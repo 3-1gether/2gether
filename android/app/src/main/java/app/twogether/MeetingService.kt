@@ -33,7 +33,19 @@ class MeetingService : Service() {
             if (granted(Manifest.permission.RECORD_AUDIO)) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MICROPHONE
             if (granted(Manifest.permission.CAMERA)) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
         }
-        startForeground(NOTIFICATION_ID, notification(title ?: getString(R.string.in_meeting), text), types)
+        if (projecting) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
+        startForeground(
+            NOTIFICATION_ID,
+            notification(
+                title ?: getString(R.string.in_meeting),
+                if (projecting) getString(if (controlled) R.string.sharing_controlled else R.string.sharing_screen) else text,
+            ),
+            types,
+        )
+        onProjecting?.let {
+            onProjecting = null
+            it()
+        }
         return START_NOT_STICKY
     }
 
@@ -49,7 +61,16 @@ class MeetingService : Service() {
             Intent(this, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
             PendingIntent.FLAG_IMMUTABLE,
         )
-        return Notification.Builder(this, CHANNEL)
+        val builder = Notification.Builder(this, CHANNEL)
+        if (projecting) {
+            val stop = PendingIntent.getActivity(
+                this, 1,
+                Intent(this, MainActivity::class.java).setAction(MainActivity.ACTION_STOP_SHARING).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP),
+                PendingIntent.FLAG_IMMUTABLE,
+            )
+            builder.addAction(Notification.Action.Builder(null, getString(R.string.stop_sharing), stop).build())
+        }
+        return builder
             .setSmallIcon(R.drawable.ic_call)
             .setContentTitle(title)
             .setContentText(text)
@@ -67,6 +88,9 @@ class MeetingService : Service() {
         private var title: String? = null
         private var text: String? = null
         private var running = false
+        private var projecting = false
+        private var controlled = false
+        private var onProjecting: (() -> Unit)? = null
 
         /** "In a meeting" with the group's name, or "In a call". */
         fun start(context: Context, title: String, text: String?) {
@@ -82,7 +106,31 @@ class MeetingService : Service() {
             if (running) ContextCompat.startForegroundService(context, Intent(context, MeetingService::class.java))
         }
 
+        /** Claims screen capture too, then [ready]: Android 14+ allows capturing only after that. */
+        fun startProjection(context: Context, ready: () -> Unit) {
+            projecting = true
+            onProjecting = ready
+            running = true
+            ContextCompat.startForegroundService(context, Intent(context, MeetingService::class.java))
+        }
+
+        /** Whether the people helping can control the phone, for the notification. */
+        fun controlled(context: Context, on: Boolean) {
+            controlled = on
+            refresh(context)
+        }
+
+        fun stopProjection(context: Context) {
+            if (!projecting) return
+            projecting = false
+            controlled = false
+            onProjecting = null
+            refresh(context)
+        }
+
         fun stop(context: Context) {
+            projecting = false
+            onProjecting = null
             if (!running) return
             running = false
             context.stopService(Intent(context, MeetingService::class.java))

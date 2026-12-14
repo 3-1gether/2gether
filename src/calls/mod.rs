@@ -18,7 +18,7 @@ use axum::Router;
 use axum::body::Bytes;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{FromRequest, Path as UrlPath, Query, Request};
-use axum::http::{HeaderMap, StatusCode, header};
+use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
 use base64::Engine;
@@ -262,6 +262,7 @@ pub fn router() -> Router {
         .route("/admin/names/{username}", put(admin::set_name))
         .route("/admin/roles/{username}", put(admin::set_role))
         .route("/admin/calls", get(admin::calls))
+        .route("/admin/history", get(admin::past_calls))
         .route("/claim", post(claim))
         .route("/avatar", put(set_avatar).delete(del_avatar))
         .route("/avatars/{username}", get(get_avatar))
@@ -273,6 +274,8 @@ pub fn router() -> Router {
         .route("/push", post(add_push))
         .route("/push/{token}", delete(del_push))
         .route("/events", get(events))
+        .route("/app/android", get(android_update))
+        .route("/app/android.apk", get(android_apk))
 }
 
 async fn get_config() -> ApiResult {
@@ -571,6 +574,9 @@ struct PushRegistration {
     token: String,
     #[serde(default)]
     platform: String,
+    /// The app's version, shown in the back office.
+    #[serde(default)]
+    version: String,
 }
 
 async fn add_push(headers: HeaderMap, body: Bytes) -> ApiResult {
@@ -579,6 +585,7 @@ async fn add_push(headers: HeaderMap, body: Bytes) -> ApiResult {
     if p.token.is_empty() || p.token.len() > 4096 {
         return Err(err(StatusCode::BAD_REQUEST, "bad token"));
     }
+    let version = clean_name(&p.version).filter(|v| v.chars().count() <= 32).ok_or_else(|| err(StatusCode::BAD_REQUEST, "bad version"))?;
     let mut st = lock();
     // A device belongs to one account: the last one that registered it.
     // shortcut: reads every account's file, fine for a family-sized server; index tokens if that grows.
@@ -596,7 +603,8 @@ async fn add_push(headers: HeaderMap, body: Bytes) -> ApiResult {
     if !matches!(platform.as_str(), "android" | "ios" | "ios-sandbox") || (platform != "android" && !hex) {
         return Err(err(StatusCode::BAD_REQUEST, "bad token"));
     }
-    st.user(&a.user).push.push(PushToken { token: p.token, platform, session: a.session, server: server_url(&headers) });
+    let registered = (now().unix_timestamp_nanos() / 1_000_000) as u64;
+    st.user(&a.user).push.push(PushToken { token: p.token, platform, session: a.session, server: server_url(&headers), version, registered });
     st.save_user(&a.user);
     no_content()
 }
@@ -633,6 +641,52 @@ fn push_targets(st: &mut State, user: &str, except: Option<&str>) -> Vec<push::T
         .filter(|p| valid.contains(&p.session) && Some(p.session.as_str()) != except)
         .map(|p| push::Target { user: user.to_owned(), token: p.token.clone(), server: p.server.clone(), platform: p.platform.clone() })
         .collect()
+}
+
+// ---------- Android app updates ----------
+
+/// `data/app/android.json`, which describes `data/app/android.apk`.
+#[derive(Deserialize)]
+#[serde(rename_all = "camelCase")]
+struct AndroidApp {
+    version_code: u64,
+    version_name: String,
+}
+
+/// The APK the server offers, its file and size; 404 without both files.
+fn android_app() -> Result<(AndroidApp, PathBuf, u64), ApiError> {
+    let dir = data_dir().join("app");
+    let none = || err(StatusCode::NOT_FOUND, "no app here");
+    let meta = std::fs::read(dir.join("android.json")).map_err(|_| none())?;
+    let apk = dir.join("android.apk");
+    let size = std::fs::metadata(&apk).ok().filter(|m| m.is_file()).ok_or_else(none)?.len();
+    let app = serde_json::from_slice(&meta).map_err(|e| internal(format!("app/android.json: {e}")))?;
+    Ok((app, apk, size))
+}
+
+/// What the Android app checks on start (no auth): the version on offer.
+async fn android_update() -> ApiResult {
+    let (app, _, size) = android_app()?;
+    ok(json!({"versionCode": app.version_code, "versionName": app.version_name, "size": size}))
+}
+
+/// The APK (no auth), streamed, with ranges so a broken download can resume.
+async fn android_apk(req: Request) -> Response {
+    let (app, apk, _) = match android_app() {
+        Ok(x) => x,
+        Err(e) => return e.into_response(),
+    };
+    let mut res = match tower_http::services::ServeFile::new(apk).try_call(req).await {
+        Ok(r) => r.into_response(),
+        Err(e) => return internal(e).into_response(),
+    };
+    let name: String = app.version_name.chars().map(|c| if c.is_ascii_alphanumeric() || "._-".contains(c) { c } else { '_' }).collect();
+    if let Ok(v) = HeaderValue::from_str(&format!("attachment; filename=\"2gether-{name}.apk\"")) {
+        res.headers_mut().insert(header::CONTENT_DISPOSITION, v);
+    }
+    // The URL stays the same from one version to the next.
+    res.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    res
 }
 
 // ---------- calls ----------
@@ -731,26 +785,28 @@ async fn new_call(headers: HeaderMap, body: Bytes) -> ApiResult {
         status: status.into(),
         with: vec![],
     };
+    let call_group = format!("{group}/{id}");
+    let mut call = Call {
+        group: call_group.clone(),
+        caller: a.user.clone(),
+        callee: c.to.clone(),
+        video: c.video,
+        started: t,
+        answered: None,
+        tokens: vec![],
+        added: vec![],
+        left: vec![],
+        quality: vec![],
+    };
     let mut st = lock();
-    if st.calls.values().any(|x| x.involves(&c.to)) {
+    if st.calls.values().any(|x| x.rings(&c.to)) {
         st.add_history(&a.user, entry(&c.to, "out", "busy"));
+        admin::log(&mut st, &id, &call, "busy", t);
         return Err(err(StatusCode::CONFLICT, "busy"));
     }
-    let call_group = format!("{group}/{id}");
     let token = make_token(&call_group, &a.user)?;
-    st.calls.insert(
-        id.clone(),
-        Call {
-            group: call_group.clone(),
-            caller: a.user.clone(),
-            callee: c.to.clone(),
-            video: c.video,
-            answered: None,
-            tokens: vec![token.clone()],
-            added: vec![],
-            left: vec![],
-        },
-    );
+    call.tokens.push(token.clone());
+    st.calls.insert(id.clone(), call);
     st.add_history(&a.user, entry(&c.to, "out", "ringing"));
     st.add_history(&c.to, entry(&a.user, "in", "ringing"));
     let (name, avatar) = st.profile(&a.user);
@@ -770,6 +826,16 @@ async fn new_call(headers: HeaderMap, body: Bytes) -> ApiResult {
 fn incoming_push_data(id: &str, caller: &str, name: &str, avatar: u64, video: bool) -> Value {
     let video = if video { "1" } else { "0" };
     json!({"type": "incoming", "id": id, "caller": caller, "name": name, "avatar": avatar.to_string(), "video": video})
+}
+
+/// The `cancelled` push to someone who missed a call: who called them (or added them), as in
+/// `incoming`, so the app can show a missed-call notification.
+fn missed_push_data(st: &mut State, id: &str, caller: &str, video: bool) -> Value {
+    let (name, avatar) = st.profile(caller);
+    let mut data = incoming_push_data(id, caller, &name, avatar, video);
+    data["type"] = json!("cancelled");
+    data["missed"] = json!("1");
+    data
 }
 
 #[cfg(test)]
@@ -794,7 +860,7 @@ async fn ring_timer(id: String, ring: Duration) {
 
 /// Removes a call: history, events to everyone still in it, tokens revoked, anyone still in
 /// the call's group kicked out, and the devices still ringing for it told to stop (people
-/// added and still ringing missed it).
+/// added and still ringing missed it, as did the callee unless they declined).
 fn finish(mut st: MutexGuard<'_, State>, id: &str, status: &str, event: &str, by: Option<&str>) {
     let Some(c) = st.calls.remove(id) else { return };
     let t = now();
@@ -812,16 +878,21 @@ fn finish(mut st: MutexGuard<'_, State>, id: &str, status: &str, event: &str, by
         });
         st.emit(u, &ev);
     }
-    let ringing: Vec<String> = c.ringing_added().map(|a| a.user.clone()).collect();
-    let mut targets = if c.answered.is_none() { push_targets(&mut st, &c.callee, by) } else { vec![] };
-    for u in &ringing {
-        st.update_history(u, id, |e| {
+    let mut pushes = vec![];
+    if c.answered.is_none() {
+        let data = if status == "declined" { json!({"type": "cancelled", "id": id}) } else { missed_push_data(&mut st, id, &c.caller, c.video) };
+        pushes.push((push_targets(&mut st, &c.callee, by), data));
+    }
+    for a in c.ringing_added() {
+        st.update_history(&a.user, id, |e| {
             e.status = "missed".into();
             e.ended = Some(t);
         });
-        st.emit(u, &json!({"type": "missed", "id": id}));
-        targets.extend(push_targets(&mut st, u, None));
+        st.emit(&a.user, &json!({"type": "missed", "id": id}));
+        let data = missed_push_data(&mut st, id, &a.by, c.video);
+        pushes.push((push_targets(&mut st, &a.user, None), data));
     }
+    admin::log(&mut st, id, &c, status, t);
     drop(st);
     for tok in &c.tokens {
         revoke_token(tok);
@@ -831,16 +902,22 @@ fn finish(mut st: MutexGuard<'_, State>, id: &str, status: &str, event: &str, by
             client.kick("", None, "the call has ended");
         }
     }
-    push::send(targets, json!({"type": "cancelled", "id": id}), None);
+    for (targets, data) in pushes {
+        push::send(targets, data, None);
+    }
 }
 
-/// Ends an answered call once its group has stayed empty for the grace period.
+/// Ends an answered call once its group has stayed empty for the grace period, and samples
+/// its quality every 5 s meanwhile.
 async fn watch(id: String, group: String, grace: Duration) {
     let mut empty_since: Option<Instant> = None;
-    loop {
+    for tick in 1u64.. {
         tokio::time::sleep(Duration::from_millis(500)).await;
         if !lock().calls.contains_key(&id) {
             return;
+        }
+        if tick % 10 == 0 {
+            admin::sample(&id, &group).await;
         }
         if galene::group::get(&group).is_some_and(|g| g.client_count() > 0) {
             empty_since = None;
@@ -853,7 +930,15 @@ async fn watch(id: String, group: String, grace: Duration) {
 
 async fn call_action(headers: HeaderMap, UrlPath((id, action)): UrlPath<(String, String)>, body: Bytes) -> ApiResult {
     let a = auth(&headers)?;
-    let st = lock();
+    let mut st = lock();
+    // Answering a waiting call: they leave the call they're in, as with `end` there.
+    if action == "accept" && st.calls.get(&id).is_some_and(|c| c.ringing_added().any(|x| x.user == a.user) || (c.callee == a.user && c.answered.is_none())) {
+        let others: Vec<String> = st.calls.iter().filter(|(cid, c)| **cid != id && c.joined().contains(&a.user)).map(|(cid, _)| cid.clone()).collect();
+        for other in others {
+            leave(st, &other, &a.user);
+            st = lock();
+        }
+    }
     let c = st
         .calls
         .get(&id)
@@ -975,7 +1060,7 @@ fn add(mut st: MutexGuard<'_, State>, id: &str, a: &Auth, body: &Bytes) -> ApiRe
     if joined.len() + c.ringing_added().count() >= MAX_PEOPLE {
         return Err(err(StatusCode::CONFLICT, "the call is full"));
     }
-    if st.calls.iter().any(|(cid, x)| cid != id && x.involves(&p.to)) {
+    if st.calls.values().any(|x| x.rings(&p.to)) {
         return Err(err(StatusCode::CONFLICT, "busy"));
     }
     let video = c.video;
@@ -1022,9 +1107,12 @@ async fn ring_added(id: String, user: String, ring: Duration) {
 /// others are told, and a call left with one person and nobody ringing ends.
 fn not_joining(mut st: MutexGuard<'_, State>, id: &str, user: &str, status: &str, by: Option<&str>) {
     let c = st.calls.get_mut(id).expect("checked by the caller");
+    let mut adder = String::new();
     if let Some(a) = c.added.iter_mut().find(|a| a.user == user) {
         a.state = status.into();
+        adder = a.by.clone();
     }
+    let video = c.video;
     let alone = c.joined().len() < 2 && c.ringing_added().next().is_none();
     let t = now();
     st.update_history(user, id, |e| {
@@ -1033,13 +1121,15 @@ fn not_joining(mut st: MutexGuard<'_, State>, id: &str, user: &str, status: &str
     });
     st.emit(user, &json!({"type": status, "id": id}));
     let targets = push_targets(&mut st, user, by);
+    // Declined: only their other devices, which just stop ringing.
+    let data = if status == "missed" { missed_push_data(&mut st, id, &adder, video) } else { json!({"type": "cancelled", "id": id}) };
     if alone {
         finish(st, id, "completed", "ended", None);
     } else {
         members(&mut st, id);
         drop(st);
     }
-    push::send(targets, json!({"type": "cancelled", "id": id}), None);
+    push::send(targets, data, None);
 }
 
 /// Someone added joins: their pass to the call's group; everyone's history names them.

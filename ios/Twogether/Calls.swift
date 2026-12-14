@@ -7,7 +7,8 @@ import Security
 /// A VoIP push from the server: the same data as Android's FCM messages.
 enum CallPush: Equatable {
     case incoming(Incoming)
-    case cancelled(id: String)
+    /// Stop ringing; `missed` is the call when the user missed it (not declined or answered elsewhere).
+    case cancelled(id: String, missed: Incoming? = nil)
 }
 
 /// `from` is the caller's username; `name` the name they chose, empty if none; `avatar` their picture's version, 0 if none.
@@ -27,16 +28,19 @@ struct Incoming: Equatable {
 func parsePush(_ data: [AnyHashable: Any]) -> CallPush? {
     let value = { (key: String) in data[key] as? String }
     guard let id = value("id"), id.range(of: #"\A[A-Za-z0-9_-]{1,64}\z"#, options: .regularExpression) != nil else { return nil }
-    switch value("type") {
-    case "incoming":
-        // The server sends "caller" (FCM rejects the key "from"); "from" is accepted too.
+    // The server sends "caller" (FCM rejects the key "from"); "from" is accepted too.
+    let call: Incoming? = {
         guard let from = value("caller") ?? value("from"), !from.isEmpty, let server = value("server") else { return nil }
-        return .incoming(Incoming(
+        return Incoming(
             id: id, from: from, video: value("video") == "1", server: server,
             name: value("name")?.trimmingCharacters(in: .whitespacesAndNewlines) ?? "",
-            avatar: value("avatar").flatMap { Int64($0) } ?? 0))
+            avatar: value("avatar").flatMap { Int64($0) } ?? 0)
+    }()
+    switch value("type") {
+    case "incoming":
+        return call.map { .incoming($0) }
     case "cancelled":
-        return .cancelled(id: id)
+        return .cancelled(id: id, missed: value("missed") == "1" ? call : nil)
     default:
         return nil
     }
@@ -68,6 +72,11 @@ private func trimSlashes(_ s: String) -> String {
 
 func acceptUrl(_ server: String, _ id: String) -> String { "\(trimSlashes(server))/calls/#accept=\(id)" }
 
+/// Calls `user` back from the web app (a missed-call notification).
+func callUrl(_ server: String, _ user: String, _ video: Bool) -> String {
+    "\(trimSlashes(server))/calls/#call=\(user.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? user)&video=\(video ? 1 : 0)"
+}
+
 func apiUrl(_ server: String, _ path: String) -> String { "\(trimSlashes(server))/calls-api/v1/\(path)" }
 
 /// Where the fingerprint of the certificate the user trusted for a server is kept.
@@ -84,8 +93,9 @@ struct CallsAccount {
     let session: String
     let pin: String?
 
-    func addPushToken(_ token: String, platform: String) async -> Int {
-        let body = try? JSONSerialization.data(withJSONObject: ["token": token, "platform": platform])
+    /// `version` is this app's, as the back office shows it: "1.1 (2)".
+    func addPushToken(_ token: String, platform: String, version: String) async -> Int {
+        let body = try? JSONSerialization.data(withJSONObject: ["token": token, "platform": platform, "version": version])
         return await send("POST", apiUrl(server, "push"), body: body)
     }
 

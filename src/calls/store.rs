@@ -1,19 +1,20 @@
 //! The calls state: sessions (`data/var/call-sessions.json`), invites for accounts without a
 //! password (`data/var/call-invites.json`), per-user name, contacts,
 //! history and push tokens (`data/var/calls/<username>.json`) and picture
-//! (`data/var/calls/avatars/<username>.jpg`), ringing and active calls, and open
-//! event sockets.  Everything sits behind one lock; files are small and rewritten whole.
+//! (`data/var/calls/avatars/<username>.jpg`), the back office's log of finished calls
+//! (`data/var/call-log.json`), ringing and active calls, and open event sockets.  Everything sits behind one lock; files are small and rewritten whole.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
 use std::time::Duration;
 
 use serde::{Deserialize, Serialize};
-use serde_json::Value;
+use serde_json::{Value, json};
 use time::OffsetDateTime;
 use tokio::sync::mpsc::UnboundedSender;
 
 const MAX_HISTORY: usize = 200;
+const MAX_LOG: usize = 1000;
 
 #[derive(Clone, Serialize, Deserialize)]
 pub struct Session {
@@ -57,9 +58,15 @@ pub struct PushToken {
     pub platform: String,
     /// The (hashed) session that registered it; the token goes with the session.
     pub session: String,
-    /// The base URL the device registered through: the `server` of its incoming pushes.
+    /// The base URL the device registered through: the `server` of its pushes.
     #[serde(default)]
     pub server: String,
+    /// The app's version as it reports it, e.g. "1.3 (4)"; empty if it didn't.
+    #[serde(default)]
+    pub version: String,
+    /// When the app last registered it (it does on every start), in ms since the epoch; 0 if unknown.
+    #[serde(default)]
+    pub registered: u64,
 }
 
 #[derive(Default, Serialize, Deserialize)]
@@ -81,12 +88,67 @@ pub struct Call {
     pub caller: String,
     pub callee: String,
     pub video: bool,
+    pub started: OffsetDateTime,
     pub answered: Option<OffsetDateTime>,
     pub tokens: Vec<String>,
     /// People added during the call (a group call once there is one).
     pub added: Vec<Added>,
     /// The caller or callee, once they left a group call.
     pub left: Vec<String>,
+    /// How each person's connection went, by username, in the order they first showed up.
+    pub quality: Vec<(String, Quality)>,
+}
+
+/// One person's connection during an answered call, from samples of what the server receives
+/// from them (`up`) and sends them (`down`), as summarised for the back office.
+#[derive(Default)]
+pub struct Quality {
+    samples: f64,
+    up: f64,
+    down: f64,
+    loss: f64,
+    max_loss: f64,
+    /// Sums and counts: not every sample has them.
+    jitter: (f64, f64),
+    rtt: (f64, f64),
+    codecs: Vec<String>,
+}
+
+impl Quality {
+    pub fn add(&mut self, up: &Value, down: &Value) {
+        // Of the two directions, the worse.
+        let worst = |k: &str| [up, down].iter().filter_map(|s| s[k].as_f64()).fold(0.0, f64::max);
+        self.samples += 1.0;
+        self.up += up["bitrate"].as_f64().unwrap_or(0.0);
+        self.down += down["bitrate"].as_f64().unwrap_or(0.0);
+        let loss = worst("loss");
+        self.loss += loss;
+        self.max_loss = self.max_loss.max(loss);
+        for (k, (sum, n)) in [("jitter", &mut self.jitter), ("rtt", &mut self.rtt)] {
+            let x = worst(k);
+            if x > 0.0 {
+                *sum += x;
+                *n += 1.0;
+            }
+        }
+        for c in [up, down].into_iter().filter_map(|s| s["codecs"].as_array()).flatten().filter_map(Value::as_str) {
+            if !self.codecs.iter().any(|x| x == c) {
+                self.codecs.push(c.to_owned());
+            }
+        }
+    }
+
+    /// Averages (bit/s, loss 0–1, ms; null if never measured) and the worst loss.
+    pub fn json(&self, user: &str) -> Value {
+        let round = |x: f64, k: f64| (x * k).round() / k;
+        let avg = |(sum, n): (f64, f64)| (n > 0.0).then(|| round(sum / n, 10.0));
+        json!({
+            "username": user, "codecs": self.codecs,
+            "loss": round(self.loss / self.samples, 1e4), "maxLoss": round(self.max_loss, 1e4),
+            "rtt": avg(self.rtt), "jitter": avg(self.jitter),
+            "up": round(self.up / self.samples, 1.0), "down": round(self.down / self.samples, 1.0),
+        })
+    }
 }
 
 #[derive(Clone)]
@@ -122,10 +184,10 @@ impl Call {
         self.added.iter().filter(|a| a.state == "ringing")
     }
 
-    /// Ringing or in the call (busy for any other).
-    pub fn involves(&self, user: &str) -> bool {
-        let original = (self.caller == user || self.callee == user) && !self.left.iter().any(|u| u == user);
-        original || self.added.iter().any(|a| a.user == user && (a.state == "ringing" || a.state == "joined"))
+    /// Ringing for `user` (unanswered, or an add), or `user` ringing someone with it: busy for
+    /// any other call then. Someone in an answered call can still be rung (call waiting).
+    pub fn rings(&self, user: &str) -> bool {
+        (self.answered.is_none() && (self.caller == user || self.callee == user)) || self.ringing_added().any(|a| a.user == user)
     }
 }
 
@@ -143,6 +205,8 @@ pub struct State {
     pub invites: HashMap<String, Invite>,
     users: HashMap<String, UserData>,
     pub calls: HashMap<String, Call>,
+    /// Finished calls for the back office, newest first.
+    pub log: Vec<Value>,
     pub conns: HashMap<String, Vec<Conn>>,
     pub ring_timeout: Duration,
     pub grace: Duration,
@@ -198,6 +262,7 @@ impl State {
             invites,
             users: HashMap::new(),
             calls: HashMap::new(),
+            log: read_json(&dir.join("var").join("call-log.json")),
             conns: HashMap::new(),
             ring_timeout: secs("TWOGETHER_RING_TIMEOUT_SECS", 45),
             grace: secs("TWOGETHER_CALL_GRACE_SECS", 30),
@@ -267,6 +332,13 @@ impl State {
         h.insert(0, e);
         h.truncate(MAX_HISTORY);
         self.save_user(name);
+    }
+
+    // shortcut: rewrites up to 1000 calls (~1 MB) when one ends, fine at a few calls an hour; append to a file if that grows.
+    pub fn log_call(&mut self, call: Value) {
+        self.log.insert(0, call);
+        self.log.truncate(MAX_LOG);
+        write_json(&self.dir.join("var").join("call-log.json"), &self.log);
     }
 
     pub fn update_history(&mut self, name: &str, id: &str, f: impl FnOnce(&mut Entry)) {

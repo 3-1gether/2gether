@@ -10,10 +10,12 @@ import android.app.PictureInPictureParams
 import android.app.UiModeManager
 import android.content.ContentValues
 import android.content.Intent
+import android.content.pm.PackageInstaller
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.media.AudioManager
+import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.net.http.SslError
 import android.os.Build
@@ -24,6 +26,7 @@ import android.os.PowerManager
 import android.provider.MediaStore
 import android.provider.Settings
 import android.util.Base64
+import android.util.DisplayMetrics
 import android.util.Rational
 import android.view.KeyEvent
 import android.view.View
@@ -32,6 +35,8 @@ import android.webkit.CookieManager
 import android.webkit.JavascriptInterface
 import android.webkit.PermissionRequest
 import android.webkit.SslErrorHandler
+import android.webkit.WebMessage
+import android.webkit.WebMessagePort
 import android.webkit.URLUtil
 import android.webkit.ValueCallback
 import android.webkit.WebChromeClient
@@ -49,6 +54,9 @@ import androidx.activity.result.contract.ActivityResultContracts
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
+import java.io.File
+import java.net.URI
+import kotlin.concurrent.thread
 
 /**
  * A thin shell around the server's web UI: it adds what a browser tab lacks on a phone
@@ -72,6 +80,26 @@ class MainActivity : ComponentActivity() {
     /** A call in the calls web app (TwogetherNative.callState); voice calls also use the proximity sensor. */
     private var inCall = false
     private var proximity: PowerManager.WakeLock? = null
+
+    /** Where the call's sound goes; the page shows it (nativeAudio) and chooses. */
+    private val routes by lazy {
+        AudioRoutes(audio) { state -> web.evaluateJavascript("typeof nativeAudio === 'function' && nativeAudio($state)", null) }
+    }
+
+    /** The screen being shared in the call, and the page's end of its message channel. */
+    private var screen: ScreenShare? = null
+    private var screenPort: WebMessagePort? = null
+
+    private val askScreen =
+        registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
+            val data = result.data
+            if (result.resultCode != RESULT_OK || data == null || !inCall || screen != null) return@registerForActivityResult
+            // Android 14+ captures only with a foreground service of that type already running.
+            MeetingService.startProjection(this) { startScreen(result.resultCode, data) }
+        }
+
+    /** A newer APK offered by the server, until the user is asked (not during a call). */
+    private var update: Updater.Offer? = null
 
     /** Set when /calls/ is missing (a Galène server): its front page is shown instead. */
     private var noCallsApp = false
@@ -133,11 +161,16 @@ class MainActivity : ComponentActivity() {
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             askPermissions.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
         }
+        if (savedInstanceState == null) checkForUpdate()
     }
 
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
-        open(intent)
+        when (intent.action) {
+            Updater.ACTION_STATUS -> installStatus(intent)
+            ACTION_STOP_SHARING -> screen?.stop()
+            else -> open(intent)
+        }
     }
 
     /** uiMode changes are handled here, not by a restart, so a call survives a theme change: recolour the system bars. */
@@ -170,6 +203,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        screen?.stop()
+        routes.stop()
         MeetingService.stop(this)
         releaseProximity()
         web.destroy()
@@ -179,6 +214,7 @@ class MainActivity : ComponentActivity() {
     /** A twogether:// link, or a call accepted from the notification (an https link); true if it was one. */
     private fun open(intent: Intent?): Boolean {
         intent?.getStringExtra(Ringer.EXTRA_ID)?.let { Ringer.stop(this, it) } // accepted from the notification
+        intent?.getStringExtra(Missed.EXTRA_ID)?.let { Missed.cancel(this, it) } // called back or opened from it
         val data = intent?.data ?: return false
         val uri = when (data.scheme) {
             "twogether" -> data.buildUpon().scheme("https").build()
@@ -322,6 +358,13 @@ class MainActivity : ComponentActivity() {
 
     private fun setInCall(active: Boolean, video: Boolean) {
         inCall = active
+        callActive = active
+        if (active) {
+            routes.start(video)
+        } else {
+            routes.stop()
+            screen?.stop()
+        }
         releaseProximity()
         val power = getSystemService(PowerManager::class.java)
         if (active && !video && power.isWakeLockLevelSupported(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK)) {
@@ -329,6 +372,114 @@ class MainActivity : ComponentActivity() {
                 .apply { acquire(CALL_MAX_MS) }
         }
         onPageChanged(web.url)
+        if (!active) offerUpdate()
+    }
+
+    /** Shares the screen once the user allowed it and the foreground service claims it. */
+    private fun startScreen(code: Int, data: Intent) {
+        if (!inCall || screen != null) return MeetingService.stopProjection(this)
+        val projection = runCatching { getSystemService(MediaProjectionManager::class.java).getMediaProjection(code, data) }.getOrNull()
+            ?: return MeetingService.stopProjection(this)
+        val origin = Uri.parse(pageUrl ?: return MeetingService.stopProjection(this)).let { "${it.scheme}://${it.encodedAuthority}" }
+        val ports = web.createWebMessageChannel()
+        val port = ports[0]
+        screenPort = port
+        screen = ScreenShare(
+            this, projection,
+            send = { frame -> runOnUiThread { if (screenPort === port) port.postMessage(WebMessage(frame)) } },
+            ended = { runOnUiThread { screenEnded(port) } },
+        )
+        web.postWebMessage(WebMessage("twogether-screen", arrayOf(ports[1])), Uri.parse(origin))
+        // Whether helpers may tap: the page tells them, and passes on their input (remoteInput).
+        port.postMessage(WebMessage(if (RemoteControl.enabled) "control:1" else "control:0"))
+        MeetingService.controlled(this, RemoteControl.enabled)
+    }
+
+    /** Ask for help: the screen, and control of the phone once the user has allowed it (once, in
+     *  the accessibility settings); until then the screen only, so the helper can guide them. */
+    private fun askForHelp() {
+        if (!inCall || screen != null) return
+        if (RemoteControl.enabled) return captureScreen()
+        AlertDialog.Builder(this)
+            .setTitle(R.string.help_title)
+            .setMessage(R.string.help_text)
+            .setPositiveButton(R.string.help_settings) { _, _ -> startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
+            .setNeutralButton(R.string.help_view_only) { _, _ -> captureScreen() }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+    }
+
+    private fun captureScreen() {
+        if (inCall && screen == null) askScreen.launch(getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent())
+    }
+
+    private fun screenEnded(port: WebMessagePort) {
+        if (screenPort !== port) return
+        runCatching {
+            port.postMessage(WebMessage("end"))
+            port.close()
+        }
+        screenPort = null
+        screen = null
+        MeetingService.stopProjection(this)
+    }
+
+    /** Once per start: whether the server offers a newer version of the app. */
+    private fun checkForUpdate() {
+        val server = prefs.getString(KEY_SERVER, null) ?: return
+        val pin = prefs.getString("$KEY_PIN${runCatching { URI(server).authority }.getOrNull()}", null)
+        val current = packageManager.getPackageInfo(packageName, 0).longVersionCode
+        thread {
+            val offer = Updater.check(server, pin, current) ?: return@thread
+            runOnUiThread {
+                update = offer
+                offerUpdate()
+            }
+        }
+    }
+
+    private fun offerUpdate() {
+        val offer = update ?: return
+        if (inCall || isFinishing) return // once the call is over
+        update = null
+        val mine = packageManager.getPackageInfo(packageName, 0).versionName
+        AlertDialog.Builder(this)
+            .setTitle(R.string.update_title)
+            .setMessage(getString(R.string.update_text, offer.name, mine))
+            .setPositiveButton(R.string.update_now) { _, _ -> downloadUpdate() }
+            .setNegativeButton(R.string.update_later, null)
+            .show()
+    }
+
+    private fun downloadUpdate() {
+        val server = prefs.getString(KEY_SERVER, null) ?: return
+        val pin = prefs.getString("$KEY_PIN${runCatching { URI(server).authority }.getOrNull()}", null)
+        val progress = AlertDialog.Builder(this).setMessage(R.string.update_downloading).setCancelable(false).show()
+        val apk = File(cacheDir, "update.apk")
+        thread {
+            val error = Updater.download(server, pin, apk)
+                ?: runCatching { Updater.install(this, apk) }.exceptionOrNull()?.let { it.message ?: it.toString() }
+            apk.delete() // the installer has its own copy
+            runOnUiThread {
+                progress.dismiss()
+                if (error != null) Toast.makeText(this, getString(R.string.update_failed, error), Toast.LENGTH_LONG).show()
+            }
+        }
+    }
+
+    /** Android's installer: it needs the user's yes (or failed). Success restarts the app. */
+    private fun installStatus(intent: Intent) {
+        when (intent.getIntExtra(PackageInstaller.EXTRA_STATUS, PackageInstaller.STATUS_FAILURE)) {
+            PackageInstaller.STATUS_PENDING_USER_ACTION -> {
+                @Suppress("DEPRECATION") // the typed getter is Android 13+
+                intent.getParcelableExtra<Intent>(Intent.EXTRA_INTENT)?.let(::startActivity)
+            }
+            PackageInstaller.STATUS_SUCCESS, PackageInstaller.STATUS_FAILURE_ABORTED -> {}
+            else -> Toast.makeText(
+                this, getString(R.string.update_failed, intent.getStringExtra(PackageInstaller.EXTRA_STATUS_MESSAGE) ?: ""),
+                Toast.LENGTH_LONG,
+            ).show()
+        }
     }
 
     private fun releaseProximity() {
@@ -559,6 +710,43 @@ class MainActivity : ComponentActivity() {
             if (fromServer()) runOnUiThread { setInCall(state == "incall", video) }
         }
 
+        /** The call's audio routes, answered with the page's nativeAudio(). */
+        @JavascriptInterface
+        fun audioRoutes() {
+            if (fromServer()) runOnUiThread { if (inCall) routes.request() }
+        }
+
+        @JavascriptInterface
+        fun setAudioRoute(id: String) {
+            if (fromServer()) runOnUiThread { if (inCall) routes.set(id) }
+        }
+
+        /** Ask for help: asks the user, then sends the screen to the page over a message port ('twogether-screen'). */
+        @JavascriptInterface
+        fun startScreenShare() {
+            if (fromServer()) runOnUiThread { askForHelp() }
+        }
+
+        /** A helper's tap, swipe or key ({"type": "tap"|"swipe"|"key", …}), passed on by the page. */
+        @JavascriptInterface
+        fun remoteInput(json: String) {
+            if (!fromServer()) return
+            val input = parseRemoteInput(json) ?: return
+            runOnUiThread {
+                if (screen == null) return@runOnUiThread // only while sharing
+                val size = DisplayMetrics().also {
+                    @Suppress("DEPRECATION") // the whole screen, as shared
+                    windowManager.defaultDisplay.getRealMetrics(it)
+                }
+                RemoteControl.perform(input, size.widthPixels, size.heightPixels)
+            }
+        }
+
+        @JavascriptInterface
+        fun stopScreenShare() {
+            if (fromServer()) runOnUiThread { screen?.stop() }
+        }
+
         /** The language chosen in the calls settings ("en", "fa" or "system") for the app's own screens. */
         @JavascriptInterface
         fun setLanguage(lang: String) {
@@ -611,12 +799,17 @@ class MainActivity : ComponentActivity() {
     companion object {
         const val PREFS = "twogether"
         const val KEY_PIN = "pin:"
+        /** "Stop sharing" on the call's notification. */
+        const val ACTION_STOP_SHARING = "app.twogether.STOP_SHARING"
         private const val KEY_SERVER = "server"
         private const val CALLS = "calls/"
         private const val CALL_MAX_MS = 12 * 60 * 60 * 1000L // a call's token lifetime
 
         /** The page shown while this activity is resumed, so the messaging service knows the page rings. */
         @Volatile var resumedUrl: String? = null
+
+        /** In a call: someone else calling is the calls page's call waiting, not a ringing notification. */
+        @Volatile var callActive = false
 
         /** Page-side half of [BlobSaver]: reads the blob and hands it over as base64. */
         private fun blobScript(url: String, name: String, mimeType: String): String {

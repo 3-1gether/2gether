@@ -51,3 +51,10 @@ iOS doesn't allow some of what the Android app does:
 - **Downloads**: you choose where to save (Files); iOS has no shared Downloads folder.
 - **Background**: iOS stops the camera of a web view in the background; whether the microphone
   keeps going (with the `audio` background mode) is untested.
+- **Sharing the screen**: not done. A web view can't capture the screen on iOS; it would take a
+  ReplayKit broadcast extension (a second target) passing frames to the app.
+- **Updates**: iOS apps update only through the App Store or TestFlight, so the app doesn't
+  download updates from the server as the Android app does. It reports its version to the
+  server (shown in the back office).
+- **Audio output** (speaker, earpiece, headphones, Bluetooth) sets the app's audio session;
+  WebKit runs a call's audio itself and may override it. Untested on a device.

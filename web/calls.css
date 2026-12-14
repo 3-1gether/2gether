@@ -40,10 +40,18 @@ button.settings-row:hover { background: var(--surface-2); }
 .tab[aria-selected=true] { color: var(--text); border-bottom-color: var(--accent); }
 .badge { margin-inline-start: 8px; min-width: 20px; padding: 1px 6px; border-radius: 99px; background: var(--danger); color: #fff; font-size: 12px; line-height: 18px; }
 
-.add-row { display: flex; gap: 8px; padding: 14px 16px 0; }
-.add-row input { flex: 1; font-size: 16px; }
-.add-error { margin: 6px 16px 0; font-size: 14px; min-height: 1.3em; }
-.add-error:empty { min-height: 0; margin: 0; }
+/* Adding a contact: a round button at the bottom corner (Material Design's floating action
+   button), in line with the page's column on wide screens; room under the list for it. */
+.fab {
+  position: fixed; z-index: 6; bottom: calc(env(safe-area-inset-bottom) + 20px);
+  inset-inline-end: max(20px, calc((100vw - 560px) / 2 + 20px));
+  width: 58px; height: 58px; border: 0; border-radius: 18px; display: grid; place-items: center;
+  background: var(--accent-strong); color: #fff; box-shadow: 0 8px 22px -6px rgb(0 0 0 / .45); cursor: pointer;
+}
+.fab:hover { background: var(--accent); }
+.fab svg { width: 26px; height: 26px; }
+#contacts-panel { padding-bottom: 96px; }
+#add-error:empty { display: none; }
 .empty { padding: 24px 16px; text-align: center; margin: 0; }
 
 .list { list-style: none; margin: 4px 0 0; padding: 0 0 calc(env(safe-area-inset-bottom) + 16px); }
@@ -119,7 +127,7 @@ button.settings-row:hover { background: var(--surface-2); }
 .call:not(.remote-video) #remote-video { opacity: 0; pointer-events: none; }
 #local-video {
   position: absolute; z-index: 2;
-  top: calc(env(safe-area-inset-top) + 16px); inset-inline-end: 16px; /* top right, top left in Persian */
+  top: calc(env(safe-area-inset-top) + 68px); inset-inline-end: 16px; /* top right (under the top buttons), top left in Persian */
   width: min(28vw, 150px); aspect-ratio: 3 / 4; object-fit: cover;
   border-radius: 14px; background: #111; box-shadow: 0 10px 30px -8px rgb(0 0 0 / .7);
 }
@@ -174,8 +182,14 @@ button.settings-row:hover { background: var(--surface-2); }
 .camera-off { display: none; }
 .call.peer-camera-off .camera-off { display: inline-flex; align-items: center; gap: 6px; margin-top: 10px; padding: 4px 12px; border-radius: 99px; background: rgb(255 255 255 / .12); font-size: 14px; }
 .camera-off svg { width: 15px; height: 15px; }
-.call-info, .call-controls { transition: opacity .2s, visibility .2s; }
-.call.remote-video.bare .call-info, .call.remote-video.bare .call-controls { opacity: 0; visibility: hidden; }
+.call-info, .call-controls, .call-top { transition: opacity .2s, visibility .2s; }
+.call.remote-video.bare .call-info, .call.remote-video.bare .call-controls, .call.remote-video.bare .call-top { opacity: 0; visibility: hidden; }
+
+/* Adding someone and sharing the screen: small buttons at the top, as in WhatsApp. */
+.call-top { position: absolute; z-index: 4; top: calc(env(safe-area-inset-top) + 12px); inset-inline-end: 12px; display: flex; gap: 10px; }
+.round.small { width: 44px; height: 44px; }
+.round.small svg { width: 20px; height: 20px; }
+.pip .call-top { display: none; }
 
 .call-controls {
   position: absolute; z-index: 3; left: 0; right: 0; bottom: 0;
@@ -183,6 +197,8 @@ button.settings-row:hover { background: var(--surface-2); }
   padding: 32px 16px calc(env(safe-area-inset-bottom) + 32px);
   background: linear-gradient(transparent, rgb(0 0 0 / .6));
 }
+/* Five buttons fit a narrow phone: they shrink rather than overflow. */
+.call-controls .round { flex: 0 1 62px; width: auto; height: auto; aspect-ratio: 1; min-width: 44px; }
 
 /* ---------- toast ---------- */
 
@@ -229,12 +245,55 @@ button.settings-row:hover { background: var(--surface-2); }
 }
 .call.group::before { opacity: 0; }
 .call.group #call-avatar, .call.group .camera-off { display: none; }
-.call.group .call-info { top: 0; padding: calc(env(safe-area-inset-top) + 18px) 20px 12px; text-align: center; background: linear-gradient(rgb(0 0 0 / .55), transparent); }
+.call.group .call-info { top: 0; padding: calc(env(safe-area-inset-top) + 18px) 116px 12px; text-align: center; background: linear-gradient(rgb(0 0 0 / .55), transparent); }
 .call.group .call-info h2 { font-size: 18px; margin: 0; }
-.call.group.bare .call-info, .call.group.bare .call-controls { opacity: 0; visibility: hidden; }
+.call.group.bare .call-info, .call.group.bare .call-controls, .call.group.bare .call-top { opacity: 0; visibility: hidden; }
+/* A shared screen: whole (not cropped), as large as it gets; the people in a row under it. */
+.call.has-screen .grid { grid-template-columns: repeat(var(--others, 1), minmax(0, 1fr)); grid-template-rows: minmax(0, 1fr); grid-auto-rows: 96px; }
+.tile.screen { order: -1; grid-column: 1 / -1; }
+.tile.screen video { object-fit: contain; background: #000; }
+/* Helping: taps on it go to the other phone; Android's Back, Home and Recent apps on top. */
+.call.has-screen .tile:not(.screen) .tile-avatar { width: auto; height: min(64px, 70%); font-size: 26px; }
+.tile.screen.control video { touch-action: none; cursor: pointer; }
+.tile-nav { position: absolute; inset-inline-end: 8px; bottom: 6px; display: flex; gap: 6px; }
+.tile-nav .icon-btn { width: 40px; height: 40px; border-radius: 50%; background: rgb(0 0 0 / .55); color: #fff; }
+
+/* Call waiting: someone else calls. */
+.waiting {
+  position: absolute; z-index: 5; left: 50%; translate: -50% 0; top: calc(env(safe-area-inset-top) + 68px);
+  display: flex; align-items: center; gap: 10px; width: min(420px, calc(100% - 24px)); padding: 8px 8px 8px 12px;
+  border-radius: 18px; background: rgb(20 22 31 / .92); box-shadow: 0 10px 30px -8px rgb(0 0 0 / .7);
+}
+.waiting p { flex: 1; min-width: 0; margin: 0; color: #fff; font-weight: 600; overflow-wrap: anywhere; }
+.pip .waiting { display: none; }
+.call:not(.remote-video):not(.group):has(#waiting:not([hidden])) .call-info { top: calc(16vh + 64px); }
+
+/* Weak connection, low battery, on either side. */
+.call-alerts { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; margin-top: 8px !important; }
+.call.remote-video .call-alerts { justify-content: flex-start; }
+.call-alerts[hidden] { display: none; }
+.call-alerts .alert { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 99px; background: rgb(255 170 40 / .22); color: #ffd79a; font-size: 13px; text-shadow: none; }
+.call-alerts svg { width: 15px; height: 15px; }
 @media (prefers-reduced-motion: reduce) { .tile.ringing .tile-avatar { animation: none; } }
 
-/* Picking someone to add. */
+/* A contact: the row opens their card. */
+.row-open { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; padding: 0; border: 0; border-radius: 12px; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.contact-card { text-align: center; }
+.contact-card .dialog-form { align-items: center; gap: 6px; position: relative; }
+.card-close { position: absolute; inset-inline-end: -10px; top: -10px; }
+.avatar.profile { width: 168px; height: 168px; font-size: 64px; margin: 6px auto 10px; }
+.contact-card h2 { overflow-wrap: anywhere; }
+.contact-card p { margin: 0; }
+#contact-presence.online { color: var(--ok); }
+.card-actions { display: flex; gap: 10px; justify-content: center; margin-top: 14px; width: 100%; }
+.card-actions .btn { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+.danger-text { color: var(--danger-text) !important; }
+
+/* Picking someone to add, or where the sound goes. */
+.pick[aria-checked=true] { color: var(--accent); }
+.pick .route { display: flex; align-items: center; gap: 14px; padding: 14px 12px; font-size: 16px; }
+.pick .route svg { width: 22px; height: 22px; flex: none; }
+.pick .route bdi { flex: 1; }
 .picks { margin: 0; padding: 0; max-height: 50vh; overflow-y: auto; }
 .pick { width: 100%; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; border-radius: 12px; }
 .pick:hover, .pick:focus-visible { background: var(--surface-2); }

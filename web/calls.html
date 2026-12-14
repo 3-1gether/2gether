@@ -48,14 +48,9 @@
   </div>
 
   <section id="contacts-panel" role="tabpanel" aria-labelledby="tab-contacts">
-    <form id="add-form" class="add-row" autocomplete="off">
-      <label for="add-username" class="sr-only">Add a contact by username</label>
-      <input id="add-username" placeholder="Add a contact by username" autocapitalize="none" spellcheck="false" aria-describedby="add-error">
-      <button type="submit" class="btn primary"><svg data-icon="user-plus"></svg><span>Add</span></button>
-    </form>
-    <p id="add-error" class="error add-error" role="alert"></p>
     <ul id="contacts" class="list" aria-label="Contacts"></ul>
     <p id="contacts-empty" class="empty muted" hidden>No contacts yet. Add someone by their exact username.</p>
+    <button id="add-open" class="fab" type="button" aria-haspopup="dialog" aria-label="Add a contact" title="Add a contact"><svg data-icon="user-plus"></svg></button>
   </section>
 
   <section id="history-panel" role="tabpanel" aria-labelledby="tab-history" hidden>
@@ -123,19 +118,30 @@
   <video id="remote-video" autoplay playsinline></video>
   <div id="grid" class="grid" aria-label="People in the call"></div>
   <video id="local-video" autoplay playsinline muted aria-label="Your camera"></video>
+  <div class="call-top">
+    <button id="share-screen" class="round small" type="button" aria-pressed="false" aria-label="Ask for help" title="Ask for help" hidden><svg data-icon="life-buoy"></svg></button>
+    <button id="add-person" class="round small" type="button" aria-label="Add someone to the call" hidden><svg data-icon="user-plus"></svg></button>
+  </div>
   <div class="call-info">
     <div id="call-avatar" class="avatar huge" aria-hidden="true"></div>
     <h2 id="call-name"></h2>
     <p id="call-status" aria-live="polite"></p>
     <button id="call-timer" class="timer" type="button" aria-expanded="false" aria-controls="call-details" hidden></button>
+    <p id="call-alerts" class="call-alerts" role="status" hidden></p>
     <div id="call-details" class="call-details" aria-label="Call details" hidden></div>
     <p id="call-camera-off" class="camera-off"><svg data-icon="video-off"></svg><span>Camera off</span></p>
   </div>
+  <div id="waiting" class="waiting" role="alertdialog" aria-labelledby="waiting-text" hidden>
+    <span id="waiting-avatar" class="avatar small" aria-hidden="true"></span>
+    <p id="waiting-text"></p>
+    <button id="waiting-decline" class="round small danger" type="button" aria-label="Decline"><svg data-icon="phone-off"></svg></button>
+    <button id="waiting-answer" class="round small ok" type="button" aria-label="End this call and answer"><svg data-icon="phone"></svg></button>
+  </div>
   <div class="call-controls">
+    <button id="audio-route" class="round" type="button" aria-pressed="false" aria-label="Speaker" hidden><svg data-icon="volume-2"></svg></button>
     <button id="mute" class="round" type="button" aria-pressed="false" aria-label="Mute microphone"><svg data-icon="mic"></svg></button>
     <button id="camera" class="round" type="button" aria-pressed="false" aria-label="Turn camera off"><svg data-icon="video"></svg></button>
     <button id="flip" class="round" type="button" aria-label="Switch between front and back camera"><svg data-icon="switch-camera"></svg></button>
-    <button id="add-person" class="round" type="button" aria-label="Add someone to the call" hidden><svg data-icon="user-plus"></svg></button>
     <button id="hangup" class="round danger" type="button" aria-label="End call"><svg data-icon="phone-off"></svg></button>
   </div>
 </section>
@@ -170,6 +176,56 @@
     <h2 id="add-person-title">Add someone to the call</h2>
     <ul id="add-person-list" class="list picks"></ul>
     <p id="add-person-empty" class="muted" hidden>None of your contacts can be added.</p>
+    <div class="dialog-actions"><button class="btn ghost" value="cancel">Cancel</button></div>
+  </form>
+</dialog>
+
+<dialog id="add-dialog" class="dialog" aria-labelledby="add-title">
+  <form id="add-form" class="dialog-form" autocomplete="off">
+    <h2 id="add-title">Add a contact</h2>
+    <div class="field">
+      <label for="add-username">Username</label>
+      <input id="add-username" autocapitalize="none" spellcheck="false" aria-describedby="add-hint add-error">
+      <span id="add-hint" class="hint muted">Their exact username.</span>
+    </div>
+    <p id="add-error" class="error" role="alert"></p>
+    <div class="dialog-actions">
+      <button type="button" class="btn ghost" id="add-cancel">Cancel</button>
+      <button type="submit" class="btn primary">Add</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="contact-dialog" class="dialog contact-card" aria-labelledby="contact-name" aria-describedby="contact-presence">
+  <form method="dialog" class="dialog-form">
+    <button class="icon-btn subtle card-close" value="cancel" aria-label="Close" title="Close"><svg data-icon="x"></svg></button>
+    <div id="contact-photo" class="avatar profile" aria-hidden="true"></div>
+    <h2 id="contact-name"></h2>
+    <p id="contact-username" class="muted"></p>
+    <p id="contact-presence" class="muted"></p>
+    <div class="card-actions">
+      <button id="contact-voice" type="button" class="btn"><svg data-icon="phone"></svg><span>Voice call</span></button>
+      <button id="contact-video" type="button" class="btn primary"><svg data-icon="video"></svg><span>Video call</span></button>
+    </div>
+    <button id="contact-remove" type="button" class="btn ghost danger-text">Remove from contacts</button>
+  </form>
+</dialog>
+
+<dialog id="update-dialog" class="dialog" aria-labelledby="update-title" aria-describedby="update-text">
+  <form method="dialog" class="dialog-form">
+    <h2 id="update-title">Update 2gether</h2>
+    <p id="update-text"></p>
+    <div class="dialog-actions">
+      <button class="btn ghost" value="cancel">Later</button>
+      <button id="update-download" class="btn primary" value="ok">Download</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="audio-dialog" class="dialog" aria-labelledby="audio-title">
+  <form method="dialog" class="dialog-form">
+    <h2 id="audio-title">Audio output</h2>
+    <ul id="audio-list" class="list picks"></ul>
     <div class="dialog-actions"><button class="btn ghost" value="cancel">Cancel</button></div>
   </form>
 </dialog>

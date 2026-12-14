@@ -1,6 +1,7 @@
 // Browser end-to-end test for the back office (web/admin/, docs/calls-api.md "Back office"):
 // browser only, administrators only; accounts (add with an invite link, rename, roles, new
-// sign-in link, delete) and the calls going on with their quality.  Also: the site has no
+// sign-in link, delete; phones and their app's version), the Android app on offer, the calls
+// going on with their quality, and past calls with theirs.  Also: the site has no
 // start page or meeting, admin or stats pages any more.  Headless Chromium over CDP with a
 // fake camera, no npm dependencies (Node >= 22).
 //
@@ -10,16 +11,17 @@
 //
 // Run:  BASE_URL=http://127.0.0.1:8580 node tests/backoffice-e2e.mjs
 // Env:  BASE_URL (required), ADMIN_USER=admin, ADMIN_PASS=adminpw, CHROMIUM=/usr/bin/chromium,
-//       SCREENSHOTS=<dir> to save screenshots.
+//       SCREENSHOTS=<dir> to save screenshots, DATA_DIR=D/data to also offer an Android app.
 
 import { spawn } from 'node:child_process';
-import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const BASE = (process.env.BASE_URL || '').replace(/\/$/, '');
 if (!BASE) { console.error('Set BASE_URL, e.g. BASE_URL=http://127.0.0.1:8580'); process.exit(2); }
 const SHOTS = process.env.SCREENSHOTS || '';
+const DATA = process.env.DATA_DIR || '';
 const RUN = Math.random().toString(36).slice(2, 7);
 const [BOSS, PAT, KIM, NEWBIE] = ['boss', 'pat', 'kim', 'new'].map((n) => `${n}-${RUN}`);
 const PASSWORD = 'correct horse';
@@ -166,7 +168,7 @@ async function step(name, f) {
 let exitCode = 0;
 try {
   const boss = await tab('boss');
-  let newbieSession;
+  let newbieSession, patSession;
 
   await step('the site is the calls app: no start page, meeting, admin or stats pages', async () => {
     const root = await fetch(`${BASE}/`, { redirect: 'manual' });
@@ -186,7 +188,7 @@ try {
 
   await step('a calling account that is not an administrator is turned away', async () => {
     await account(BOSS, true);
-    await account(PAT);
+    patSession = await account(PAT);
     await account(KIM);
     await boss.goto(OFFICE);
     await boss.waitFor(visible('#auth-form'), 'sign-in form');
@@ -210,6 +212,23 @@ try {
     await boss.goto(OFFICE);
     await boss.waitFor(`${visible('#office')} && !!${row(PAT)}`, 'still signed in after a reload');
     await boss.shot('office');
+  });
+
+  await step('phones: their app and version, outdated if older than the app on offer', async () => {
+    const push = (version) => call('POST', 'push', { token: `pat-phone-${RUN}`, platform: 'android', version }, `Bearer ${patSession}`);
+    if ((await push('1.3 (4)')).status !== 204) throw new Error('push registration refused');
+    await boss.waitFor(`${rowText(PAT)}.includes('Android 1.3 (4)') && !${rowText(PAT)}.includes('outdated') && !${visible('#app-offer')}`, "pat's phone", 12000);
+    if (!DATA) return console.log('     (no DATA_DIR: no app on offer)');
+    mkdirSync(join(DATA, 'app'), { recursive: true });
+    writeFileSync(join(DATA, 'app', 'android.apk'), Buffer.alloc(2_500_000, 7));
+    writeFileSync(join(DATA, 'app', 'android.json'), JSON.stringify({ versionCode: 5, versionName: '1.4' }));
+    await boss.waitFor(`${text('#app-offer')} === 'Android app on offer: 1.4 (5), 2.5 MB' && ${rowText(PAT)}.includes('Android 1.3 (4), outdated')`, 'outdated', 12000);
+    await boss.shot('outdated');
+    const apk = await fetch(`${API}app/android.apk`);
+    const disposition = apk.headers.get('content-disposition'), size = (await apk.arrayBuffer()).byteLength;
+    if (apk.status !== 200 || disposition !== 'attachment; filename="2gether-1.4.apk"' || size !== 2_500_000) throw new Error(`APK: ${apk.status} ${disposition} ${size}`);
+    await push('1.4 (5)');
+    await boss.waitFor(`${rowText(PAT)}.includes('Android 1.4 (5)') && !${rowText(PAT)}.includes('outdated')`, 'up to date', 12000);
   });
 
   await step('add an account: an invite link that works once', async () => {
@@ -272,15 +291,25 @@ try {
     await p.ev(`${contactRow(KIM)}.querySelector('.call-video').click(); true`);
     await k.waitFor(visible('#incoming'), 'kim rings');
     await k.click('#accept-video');
+    const accepted = Date.now();
     await boss.waitFor(`(() => { const r = document.querySelector('#live .live-call');
       return !!r && r.querySelector('.row-title').textContent === ${JSON.stringify(`${PAT} → ${KIM}`)}
         && /^Video call · \\d\\d:\\d\\d$/.test(r.querySelector('.row-sub').textContent)
         && [...r.querySelectorAll('.quality')].filter((q) => /sends (\\d+ kbit|[\\d.]+ Mbit)\\/s, [^·]* ms \\(AV1, Opus \\+ RED\\)/.test(q.textContent)).length === 2; })()`, 'the call with both sides flowing, and its codecs', 30000);
     if (await boss.ev(visible('#live-empty'))) throw new Error('"no calls" shown during a call');
     await boss.shot('calls-now');
+    await sleep(accepted + 6000 - Date.now()); // the server samples a call's quality every 5 s
     await p.click('#hangup');
     await boss.waitFor(`!document.querySelector('#live .live-call') && ${visible('#live-empty')}`, 'call over', 12000);
     await boss.waitFor(`${rowText(PAT)}.includes('last call')`, 'last call shown');
+    // Then a past call, with how each side's connection went (the server's round trips included).
+    await boss.waitFor(`(() => { const r = document.querySelector('#past tbody tr');
+      const cells = r ? [...r.cells].map((c) => c.textContent) : [];
+      return ${visible('#past')} && !${visible('#past-empty')} && cells[1] === ${JSON.stringify(`${PAT} → ${KIM}`)}
+        && cells[2] === 'Video' && cells[3] === 'Completed' && /^\\d\\d:\\d\\d$/.test(cells[4])
+        && [...r.cells[5].querySelectorAll('.quality')].filter((q) => /^(pat|kim)-\\w+: [\\d.]+% lost \\(worst [\\d.]+%\\), RTT \\d+ ms, .*sends .+, gets .+ \\(AV1, Opus \\+ RED\\)/.test(q.textContent)).length === 2; })()`,
+      "the past call, with both sides' quality", 12000);
+    await boss.shot('past-calls');
   });
 
   await step('delete an account: confirmed, then gone', async () => {

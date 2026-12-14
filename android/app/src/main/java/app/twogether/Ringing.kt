@@ -62,7 +62,13 @@ object Push {
     /** Blocking. Also called when FCM rotates the token. */
     fun sendToken(context: Context, token: String) {
         val account = account(context) ?: return
-        if (account.addPushToken(token) in 200..299) prefs(context).edit().putString(KEY_TOKEN, token).apply()
+        if (account.addPushToken(token, appVersion(context)) in 200..299) prefs(context).edit().putString(KEY_TOKEN, token).apply()
+    }
+
+    /** "1.1 (2)": the version name and code, as the back office shows them. */
+    fun appVersion(context: Context): String {
+        val info = context.packageManager.getPackageInfo(context.packageName, 0)
+        return "${info.versionName} (${info.longVersionCode})"
     }
 
     /** Blocking, so the server forgets the token before the page signs the session out. */
@@ -82,9 +88,17 @@ class CallMessagingService : FirebaseMessagingService() {
                 val account = Push.account(this) ?: return
                 if (!sameOrigin(push.server, account.server)) return
                 if (isCallsPage(MainActivity.resumedUrl, account.server)) return // the page rings itself
+                if (MainActivity.callActive) return // the call's page shows it: call waiting
                 Ringer.ring(this, push, account.server, Avatars.get(this, account, push.from, push.avatar))
             }
-            is Cancelled -> Ringer.stop(this, push.id)
+            is Cancelled -> {
+                Ringer.stop(this, push.id)
+                val call = push.missed ?: return
+                val account = Push.account(this) ?: return
+                if (!sameOrigin(call.server, account.server)) return
+                if (isCallsPage(MainActivity.resumedUrl, account.server)) return // the page shows it
+                Missed.notify(this, call, account.server, Avatars.get(this, account, call.from, call.avatar))
+            }
             null -> {}
         }
     }
@@ -216,6 +230,44 @@ object Ringer {
 
     fun declineIntent(context: Context, id: String) =
         Intent(context, DeclineReceiver::class.java).putExtra(EXTRA_ID, id)
+}
+
+/** "Missed voice call" from someone, with "Call back", as phones show for their own calls. */
+object Missed {
+    const val EXTRA_ID = "missed"
+    private const val CHANNEL = "missed"
+    private const val NOTIFICATION_ID = 3
+
+    fun notify(context: Context, call: Incoming, server: String, picture: File? = null) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
+            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
+        ) return
+        val manager = context.getSystemService(NotificationManager::class.java)
+        manager.createNotificationChannel(
+            NotificationChannel(CHANNEL, context.getString(R.string.missed_channel), NotificationManager.IMPORTANCE_DEFAULT)
+        )
+        val code = call.id.hashCode()
+        val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
+        val app = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(EXTRA_ID, call.id)
+        val open = PendingIntent.getActivity(context, code, app, flags)
+        val back = PendingIntent.getActivity(context, code, Intent(app).setData(Uri.parse(callUrl(server, call.from, call.video))), flags)
+        val notification = NotificationCompat.Builder(context, CHANNEL)
+            .setSmallIcon(R.drawable.ic_call)
+            .setContentTitle(context.getString(if (call.video) R.string.missed_video else R.string.missed_voice))
+            // The username stays visible: anyone can pick any name.
+            .setContentText(if (call.name.isEmpty()) call.from else "${call.name} (${call.from})")
+            .apply { picture?.let(Avatars::decode)?.let(::setLargeIcon) }
+            .setCategory(NotificationCompat.CATEGORY_MISSED_CALL)
+            .setContentIntent(open)
+            .setAutoCancel(true)
+            .addAction(R.drawable.ic_call, context.getString(R.string.call_back), back)
+            .build()
+        manager.notify(call.id, NOTIFICATION_ID, notification)
+    }
+
+    /** Called back or opened from the notification: it goes, as auto-cancel does only for a tap on it. */
+    fun cancel(context: Context, id: String) =
+        context.getSystemService(NotificationManager::class.java).cancel(id, NOTIFICATION_ID)
 }
 
 /** Decline without opening the app. */

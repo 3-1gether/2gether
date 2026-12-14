@@ -169,9 +169,7 @@ async fn deliver(job: Job, jwt: &str, topic: &str, over: Option<&str>) -> (Vec<(
             },
         };
         let mut data = job.data.clone();
-        if data["type"] == "incoming" {
-            data["server"] = json!(server);
-        }
+        data["server"] = json!(server);
         let req = http::Request::post(format!("{base}/3/device/{token}"))
             .header("authorization", format!("bearer {jwt}"))
             .header("apns-push-type", "voip")
@@ -280,27 +278,30 @@ mod tests {
     fn voip_pushes_and_dead_tokens() {
         let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
         rt.block_on(async {
-            // Apple's server, over HTTP/2 without TLS: every token but "gone" is accepted.
+            // Apple's server, over HTTP/2 without TLS (a connection per batch): every token but
+            // "gone" is accepted.
             let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
             let base = format!("http://{}", listener.local_addr().unwrap());
             let apple = tokio::spawn(async move {
-                let (socket, _) = listener.accept().await.unwrap();
-                let mut conn = h2::server::handshake(socket).await.unwrap();
                 let mut seen = Vec::new();
-                while let Some(r) = conn.accept().await {
-                    let (req, mut respond) = r.unwrap();
-                    let (head, mut body) = req.into_parts();
-                    let mut data = Vec::new();
-                    while let Some(c) = body.data().await {
-                        data.extend_from_slice(&c.unwrap());
+                for _ in 0..2 {
+                    let (socket, _) = listener.accept().await.unwrap();
+                    let mut conn = h2::server::handshake(socket).await.unwrap();
+                    while let Some(r) = conn.accept().await {
+                        let (req, mut respond) = r.unwrap();
+                        let (head, mut body) = req.into_parts();
+                        let mut data = Vec::new();
+                        while let Some(c) = body.data().await {
+                            data.extend_from_slice(&c.unwrap());
+                        }
+                        let gone = head.uri.path().ends_with("/gone");
+                        let res = http::Response::builder().status(if gone { 410 } else { 200 }).body(()).unwrap();
+                        let mut s = respond.send_response(res, !gone).unwrap();
+                        if gone {
+                            s.send_data(Bytes::from(r#"{"reason":"Unregistered"}"#), true).unwrap();
+                        }
+                        seen.push((head, serde_json::from_slice::<Value>(&data).unwrap()));
                     }
-                    let gone = head.uri.path().ends_with("/gone");
-                    let res = http::Response::builder().status(if gone { 410 } else { 200 }).body(()).unwrap();
-                    let mut s = respond.send_response(res, !gone).unwrap();
-                    if gone {
-                        s.send_data(Bytes::from(r#"{"reason":"Unregistered"}"#), true).unwrap();
-                    }
-                    seen.push((head, serde_json::from_slice::<Value>(&data).unwrap()));
                 }
                 seen
             });
@@ -318,9 +319,15 @@ mod tests {
             let (dead, refused) = deliver(job, "the-jwt", "app.twogether.voip", Some(&base)).await;
             assert_eq!(dead, [("bob".to_owned(), "gone".to_owned())]);
             assert!(!refused);
+            // Every push type says which server it's from.
+            let job = Job { targets: vec![target("bob", "ab12", "ios")], data: json!({"type": "cancelled", "id": "c1"}), ttl: None };
+            deliver(job, "the-jwt", "app.twogether.voip", Some(&base)).await;
 
             let seen = apple.await.unwrap();
-            assert_eq!(seen.len(), 2, "one connection for both");
+            assert_eq!(seen.len(), 3, "one connection for both of the first batch");
+            let (head, body) = &seen[2];
+            assert_eq!(head.headers["apns-expiration"], "0", "now or never");
+            assert_eq!(body, &json!({"type": "cancelled", "id": "c1", "server": "https://calls.example:8443"}));
             let (head, body) = &seen[0];
             assert_eq!(head.method, "POST");
             assert_eq!(head.uri.path(), "/3/device/ab12");

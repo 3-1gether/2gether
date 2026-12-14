@@ -941,8 +941,14 @@ impl Session {
     async fn handle_action(&mut self, a: Action) -> Result<(), End> {
         match a {
             Action::Stats(reply) => {
-                let up: Vec<Value> = self.up.values().map(|u| crate::stats::up(u)).collect();
-                let down: Vec<Value> = self.down.values().map(crate::stats::down).collect();
+                let mut up = vec![];
+                for u in self.up.values() {
+                    up.push(crate::stats::up(u).await);
+                }
+                let mut down = vec![];
+                for d in self.down.values() {
+                    down.push(crate::stats::down(d).await);
+                }
                 let mut v = json!({ "id": self.client.id });
                 if !up.is_empty() {
                     v["up"] = up.into();

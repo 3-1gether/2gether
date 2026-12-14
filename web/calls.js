@@ -41,6 +41,15 @@ const ICONS = {
     image: '<rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>',
     pencil: '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>',
     x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
+    check: '<path d="M20 6 9 17l-5-5"/>',
+    'volume-2': '<path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/>',
+    bluetooth: '<path d="m7 7 10 10-5 5V2l5 5L7 17"/>',
+    headphones: '<path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3"/>',
+    'life-buoy': '<circle cx="12" cy="12" r="10"/><path d="m4.93 4.93 4.24 4.24"/><path d="m14.83 9.17 4.24-4.24"/><path d="m14.83 14.83 4.24 4.24"/><path d="m9.17 14.83-4.24 4.24"/><circle cx="12" cy="12" r="4"/>',
+    circle: '<circle cx="12" cy="12" r="9"/>',
+    square: '<rect width="16" height="16" x="4" y="4" rx="2"/>',
+    'battery-low': '<rect width="16" height="10" x="2" y="7" rx="2" ry="2"/><path d="M22 11v2"/><path d="M6 11v2"/>',
+    signal: '<path d="M2 20h.01"/><path d="M7 20v-4"/><path d="M12 20v-8"/>',
 };
 
 function setIcon(svg, name) {
@@ -682,20 +691,27 @@ function renderContacts() {
         let label = shown(c.name, c.username);
         let li = el('li', 'row');
         li.dataset.username = c.username;
-        let main = el('div', 'row-main');
+        let main = el('span', 'row-main');
         let sub = el('span', 'row-sub' + (c.online ? ' online' : ''));
         sub.append(el('span', '', presenceText(c)));
         main.append(rowTitle(c.name, c.username), sub);
-        let remove = iconButton('x', t('Remove {name} from contacts', {name: label}), () => removeContact(c.username, label));
-        remove.classList.add('subtle', 'remove');
+        // The person: their card, to call or remove them.
+        let open = el('button', 'row-open');
+        open.type = 'button';
+        open.setAttribute('aria-haspopup', 'dialog');
+        open.append(avatar(label, c.username, c.avatar, c.online), main);
+        open.onclick = () => showContact(c.username);
         let voice = iconButton('phone', t('Voice call {name}', {name: label}), () => startCall(c.username, false, c));
         voice.classList.add('call-voice');
         let video = iconButton('video', t('Video call {name}', {name: label}), () => startCall(c.username, true, c));
         video.classList.add('call-video');
-        li.append(avatar(label, c.username, c.avatar, c.online), main, voice, video, remove);
+        li.append(open, voice, video);
         ul.append(li);
     }
     $('contacts-empty').hidden = contacts.length > 0;
+    let card = $('contact-dialog');
+    if(card.open)
+        fillContact(card.dataset.username);
     if(focused)
         [...ul.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === focused)?.focus();
 }
@@ -760,6 +776,15 @@ async function addContact(username) {
     await refreshContacts();
 }
 
+// The round button at the bottom: a contact by their exact username.
+$('add-open').onclick = () => {
+    $('add-username').value = '';
+    $('add-error').textContent = '';
+    $('add-dialog').showModal();
+    $('add-username').focus();
+};
+$('add-cancel').onclick = () => $('add-dialog').close();
+
 $('add-form').onsubmit = async e => {
     e.preventDefault();
     let username = $('add-username').value.trim();
@@ -768,7 +793,7 @@ $('add-form').onsubmit = async e => {
     $('add-error').textContent = '';
     try {
         await addContact(username);
-        $('add-username').value = '';
+        $('add-dialog').close();
         announce(t('{name} added to your contacts.', {name: username}));
     } catch(err) {
         $('add-error').textContent = err.status === 404 ?
@@ -790,6 +815,46 @@ function confirmDialog(title, text, ok) {
 }
 
 $('confirm-cancel').onclick = () => $('confirm-dialog').close('cancel');
+
+/** A contact's card: a large picture, name, presence; call them or remove them. */
+function showContact(username) {
+    if(fillContact(username))
+        $('contact-dialog').showModal();
+}
+
+/** Also while open, when their name, picture or presence changes; closes once they're gone. */
+function fillContact(username) {
+    let c = contacts.find(x => x.username === username), card = $('contact-dialog');
+    if(!c) {
+        card.close();
+        return false;
+    }
+    let label = shown(c.name, c.username);
+    card.dataset.username = c.username;
+    let photo = $('contact-photo');
+    if(photo.dataset.for !== `${label}:${c.avatar}`) {
+        photo.dataset.for = `${label}:${c.avatar}`;
+        setAvatar(photo, label, c.username, c.avatar);
+    }
+    $('contact-name').textContent = label;
+    $('contact-username').textContent = c.username;
+    $('contact-username').hidden = !c.name;
+    $('contact-presence').textContent = presenceText(c);
+    $('contact-presence').classList.toggle('online', !!c.online);
+    $('contact-voice').onclick = () => {
+        card.close();
+        startCall(c.username, false, c);
+    };
+    $('contact-video').onclick = () => {
+        card.close();
+        startCall(c.username, true, c);
+    };
+    $('contact-remove').onclick = () => {
+        card.close();
+        removeContact(c.username, label);
+    };
+    return true;
+}
 
 async function removeContact(username, label) {
     let ok = await confirmDialog(t('Remove {name}?', {name: label}),
@@ -971,12 +1036,15 @@ function tone(kind) {
         if(kind === 'ring') {
             for(let i = 0; i < 6; i++)
                 beep([i % 2 ? 784 : 659], t + i * 0.18, 0.16, 0.22);
+        } else if(kind === 'waiting') {
+            beep([440], t, 0.2, 0.08);
+            beep([440], t + 0.4, 0.2, 0.08);
         } else {
             beep([440, 480], t, 1.6, 0.06);
         }
     };
     play();
-    toneTimer = setInterval(play, kind === 'ring' ? 2600 : 4000);
+    toneTimer = setInterval(play, kind === 'ring' ? 2600 : kind === 'waiting' ? 3000 : 4000);
     if(kind === 'ring' && navigator.vibrate) {
         try {
             navigator.vibrate([700, 500, 700, 500, 700, 500, 700, 500, 700]);
@@ -1037,7 +1105,9 @@ function gotIncoming(call) {
     if(incoming.has(call.id) || (current && current.id === call.id))
         return;
     incoming.set(call.id, call);
-    if(!current && !shownIncoming)
+    if(current)
+        showWaiting();
+    else if(!shownIncoming)
         showIncoming(call);
 }
 
@@ -1077,6 +1147,8 @@ function showIncoming(call) {
 
 function dismissIncoming(id) {
     incoming.delete(id);
+    if(current)
+        showWaiting();
     if(shownIncoming !== id)
         return;
     shownIncoming = null;
@@ -1102,16 +1174,23 @@ $('decline').onclick = () => {
 $('accept-voice').onclick = () => incoming.get(shownIncoming) && accept(incoming.get(shownIncoming), false);
 $('accept-video').onclick = () => incoming.get(shownIncoming) && accept(incoming.get(shownIncoming), true);
 
-/* ---------- deep links: #accept=<id>, #decline=<id> ---------- */
+/* ---------- deep links: #accept=<id>, #decline=<id>, #call=<username>[&video=1] ---------- */
 
 let pendingLink = null;
 
 function readLink() {
-    let m = location.hash.match(/^#(accept|decline)=([A-Za-z0-9_-]+)$/);
+    // #call= is "Call back" on the apps' missed-call notifications.
+    let m = location.hash.match(/^#(accept|decline)=([A-Za-z0-9_-]+)$/) || location.hash.match(/^#(call)=([^&]+)(?:&video=([01]))?$/);
     if(!m)
         return;
     history.replaceState(null, '', location.pathname + location.search);
-    pendingLink = {action: m[1], id: m[2]};
+    let id;
+    try {
+        id = decodeURIComponent(m[2]);
+    } catch(e) {
+        return;
+    }
+    pendingLink = {action: m[1], id, video: m[3] === '1'};
 }
 /* ---------- invite links: #u=<username> ---------- */
 
@@ -1162,6 +1241,10 @@ async function runPendingLink() {
     pendingLink = null;
     if(!link)
         return;
+    if(link.action === 'call') {
+        startCall(link.id, link.video, contacts.find(x => x.username === link.id) || {});
+        return;
+    }
     if(link.action === 'decline') {
         dismissIncoming(link.id);
         try {
@@ -1258,6 +1341,11 @@ function updateControls() {
     $('camera').hidden = !video;
     $('flip').hidden = !video || cameraOff;
     $('add-person').hidden = c.state !== 'active' || !c.id;
+    let share = $('share-screen');
+    share.hidden = c.state !== 'active' || !canShareScreen();
+    share.setAttribute('aria-pressed', !!c.screen);
+    share.setAttribute('aria-label', t(c.screen ? 'Stop sharing your screen' : 'Ask for help'));
+    updateAudioButton();
     $('camera').setAttribute('aria-pressed', cameraOff);
     $('camera').setAttribute('aria-label', t(cameraOff ? 'Turn camera on' : 'Turn camera off'));
     setIcon($('camera').querySelector('svg'), cameraOff ? 'video-off' : 'video');
@@ -1309,6 +1397,7 @@ async function getMedia(c) {
         return false;
     }
     localStream = stream;
+    native('audioRoutes'); // the app answers with nativeAudio()
     motion(stream.getVideoTracks()[0]);
     c.facing = 'user';
     $('local-video').srcObject = stream;
@@ -1407,23 +1496,38 @@ function joinCall() {
             hangup(t("Couldn't join the call: {error}", {error: message || error}));
         } else if(kind === 'join') {
             publish(conn);
-            conn.request({'': c.video ? ['audio', 'video'] : ['audio']});
+            publishScreen(conn);
+            conn.request({'': c.video ? ['audio', 'video'] : ['audio'], screenshare: ['video']});
             sendCamera(conn);
         }
     };
     conn.onusermessage = (id, dest, username, time, privileged, kind, error, value) => {
-        if(kind === 'camera' && sc === conn && current === c) {
+        if(sc !== conn || current !== c)
+            return;
+        if(kind === 'camera') {
             (c.cameraOff ||= {})[id] = !(value && value.on);
             renderStage();
+        } else if(kind === 'help') {
+            (c.help ||= {})[id] = !!(value && value.control);
+            renderStage();
+        } else if(kind === 'control') {
+            // A helper's tap, swipe or key on our shared screen: only while we let them.
+            if(c.screen && c.screen.control && value && typeof value === 'object')
+                native('remoteInput', JSON.stringify(value));
+        } else if(kind === 'status') {
+            gotStatus(id, username, value);
         }
     };
     conn.ondownstream = s => {
-        sendCamera(conn); // they (re)joined: tell them how our camera is
+        // they (re)joined: tell them how our camera, screen, connection and battery are
+        sendCamera(conn);
+        sendHelp(conn);
+        sendStatus(conn);
         s.ondowntrack = () => gotRemote(s);
         s.onclose = replace => {
-            if(replace || current !== c || !c.remotes || c.remotes.get(s.source) !== s)
+            if(replace || current !== c || !c.remotes || c.remotes.get(s.id) !== s)
                 return;
-            c.remotes.delete(s.source);
+            c.remotes.delete(s.id);
             if(c.remotes.size === 0 && c.state === 'active' && !(c.members || []).some(m => m.state === 'ringing'))
                 setStatus(t('Reconnecting…'));
             renderStage();
@@ -1493,9 +1597,11 @@ function gotRemote(s) {
     let c = current;
     if(!c)
         return;
-    (c.remotes ||= new Map()).set(s.source, s);
+    (c.remotes ||= new Map()).set(s.id, s);
     if(c.state !== 'active') {
         c.state = 'active';
+        native('audioRoutes');
+        watchStatus(c);
         stopTone();
         startTimer();
         $('hangup').setAttribute('aria-label', t('End call'));
@@ -1514,6 +1620,7 @@ function renderStage() {
     if(!c)
         return;
     let streams = [...(c.remotes || new Map()).values()];
+    let isScreen = s => s.label === 'screenshare';
     let others = (c.members || []).filter(m => m.username !== me);
     let group = others.length > 1 || streams.length > 1;
     let cameraOff = s => !!(c.cameraOff && c.cameraOff[s.source]);
@@ -1521,6 +1628,7 @@ function renderStage() {
     let v = $('remote-video');
     if(!group) {
         clearGrid();
+        $('call').classList.remove('has-screen');
         let s = streams[0];
         let stream = s ? s.stream : null;
         if(v.srcObject !== stream) {
@@ -1537,6 +1645,7 @@ function renderStage() {
         }
         $('call-name').textContent = shown(c.name, c.peer);
         updateControls();
+        renderAlerts();
         return;
     }
     if(v.srcObject)
@@ -1565,14 +1674,22 @@ function renderStage() {
     };
     for(let s of streams) {
         let m = others.find(o => o.username === s.username) || {username: s.username, name: '', avatar: 0};
-        let [tile, label] = tileFor('s:' + s.source, m);
+        let [tile, label] = tileFor('s:' + s.id, m);
         let video = tile.querySelector('video');
         if(video.srcObject !== s.stream) {
             video.srcObject = s.stream;
             video.play().catch(() => {});
         }
-        tile.querySelector('.tile-name').textContent = label;
-        tile.classList.toggle('no-video', !c.video || s.stream.getVideoTracks().length === 0 || cameraOff(s));
+        let screen = isScreen(s);
+        let control = screen && !!(c.help && c.help[s.source]);
+        tile.querySelector('.tile-name').textContent = !screen ? label :
+            t(control ? "{name}'s screen" : "{name}'s screen (view only)", {name: label});
+        tile.classList.toggle('screen', screen);
+        tile.classList.toggle('control', control);
+        tile.dataset.source = s.source;
+        if(control && !tile.querySelector('.tile-nav'))
+            tile.append(screenNav());
+        tile.classList.toggle('no-video', s.stream.getVideoTracks().length === 0 || (!screen && (!c.video || cameraOff(s))));
         tile.classList.remove('ringing');
     }
     for(let m of others.filter(o => o.state === 'ringing')) {
@@ -1586,11 +1703,16 @@ function renderStage() {
             tile.remove();
         }
     let n = grid.children.length;
+    // A shared screen as large as it gets; the people in a row under it.
+    let screens = grid.querySelectorAll('.tile.screen').length;
+    $('call').classList.toggle('has-screen', screens > 0);
+    grid.style.setProperty('--others', Math.max(1, n - screens));
     grid.style.setProperty('--cols', n <= 2 ? 1 : 2);
     grid.style.setProperty('--cols-wide', n <= 1 ? 1 : n <= 4 ? 2 : 3);
     let names = others.filter(o => o.state === 'joined').map(o => shown(o.name, o.username));
     $('call-name').textContent = names.join(', ') || shown(c.name, c.peer);
     updateControls();
+    renderAlerts();
 }
 
 function clearGrid() {
@@ -1727,6 +1849,8 @@ function endCall(reason) {
     let c = current;
     if(!c)
         return;
+    stopScreenShare();
+    clearInterval(c.statusTimer);
     c.state = 'ended';
     current = null;
     clearTimeout(c.retry);
@@ -1741,6 +1865,10 @@ function endCall(reason) {
     $('local-video').srcObject = null;
     clearGrid();
     $('add-person-dialog').close();
+    $('audio-dialog').close();
+    audioRoutes = null;
+    $('waiting').hidden = true;
+    $('call-alerts').hidden = true;
     $('call').hidden = true;
     native('callState', 'idle', !!c.video);
     if(reason)
@@ -1769,7 +1897,10 @@ function hangup(reason) {
 $('hangup').onclick = () => hangup();
 
 // Tapping the other side's video hides the name and buttons; tapping again brings them back.
-$('remote-video').onclick = $('grid').onclick = () => $('call').classList.toggle('bare');
+$('remote-video').onclick = $('grid').onclick = e => {
+    if(!e.target.closest('.tile.screen.control'))
+        $('call').classList.toggle('bare');
+};
 
 // Adding someone: a contact who isn't in the call; it rings for them.
 $('add-person').onclick = () => {
@@ -1895,6 +2026,452 @@ $('flip').onclick = async () => {
     updateControls();
 };
 
+/* ---------- where the call's sound goes (the Android and iOS apps) ---------- */
+
+/** From the app: {routes: [{id, type: 'earpiece'|'speaker'|'wired'|'bluetooth', name}], current: id}. */
+let audioRoutes = null;
+
+const ROUTE_ICONS = {earpiece: 'phone', speaker: 'volume-2', wired: 'headphones', bluetooth: 'bluetooth'};
+
+/** Called by the app when asked (TwogetherNative.audioRoutes()) and whenever the choice or the devices change. */
+function nativeAudio(state) {
+    audioRoutes = current && state && Array.isArray(state.routes) ? state : null;
+    updateAudioButton();
+    if($('audio-dialog').open) {
+        if(audioRoutes && audioRoutes.routes.length > 2)
+            fillAudioDialog();
+        else
+            $('audio-dialog').close();
+    }
+}
+
+function routeName(r) {
+    return {earpiece: t('Phone'), speaker: t('Speaker'), wired: t('Headphones')}[r.type] || r.name || t('Bluetooth');
+}
+
+/** As in WhatsApp: a speaker on/off button; with headphones or Bluetooth too, a choice. */
+function updateAudioButton() {
+    let b = $('audio-route'), s = audioRoutes;
+    b.hidden = !current || !s || s.routes.length < 2;
+    if(b.hidden)
+        return;
+    let cur = s.routes.find(r => r.id === s.current) || s.routes[0];
+    if(s.routes.length > 2) {
+        b.removeAttribute('aria-pressed');
+        b.setAttribute('aria-haspopup', 'dialog');
+        b.setAttribute('aria-label', t('Audio output: {name}', {name: routeName(cur)}));
+        setIcon(b.querySelector('svg'), ROUTE_ICONS[cur.type] || 'volume-2');
+    } else {
+        b.removeAttribute('aria-haspopup');
+        b.setAttribute('aria-pressed', cur.type === 'speaker');
+        b.setAttribute('aria-label', t('Speaker'));
+        setIcon(b.querySelector('svg'), 'volume-2');
+    }
+}
+
+function fillAudioDialog() {
+    let ul = $('audio-list');
+    ul.textContent = '';
+    for(let r of audioRoutes.routes) {
+        let on = r.id === audioRoutes.current;
+        let b = el('button', 'pick');
+        b.type = 'button';
+        b.setAttribute('role', 'radio');
+        b.setAttribute('aria-checked', on);
+        let row = el('span', 'route');
+        row.append(icon(ROUTE_ICONS[r.type] || 'volume-2'), el('bdi', '', routeName(r)));
+        if(on)
+            row.append(icon('check'));
+        b.append(row);
+        b.onclick = () => {
+            $('audio-dialog').close();
+            native('setAudioRoute', r.id);
+        };
+        let li = el('li');
+        li.setAttribute('role', 'none');
+        li.append(b);
+        ul.append(li);
+    }
+}
+
+$('audio-route').onclick = () => {
+    let s = audioRoutes;
+    if(!s || s.routes.length < 2)
+        return;
+    if(s.routes.length === 2) {
+        native('setAudioRoute', (s.routes.find(r => r.id !== s.current) || s.routes[0]).id);
+        return;
+    }
+    fillAudioDialog();
+    $('audio-dialog').showModal();
+};
+
+/* ---------- asking for help: the Android app shares its screen, helpers control it ---------- */
+
+/** Only the Android app: browsers and iPhones can't be controlled from afar
+ *  (TwogetherNative.startScreenShare, docs/calls-api.md, App bridge). */
+function canShareScreen() {
+    let n = window.TwogetherNative;
+    return !!n && typeof n.startScreenShare === 'function';
+}
+
+$('share-screen').onclick = () => {
+    let c = current;
+    if(!c || c.state !== 'active')
+        return;
+    if(c.screen)
+        stopScreenShare();
+    else
+        native('startScreenShare'); // Android asks the user, then sends the screen: see 'twogether-screen'
+};
+
+/** Sends [stream] as the call's shared screen; [stop] cleans up its source. */
+function shareScreen(c, stream, stop) {
+    if(current !== c || c.screen) {
+        stopStream(stream);
+        if(stop)
+            stop();
+        return;
+    }
+    // Text stays sharp: when the network can't keep up, fewer frames rather than a blurred screen.
+    stream.getVideoTracks()[0].contentHint = 'detail';
+    c.screen = {stream, stop, control: false};
+    if(sc)
+        publishScreen(sc);
+    updateControls();
+    announce(t("You're sharing your screen"));
+}
+
+function publishScreen(conn) {
+    let s = current && current.screen;
+    if(!s)
+        return;
+    let up = conn.newUpStream();
+    up.label = 'screenshare';
+    up.setStream(s.stream);
+    up.onerror = e => console.warn(e);
+    for(let track of s.stream.getVideoTracks())
+        preferBestVideo(up.pc.addTransceiver(track, {direction: 'sendonly', streams: [s.stream]}));
+    s.up = up;
+}
+
+/** Tells the others whether they may control our shared screen. */
+function sendHelp(conn) {
+    let s = current && current.screen;
+    if(conn && s)
+        try {
+            conn.userMessage('help', '', {control: s.control}, true);
+        } catch(e) {
+            console.warn(e);
+        }
+}
+
+function stopScreenShare() {
+    let c = current, s = c && c.screen;
+    if(!s)
+        return;
+    c.screen = null;
+    if(s.up && s.up.sc)
+        s.up.close();
+    stopStream(s.stream);
+    if(s.stop)
+        s.stop();
+    updateControls();
+}
+
+// The Android app's screen: 'control:1' (helpers may tap: the accessibility service is on) or
+// 'control:0', then JPEG frames (base64) over a message port, drawn on a canvas whose stream is
+// sent; 'end' when the user stops sharing from Android's own controls.
+window.addEventListener('message', e => {
+    if(e.data !== 'twogether-screen' || !e.ports || !e.ports[0])
+        return;
+    let port = e.ports[0], c = current;
+    if(!c || c.state !== 'active' || c.screen) {
+        port.close();
+        native('stopScreenShare');
+        return;
+    }
+    let canvas = document.createElement('canvas'), ctx = canvas.getContext('2d');
+    let stream = canvas.captureStream();
+    let last = null, pending = null, busy = false;
+    let draw = () => last && ctx.drawImage(last, 0, 0);
+    // A frame now and then even when the screen is still, so people who join get a picture.
+    let keep = setInterval(draw, 1000);
+    let decode = async () => {
+        busy = true;
+        while(pending) {
+            let data = pending;
+            pending = null;
+            try {
+                let bytes = Uint8Array.from(atob(data), ch => ch.charCodeAt(0));
+                let bitmap = await createImageBitmap(new Blob([bytes], {type: 'image/jpeg'}));
+                if(canvas.width !== bitmap.width || canvas.height !== bitmap.height)
+                    [canvas.width, canvas.height] = [bitmap.width, bitmap.height];
+                if(last)
+                    last.close();
+                last = bitmap;
+                draw();
+            } catch(err) {
+                console.warn(err);
+            }
+        }
+        busy = false;
+    };
+    let mine = () => current === c && c.screen && c.screen.stream === stream;
+    port.onmessage = m => {
+        if(m.data === 'end') {
+            if(mine())
+                stopScreenShare();
+        } else if(m.data === 'control:1' || m.data === 'control:0') {
+            if(mine()) {
+                c.screen.control = m.data === 'control:1';
+                sendHelp(sc);
+                if(c.screen.control)
+                    announce(t('They can now see and control your screen.'));
+            }
+        } else if(typeof m.data === 'string') {
+            // Only the newest frame matters: one that comes while another is decoded replaces it.
+            pending = m.data;
+            if(!busy)
+                decode();
+        }
+    };
+    shareScreen(c, stream, () => {
+        clearInterval(keep);
+        port.onmessage = null;
+        port.close();
+        if(last)
+            last.close();
+        native('stopScreenShare');
+    });
+});
+
+/* The helper's side: taps, presses and swipes on the shared screen, and Android's Back, Home
+   and Recent apps, sent to its owner as fractions of the screen. */
+
+function sendControl(source, value) {
+    if(sc && source)
+        try {
+            sc.userMessage('control', source, value);
+        } catch(e) {
+            console.warn(e);
+        }
+}
+
+function screenNav() {
+    let nav = el('div', 'tile-nav');
+    for(let [key, name, label] of [['back', 'arrow-left', t('Back')], ['home', 'circle', t('Home')], ['recents', 'square', t('Recent apps')]])
+        nav.append(iconButton(name, label, e => sendControl(e.currentTarget.closest('.tile').dataset.source, {type: 'key', key})));
+    return nav;
+}
+
+/** Where [e] is on the picture in [video] (shown whole, maybe with bars), as fractions; null off it. */
+function screenPoint(video, e) {
+    let r = video.getBoundingClientRect(), vw = video.videoWidth, vh = video.videoHeight;
+    if(!vw || !vh)
+        return null;
+    let scale = Math.min(r.width / vw, r.height / vh), w = vw * scale, h = vh * scale;
+    let x = (e.clientX - r.left - (r.width - w) / 2) / w, y = (e.clientY - r.top - (r.height - h) / 2) / h;
+    return x >= 0 && x <= 1 && y >= 0 && y <= 1 ? {x, y} : null;
+}
+
+{
+    let press = null;
+    $('grid').addEventListener('pointerdown', e => {
+        let tile = e.target.closest('.tile.screen.control');
+        if(!tile || e.target.closest('.tile-nav'))
+            return;
+        let p = screenPoint(tile.querySelector('video'), e);
+        if(!p)
+            return;
+        e.preventDefault();
+        press = {tile, p, x: e.clientX, y: e.clientY, t: performance.now()};
+    });
+    let up = e => {
+        if(!press)
+            return;
+        let {tile, p, x, y, t: t0} = press;
+        press = null;
+        if(e.type === 'pointercancel')
+            return;
+        let ms = Math.round(Math.min(Math.max(performance.now() - t0, 40), 3000)); // a long press is a long tap
+        let q = Math.hypot(e.clientX - x, e.clientY - y) > 12 && screenPoint(tile.querySelector('video'), e);
+        sendControl(tile.dataset.source, q ? {type: 'swipe', x: p.x, y: p.y, x2: q.x, y2: q.y, ms} : {type: 'tap', x: p.x, y: p.y, ms});
+    };
+    window.addEventListener('pointerup', up);
+    window.addEventListener('pointercancel', up);
+}
+
+/* ---------- call waiting: someone calls during a call ---------- */
+
+function showWaiting() {
+    let call = incoming.values().next().value, box = $('waiting');
+    if(!call || !current) {
+        if(!box.hidden) {
+            box.hidden = true;
+            stopTone();
+        }
+        return;
+    }
+    let label = shown(call.name, call.from);
+    box.dataset.id = call.id;
+    setAvatar($('waiting-avatar'), label, call.from, call.avatar);
+    $('waiting-text').textContent = t('{name} is calling', {name: label});
+    if(box.hidden) {
+        box.hidden = false;
+        tone('waiting');
+        announce(t(call.video ? 'Incoming video call from {name}' : 'Incoming voice call from {name}', {name: label}));
+    }
+}
+
+$('waiting-decline').onclick = () => {
+    let id = $('waiting').dataset.id;
+    if(!incoming.has(id))
+        return;
+    dismissIncoming(id);
+    api('POST', `calls/${id}/decline`).catch(e => console.warn(e));
+};
+
+$('waiting-answer').onclick = () => {
+    let call = incoming.get($('waiting').dataset.id);
+    if(!call)
+        return;
+    hangup();
+    accept(call, call.video);
+};
+
+/* ---------- weak connection and low battery, on either side ---------- */
+
+const LOW_BATTERY = 0.15;
+let battery = null;
+/** From the iOS app, which has no navigator.getBattery: {level: 0..1, charging}. */
+let nativeBatteryState = null;
+
+function nativeBattery(state) {
+    nativeBatteryState = state;
+    updateStatus();
+}
+
+/** Our battery's percentage when low and not charging, else null. */
+function batteryLow() {
+    let b = nativeBatteryState || battery;
+    if(!b || b.charging || !(b.level <= LOW_BATTERY))
+        return null;
+    return Math.round(b.level * 100);
+}
+
+/** Every 2 s in a call: our own link to the server (round trip, and the loss of what we
+ *  send); weak after two bad looks in a row, fine again after three good ones. */
+function watchStatus(c) {
+    if(!battery && navigator.getBattery)
+        navigator.getBattery().then(b => {
+            battery = b;
+            b.onlevelchange = b.onchargingchange = updateStatus;
+            updateStatus();
+        }).catch(() => {});
+    native('watchBattery');
+    let bad = 0, good = 0;
+    c.statusTimer = setInterval(async () => {
+        if(current !== c || !sc)
+            return;
+        let rtt = 0, loss = 0;
+        for(let up of Object.values(sc.up)) {
+            let stats = await up.pc.getStats();
+            stats.forEach(x => {
+                if(x.type === 'remote-inbound-rtp' && x.fractionLost != null)
+                    loss = Math.max(loss, x.fractionLost);
+                if(x.type === 'candidate-pair' && x.nominated && x.currentRoundTripTime != null)
+                    rtt = Math.max(rtt, x.currentRoundTripTime);
+            });
+        }
+        if(rtt > 0.4 || loss > 0.05) {
+            good = 0;
+            bad++;
+        } else {
+            bad = 0;
+            good++;
+        }
+        if(!c.weak && bad >= 2 || c.weak && good >= 3) {
+            c.weak = !c.weak;
+            updateStatus();
+        }
+    }, 2000);
+}
+
+/** Tells the others when our connection or battery changed, and shows it. */
+function updateStatus() {
+    let c = current;
+    if(!c || c.state !== 'active')
+        return;
+    let low = batteryLow();
+    if(low != null && c.sentStatus && c.sentStatus.battery == null)
+        toast(t('Your battery is low ({n}%)', {n: digits(low)}));
+    if(!c.sentStatus || c.sentStatus.weak !== !!c.weak || c.sentStatus.battery !== low)
+        sendStatus(sc);
+    renderAlerts();
+}
+
+function sendStatus(conn) {
+    let c = current;
+    if(!conn || !c)
+        return;
+    c.sentStatus = {weak: !!c.weak, battery: batteryLow()};
+    try {
+        conn.userMessage('status', '', c.sentStatus, true);
+    } catch(e) {
+        console.warn(e);
+    }
+}
+
+function gotStatus(id, username, value) {
+    let c = current;
+    if(!value || typeof value !== 'object')
+        return;
+    let before = (c.status ||= {})[id];
+    let low = Number.isFinite(value.battery) ? Math.round(value.battery) : null;
+    c.status[id] = {username, weak: !!value.weak, battery: low};
+    if(low != null && (!before || before.battery == null))
+        toast(t("{name}'s battery is low ({n}%)", {name: nameIn(c, username), n: digits(low)}));
+    renderAlerts();
+}
+
+function nameIn(c, username) {
+    if(username === c.peer)
+        return shown(c.name, c.peer);
+    let m = (c.members || []).find(o => o.username === username);
+    return shown(m && m.name, username);
+}
+
+/** "Your connection is weak", "Alice's battery is low (12%)": under the name, while true. */
+function renderAlerts() {
+    let c = current, box = $('call-alerts');
+    box.textContent = '';
+    if(!c)
+        return;
+    let lines = [];
+    if(c.weak)
+        lines.push(['signal', t('Your connection is weak')]);
+    let low = batteryLow();
+    if(low != null)
+        lines.push(['battery-low', t('Your battery is low ({n}%)', {n: digits(low)})]);
+    let here = new Set([...(c.remotes || new Map()).values()].map(s => s.source));
+    for(let [id, st] of Object.entries(c.status || {})) {
+        if(!here.has(id))
+            continue;
+        let name = nameIn(c, st.username);
+        if(st.weak)
+            lines.push(['signal', t("{name}'s connection is weak", {name})]);
+        if(st.battery != null)
+            lines.push(['battery-low', t("{name}'s battery is low ({n}%)", {name, n: digits(st.battery)})]);
+    }
+    for(let [name, text] of lines) {
+        let pill = el('span', 'alert');
+        pill.append(icon(name), el('span', '', text));
+        box.append(pill);
+    }
+    box.hidden = !lines.length;
+}
+
 // Leaving the page ends the call (or the ringing) for the other side too, and
 // takes us offline: a page kept in the back/forward cache must not look online.
 window.addEventListener('pagehide', () => {
@@ -1912,6 +2489,32 @@ window.addEventListener('pageshow', e => {
     }
 });
 
+/* ---------- updating Android apps too old to update themselves ---------- */
+
+/** Android apps before 1.1 don't check for updates (newer ones ask at start, themselves): the
+ *  page offers them the server's APK, which the app downloads as it does any file. */
+async function offerOldAppUpdate() {
+    let n = window.TwogetherNative;
+    if(!n || typeof n.audioRoutes === 'function' || !/Android/i.test(navigator.userAgent))
+        return;
+    let offer;
+    try {
+        offer = await api('GET', 'app/android');
+    } catch(e) {
+        return; // none on this server
+    }
+    $('update-text').textContent = t('Version {version} of the app is available. Download it, then open the download to install it.', {version: offer.versionName});
+    $('update-dialog').showModal();
+}
+
+$('update-download').onclick = () => {
+    let a = el('a');
+    a.href = API + 'app/android.apk';
+    a.download = '';
+    a.click();
+    toast(t('Downloading… Open it from the notification when it’s done.'));
+};
+
 /* ---------- start ---------- */
 
 async function start() {
@@ -1922,6 +2525,7 @@ async function start() {
     } catch(e) {
         console.warn(e);
     }
+    offerOldAppUpdate();
     if(location.hash === '#settings')
         history.replaceState(null, '', location.pathname + location.search);
     readLink();

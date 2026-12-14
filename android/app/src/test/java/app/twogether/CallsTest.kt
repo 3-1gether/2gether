@@ -26,6 +26,34 @@ class CallsTest {
             parsePush(mapOf("type" to "incoming", "id" to "id1", "from" to "bob", "video" to "0", "server" to server)),
         )
         assertEquals(Cancelled("id1"), parsePush(mapOf("type" to "cancelled", "id" to "id1")))
+        // Missed: who called, for the notification and "Call back".
+        assertEquals(
+            Cancelled("id1", Incoming("id1", "alice", true, server, "Alice", 7)),
+            parsePush(mapOf("type" to "cancelled", "id" to "id1", "missed" to "1", "caller" to "alice", "name" to "Alice",
+                "avatar" to "7", "video" to "1", "server" to server)),
+        )
+        // Missed without the caller (an older server): just stop ringing.
+        assertEquals(Cancelled("id1"), parsePush(mapOf("type" to "cancelled", "id" to "id1", "missed" to "1")))
+    }
+
+    @Test
+    fun parsesHelpersInput() {
+        assertEquals(RemoteGesture(0.5f, 0.25f, 0.5f, 0.25f, 40), parseRemoteInput("""{"type":"tap","x":0.5,"y":0.25,"ms":40}"""))
+        assertEquals(RemoteGesture(0f, 1f, 1f, 0f, 3000), parseRemoteInput("""{"type":"swipe","x":0,"y":1,"x2":1,"y2":0,"ms":99999}"""))
+        assertEquals(RemoteKey("home"), parseRemoteInput("""{"type":"key","key":"home"}"""))
+        // Off the screen, not a number, unknown: nothing.
+        assertNull(parseRemoteInput("""{"type":"tap","x":1.5,"y":0.5}"""))
+        assertNull(parseRemoteInput("""{"type":"tap","x":"a","y":0.5}"""))
+        assertNull(parseRemoteInput("""{"type":"swipe","x":0,"y":0}"""))
+        assertNull(parseRemoteInput("""{"type":"key","key":"power"}"""))
+        assertNull(parseRemoteInput("""{"type":"type","text":"x"}"""))
+        assertNull(parseRemoteInput("not json"))
+    }
+
+    @Test
+    fun callBackLinks() {
+        assertEquals("https://h:8443/calls/#call=alice&video=1", callUrl("https://h:8443/", "alice", true))
+        assertEquals("https://h/calls/#call=a%20b%26c&video=0", callUrl("https://h", "a b&c", false))
     }
 
     @Test
@@ -102,14 +130,14 @@ class CallsTest {
         server.use {
             val account = CallsAccount("http://127.0.0.1:${server.localPort}/", "s3cret", null)
             assertEquals(204, account.decline("id1"))
-            assertEquals(204, account.addPushToken("tok:en\"1"))
+            assertEquals(204, account.addPushToken("tok:en\"1", "1.1 (2)"))
             assertEquals(204, account.removePushToken("tok:en/1"))
             serving.join()
         }
         assertEquals(
             listOf(
                 "POST /calls-api/v1/calls/id1/decline Bearer s3cret  ",
-                """POST /calls-api/v1/push Bearer s3cret application/json {"token":"tok:en\"1","platform":"android"}""",
+                """POST /calls-api/v1/push Bearer s3cret application/json {"token":"tok:en\"1","platform":"android","version":"1.1 (2)"}""",
                 "DELETE /calls-api/v1/push/tok%3Aen%2F1 Bearer s3cret  ",
             ),
             seen,

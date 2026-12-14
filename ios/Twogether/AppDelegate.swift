@@ -1,12 +1,28 @@
 import UIKit
+import UserNotifications
 
 @main
-final class AppDelegate: UIResponder, UIApplicationDelegate {
+final class AppDelegate: UIResponder, UIApplicationDelegate, UNUserNotificationCenterDelegate {
+    /// "Call back" tapped before the screen was ready: the page it opens.
+    static var pendingLink: URL?
+
     func application(_ application: UIApplication,
                      didFinishLaunchingWithOptions launchOptions: [UIApplication.LaunchOptionsKey: Any]? = nil) -> Bool {
         // Now, not with the screen: a VoIP push may start the app in the background, without one.
         Ringer.shared.start()
+        UNUserNotificationCenter.current().delegate = self
+        Missed.setUp()
         return true
+    }
+
+    /// "Call back" on a missed call; a plain tap only opens the app.
+    func userNotificationCenter(_ center: UNUserNotificationCenter, didReceive response: UNNotificationResponse,
+                                withCompletionHandler done: @escaping () -> Void) {
+        if response.actionIdentifier == Missed.callBack,
+           let link = (response.notification.request.content.userInfo["link"] as? String).flatMap(URL.init(string:)) {
+            if let main = Ringer.shared.main { main.open(link: link) } else { Self.pendingLink = link }
+        }
+        done()
     }
 
     func application(_ application: UIApplication, configurationForConnecting session: UISceneSession,
@@ -28,7 +44,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
         window.rootViewController = main
         window.makeKeyAndVisible()
         self.window = window
-        main.start(link: options.urlContexts.first?.url)
+        main.start(link: options.urlContexts.first?.url ?? AppDelegate.pendingLink)
+        AppDelegate.pendingLink = nil
     }
 
     /// twogether:// links.

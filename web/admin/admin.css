@@ -14,3 +14,17 @@
 #account-dialog .settings-card { border: 1px solid var(--border); border-radius: 14px; overflow: hidden; }
 #link-url { width: 100%; font-size: 14px; }
 @media (max-width: 520px) { #office-user { display: none; } }
+.tag.warn { background: var(--warn-bg); color: var(--warn); }
+#app-offer { margin: 0 0 4px; font-size: 13px; }
+/* Past calls: a table that scrolls sideways on its own on a phone. */
+.table-wrap { overflow-x: auto; margin-top: 4px; border: 1px solid var(--border); border-radius: 14px; }
+.table-wrap:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.past { width: 100%; border-collapse: collapse; font-size: 13px; }
+.past th, .past td { padding: 8px 10px; text-align: start; vertical-align: top; }
+.past th { color: var(--muted); font-weight: 600; white-space: nowrap; }
+.past td { border-top: 1px solid var(--border); }
+.past time, .past .num { white-space: nowrap; font-variant-numeric: tabular-nums; }
+.past .status.missed { color: var(--danger-text); }
+.past .quality { display: block; }
+.past td:last-child { min-width: 18em; }
+.past .quality + .quality { margin-top: 4px; }

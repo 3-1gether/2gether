@@ -13,6 +13,14 @@ final class CallsTests: XCTestCase {
             parsePush(["type": "incoming", "id": "id1", "from": "bob", "video": "0", "server": server]),
             .incoming(Incoming(id: "id1", from: "bob", video: false, server: server)))
         XCTAssertEqual(parsePush(["type": "cancelled", "id": "id1"]), .cancelled(id: "id1"))
+        // Missed: who called, for the notification and "Call back".
+        XCTAssertEqual(
+            parsePush(["type": "cancelled", "id": "id1", "missed": "1", "caller": "alice", "name": "Alice", "avatar": "7",
+                       "video": "1", "server": server]),
+            .cancelled(id: "id1", missed: Incoming(id: "id1", from: "alice", video: true, server: server, name: "Alice", avatar: 7)))
+        // Missed without the caller (an older server): just stop ringing.
+        XCTAssertEqual(parsePush(["type": "cancelled", "id": "id1", "missed": "1"]), .cancelled(id: "id1"))
+        XCTAssertEqual(callUrl("https://h:8443/", "a b&c", false), "https://h:8443/calls/#call=a%20b%26c&video=0")
     }
 
     func testRejectsMalformedPushes() {

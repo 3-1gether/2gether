@@ -1,7 +1,9 @@
+import AVFoundation
 import CallKit
 import CryptoKit
 import PushKit
 import UIKit
+import UserNotifications
 
 /// Push registration for calls (docs/calls-api.md, Push): the web app hands over its server and
 /// session; this keeps them and tells the server this device's VoIP push token.
@@ -24,9 +26,16 @@ enum Push {
         return CallsAccount(server: server, session: session, pin: pinKey(server: server).flatMap { defaults.string(forKey: $0) })
     }
 
+    /// "1.1 (2)": the version and build, as the back office shows them.
+    static var version: String {
+        let info = Bundle.main.infoDictionary ?? [:]
+        return "\(info["CFBundleShortVersionString"] as? String ?? "?") (\(info["CFBundleVersion"] as? String ?? "?"))"
+    }
+
     static func register(server: String, session: String) {
         defaults.set(server, forKey: keyServer)
         defaults.set(session, forKey: keySession)
+        UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in } // missed calls
         if let token = Ringer.shared.token { send(token: token) } // else once PushKit has one
     }
 
@@ -34,7 +43,7 @@ enum Push {
     static func send(token: String) {
         guard let account else { return }
         Task {
-            if (200..<300).contains(await account.addPushToken(token, platform: platform)) {
+            if (200..<300).contains(await account.addPushToken(token, platform: platform, version: version)) {
                 defaults.set(token, forKey: keyToken)
             }
         }
@@ -46,6 +55,119 @@ enum Push {
             Task { _ = await account.removePushToken(token) }
         }
         for key in [keyServer, keySession, keyToken] { defaults.removeObject(forKey: key) }
+    }
+}
+
+/// "Missed voice call" from someone, with "Call back", as on Android (CallKit lists only calls
+/// in the phone's own history, which 2gether's aren't: the web app has the history).
+enum Missed {
+    static let category = "missed"
+    static let callBack = "call-back"
+
+    /// At launch: the "Call back" button.
+    static func setUp() {
+        let action = UNNotificationAction(identifier: callBack, title: L("call_back"), options: [.foreground])
+        UNUserNotificationCenter.current().setNotificationCategories(
+            [UNNotificationCategory(identifier: category, actions: [action], intentIdentifiers: [])])
+    }
+
+    static func notify(_ call: Incoming, server: String) {
+        let content = UNMutableNotificationContent()
+        content.title = L(call.video ? "missed_video" : "missed_voice")
+        // The username stays visible: anyone can pick any name.
+        content.body = call.name.isEmpty ? call.from : "\(call.name) (\(call.from))"
+        content.categoryIdentifier = category
+        content.sound = .default
+        content.userInfo = ["link": callUrl(server, call.from, call.video)]
+        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "missed-" + call.id, content: content, trigger: nil))
+    }
+}
+
+/// Where a call's sound goes, as on Android (docs/calls-api.md, App bridge): the earpiece, the
+/// speaker, wired headphones or a Bluetooth headset. The page shows it and chooses.
+final class AudioRoutes {
+    private let session = AVAudioSession.sharedInstance()
+    private var observer: NSObjectProtocol?
+    private var video = false
+    private var defaulted = false
+    /// The state for the page: {"routes": [{"id", "type", "name"}], "current": id}.
+    var changed: ((String) -> Void)?
+
+    func start(video: Bool) {
+        self.video = video
+        guard observer == nil else { return }
+        defaulted = false
+        observer = NotificationCenter.default.addObserver(forName: AVAudioSession.routeChangeNotification, object: nil, queue: .main) {
+            [weak self] _ in self?.report()
+        }
+    }
+
+    func stop() {
+        guard let observer else { return }
+        NotificationCenter.default.removeObserver(observer)
+        self.observer = nil
+        try? session.overrideOutputAudioPort(.none)
+    }
+
+    /// The page asks once its microphone is on. The first time in a call, as in WhatsApp: a
+    /// video call on the speaker unless a headset is connected (iOS picks the headset itself).
+    func request() {
+        guard observer != nil else { return }
+        if !defaulted {
+            defaulted = true
+            if video, !routes().contains(where: { $0.type == "wired" || $0.type == "bluetooth" }) { set("speaker") }
+        }
+        report()
+    }
+
+    func set(_ id: String) {
+        guard observer != nil else { return }
+        // shortcut: untested on a device; WebKit manages the audio session of a call and may undo this.
+        if id == "speaker" {
+            try? session.overrideOutputAudioPort(.speaker)
+        } else {
+            try? session.overrideOutputAudioPort(.none)
+            let port = session.availableInputs?.first(where: { id == "earpiece" ? $0.portType == .builtInMic : $0.uid == id })
+            try? session.setPreferredInput(port)
+        }
+        report()
+    }
+
+    private func routes() -> [(id: String, type: String, name: String)] {
+        let outputs = session.currentRoute.outputs
+        let wired = outputs.first { [.headphones, .usbAudio].contains($0.portType) }
+        var list: [(id: String, type: String, name: String)] = []
+        if let wired {
+            list.append((wired.uid, "wired", wired.portName))
+        } else if UIDevice.current.userInterfaceIdiom == .phone {
+            list.append(("earpiece", "earpiece", ""))
+        }
+        list.append(("speaker", "speaker", ""))
+        for port in session.availableInputs ?? [] where [.bluetoothHFP, .bluetoothLE].contains(port.portType) {
+            list.append((port.uid, "bluetooth", port.portName))
+        }
+        return list
+    }
+
+    private func report() {
+        guard observer != nil, let changed else { return }
+        let routes = routes()
+        let out = session.currentRoute.outputs.first
+        let current: String? = switch out?.portType {
+        case .builtInSpeaker?: "speaker"
+        case .builtInReceiver?: "earpiece"
+        case .headphones?, .usbAudio?: routes.first { $0.type == "wired" }?.id
+        case .bluetoothHFP?, .bluetoothLE?, .bluetoothA2DP?:
+            routes.first { $0.type == "bluetooth" && $0.name == out?.portName }?.id
+        default: nil
+        }
+        let state: [String: Any] = [
+            "routes": routes.map { ["id": $0.id, "type": $0.type, "name": $0.name] },
+            "current": current ?? NSNull(),
+        ]
+        if let data = try? JSONSerialization.data(withJSONObject: state), let json = String(data: data, encoding: .utf8) {
+            changed(json)
+        }
     }
 }
 
@@ -112,11 +234,15 @@ final class Ringer: NSObject, PKPushRegistryDelegate, CXProviderDelegate {
         case .incoming(let call)?:
             let uuid = Self.uuid(call.id)
             guard let account = Push.account, sameOrigin(call.server, account.server),
-                  main?.ringsItself != true // the calls page on screen rings by itself
+                  main?.ringsItself != true, // the calls page on screen rings by itself
+                  main?.inCall != true // in a call, the page shows it (call waiting)
             else { return reportEnded(uuid, completion) }
             ring(uuid, call, server: account.server, completion)
-        case .cancelled(let id)?:
+        case .cancelled(let id, let missed)?:
             reportEnded(Self.uuid(id), completion)
+            if let missed, let account = Push.account, sameOrigin(missed.server, account.server), main?.ringsItself != true {
+                Missed.notify(missed, server: account.server)
+            }
         case nil:
             reportEnded(UUID(), completion)
         }

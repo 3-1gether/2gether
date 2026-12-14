@@ -12,3 +12,6 @@
 "certificate_rejected" = "گواهی مورد اعتماد نیست.";
 "try_again" = "تلاش دوباره";
 "save_failed" = "ذخیرهٔ %@ ممکن نشد";
+"missed_voice" = "تماس صوتی بی‌پاسخ";
+"missed_video" = "تماس تصویری بی‌پاسخ";
+"call_back" = "تماس مجدد";
