@@ -144,7 +144,7 @@ button.settings-row:hover { background: var(--surface-2); }
 .call-info h2 { font-size: 26px; margin: 18px 0 4px; overflow-wrap: anywhere; }
 .call-info p { margin: 0; color: #d6dbe7; font-size: 15px; }
 .timer { font-variant-numeric: tabular-nums; }
-#call-timer { pointer-events: auto; padding: 2px 0; border: 0; background: none; color: #d6dbe7; font: inherit; font-size: 15px; text-shadow: inherit; cursor: pointer; text-decoration: underline dotted rgb(255 255 255 / .45); text-underline-offset: 4px; }
+#call-timer { pointer-events: auto; padding: 2px 0; border: 0; background: none; color: #d6dbe7; font: inherit; font-size: 15px; text-shadow: inherit; cursor: pointer; }
 .call-details { pointer-events: auto; display: inline-grid; gap: 3px; margin-top: 8px; padding: 8px 12px; border-radius: 12px; background: rgb(0 0 0 / .5); text-align: start; text-shadow: none; }
 .call-info .call-details p { font-size: 13px; font-variant-numeric: tabular-nums; }
 .call-details bdi { white-space: nowrap; }
