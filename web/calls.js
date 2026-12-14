@@ -12,7 +12,8 @@ const SESSION_KEY = 'twogether-calls-session';
 const USER_KEY = 'twogether-calls-user';
 const NAME_KEY = 'twogether-calls-name';
 const AVATAR_KEY = 'twogether-calls-avatar';
-const PHOTO_SIZE = 256;
+const PHOTO_SIZE = 1024; // shown full screen to the people one calls
+const PHOTO_BYTES = 256 * 1024; // the server's limit
 const SEEN_KEY = 'twogether-calls-seen';
 translatePage();
 const TITLE = document.title;
@@ -395,17 +396,27 @@ function setMyProfile(name, avatar) {
     $('photo-remove').hidden = !avatar;
 }
 
-/** The middle square of a picture, as a small JPEG. */
+/** The middle square of a picture as a JPEG: up to PHOTO_SIZE (never enlarged), smaller if
+ *  needed to fit in PHOTO_BYTES. */
 async function squarePhoto(file) {
     let img = await createImageBitmap(file);
     let side = Math.min(img.width, img.height);
-    let canvas = document.createElement('canvas');
-    canvas.width = canvas.height = PHOTO_SIZE;
-    canvas.getContext('2d').drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side,
-                                      0, 0, PHOTO_SIZE, PHOTO_SIZE);
-    img.close();
-    return new Promise((resolve, reject) =>
-        canvas.toBlob(b => b ? resolve(b) : reject(new Error('no JPEG')), 'image/jpeg', 0.85));
+    let size = Math.min(side, PHOTO_SIZE), blob;
+    try {
+        for(;;) {
+            let canvas = document.createElement('canvas');
+            canvas.width = canvas.height = size;
+            canvas.getContext('2d').drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side,
+                                              0, 0, size, size);
+            blob = await new Promise((resolve, reject) =>
+                canvas.toBlob(b => b ? resolve(b) : reject(new Error('no JPEG')), 'image/jpeg', 0.85));
+            if(blob.size <= PHOTO_BYTES || size <= 256)
+                return blob;
+            size = Math.max(256, Math.round(size * 0.75));
+        }
+    } finally {
+        img.close();
+    }
 }
 
 $('photo-choose').onclick = () => $('photo-input').click();
@@ -1034,6 +1045,17 @@ function showIncoming(call) {
     shownIncoming = call.id;
     let label = shown(call.name, call.from);
     setAvatar($('incoming-avatar'), label, call.from, call.avatar);
+    // The caller's picture over the whole screen, once it's here.
+    let box = $('incoming');
+    box.classList.remove('photo');
+    box.style.removeProperty('--caller-photo');
+    if(call.avatar)
+        picture(call.from, call.avatar).then(url => {
+            if(url && shownIncoming === call.id) {
+                box.style.setProperty('--caller-photo', `url("${url}")`);
+                box.classList.add('photo');
+            }
+        });
     $('incoming-name').textContent = label;
     $('incoming-username').textContent = call.from;
     $('incoming-username').hidden = !call.name;
@@ -1213,6 +1235,7 @@ function showCall() {
     setCallPicture(shown(c.name, c.peer), c.peer, c.avatar);
     setStatus(t(c.dir === 'out' ? 'Calling…' : 'Connecting…'));
     $('call-timer').hidden = true;
+    showDetails(false);
     $('call').hidden = false;
     $('call').className = 'call theme-dark';
     updateControls();
@@ -1586,6 +1609,119 @@ function startTimer() {
     timer = setInterval(tick, 1000);
 }
 
+let detailsTimer = null;
+/** Per stats report: the last bytes and packets seen, for rates over the last second. */
+const detailsPrev = new Map();
+
+$('call-timer').onclick = () => showDetails($('call-details').hidden);
+
+/** The call's details under the timer (codecs, picture, rates, loss, connection), updated
+ *  every second while shown. */
+function showDetails(on) {
+    $('call-details').hidden = !on;
+    $('call-timer').setAttribute('aria-expanded', String(on));
+    clearInterval(detailsTimer);
+    detailsTimer = null;
+    detailsPrev.clear();
+    if(on) {
+        $('call-details').textContent = t('Connecting…');
+        updateDetails();
+        detailsTimer = setInterval(updateDetails, 1000);
+    }
+}
+
+/** One peer connection's media, by kind, from [type] ('outbound-rtp' or 'inbound-rtp')
+ *  reports, and its round trip and whether it goes through the TURN relay. */
+async function mediaStats(pc, type) {
+    let stats = await pc.getStats(), r = {};
+    stats.forEach(x => {
+        if(x.type !== type || !x.kind)
+            return;
+        let codec = x.codecId && stats.get(x.codecId);
+        let bytes = type === 'inbound-rtp' ? x.bytesReceived : x.bytesSent;
+        let p = detailsPrev.get(x.id);
+        detailsPrev.set(x.id, {bytes, ts: x.timestamp, lost: x.packetsLost, got: x.packetsReceived});
+        let name = codec ? codec.mimeType.split('/')[1] : '?';
+        let m = {codec: {opus: 'Opus', red: 'RED'}[name.toLowerCase()] || name,
+                 w: x.frameWidth, h: x.frameHeight, fps: x.framesPerSecond};
+        if(p && x.timestamp > p.ts)
+            m.rate = (bytes - p.bytes) * 8000 / (x.timestamp - p.ts);
+        if(p && type === 'inbound-rtp') {
+            let lost = Math.max(0, x.packetsLost - p.lost), got = x.packetsReceived - p.got;
+            m.loss = lost + got > 0 ? lost / (lost + got) : 0;
+        }
+        r[x.kind] = m;
+    });
+    stats.forEach(x => {
+        // What we send: the loss the server reports back.
+        if(x.type === 'remote-inbound-rtp' && r[x.kind])
+            r[x.kind].loss = x.fractionLost;
+        if(x.type === 'transport' && x.selectedCandidatePairId) {
+            let pair = stats.get(x.selectedCandidatePairId), local = pair && stats.get(pair.localCandidateId);
+            r.rtt = pair && pair.currentRoundTripTime;
+            r.relay = !!local && local.candidateType === 'relay';
+        }
+    });
+    return r;
+}
+
+function rateText(bps) {
+    return bps >= 1e6 ? `${(bps / 1e6).toFixed(1)} Mb/s` : `${Math.round(bps / 1000)} kb/s`;
+}
+
+/** "AV1 1280×720 30 fps 1.2 Mb/s", the same for audio, and the worst loss. */
+function mediaParts(m) {
+    let parts = [], loss = 0;
+    for(let kind of ['video', 'audio']) {
+        let x = m[kind];
+        if(!x)
+            continue;
+        parts.push([x.codec, x.w && `${x.w}×${x.h}`, x.fps && `${Math.round(x.fps)} fps`,
+                    x.rate != null && rateText(x.rate)].filter(Boolean).join(' '));
+        loss = Math.max(loss, x.loss || 0);
+    }
+    if(loss >= 0.001)
+        parts.push(t('{n}% lost', {n: digits((loss * 100).toFixed(1))}));
+    return parts;
+}
+
+function detailLine(label, parts) {
+    let p = el('p', '', label + ': ');
+    parts.forEach((s, i) => {
+        if(i)
+            p.append(' · ');
+        p.append(el('bdi', '', s));
+    });
+    return p;
+}
+
+async function updateDetails() {
+    let c = current;
+    if(!c || !sc)
+        return;
+    let lines = [], conn = null;
+    for(let up of Object.values(sc.up)) {
+        let m = await mediaStats(up.pc, 'outbound-rtp');
+        conn ||= m;
+        lines.push([t('You'), mediaParts(m)]);
+    }
+    for(let s of Object.values(sc.down)) {
+        let m = await mediaStats(s.pc, 'inbound-rtp');
+        conn ||= m;
+        let who = (c.members || []).find(o => o.username === s.username);
+        lines.push([s.username === c.peer ? shown(c.name, c.peer) : shown(who && who.name, s.username), mediaParts(m)]);
+    }
+    if(current !== c || $('call-details').hidden || !lines.length)
+        return;
+    let box = $('call-details');
+    box.textContent = '';
+    for(let [label, parts] of lines)
+        box.append(detailLine(label, parts));
+    if(conn && conn.rtt != null)
+        box.append(detailLine(t('Connection'), [t(conn.relay ? 'through the relay' : 'direct'),
+            t('round trip {ms} ms', {ms: digits(Math.round(conn.rtt * 1000))})]));
+}
+
 /** Leaves the call screen; the server is told by hangup(), or already knows. */
 function endCall(reason) {
     let c = current;
@@ -1596,6 +1732,7 @@ function endCall(reason) {
     clearTimeout(c.retry);
     clearInterval(timer);
     timer = null;
+    showDetails(false);
     stopTone();
     closeConnection();
     stopStream(localStream);

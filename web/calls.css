@@ -103,6 +103,14 @@ button.settings-row:hover { background: var(--surface-2); }
 .round.ok { background: #1fa463; }
 .round.ok:hover { background: #26b872; }
 .incoming .round { width: 70px; height: 70px; }
+/* The caller's picture full screen; the name and buttons at the bottom, over a shade. */
+.incoming.photo {
+  justify-content: flex-end; gap: 48px;
+  background: linear-gradient(rgb(0 0 0 / .25), transparent 30%, transparent 45%, rgb(0 0 0 / .85)), var(--caller-photo) center / cover, #07080c;
+}
+.incoming.photo #incoming-avatar { display: none; }
+.incoming.photo .incoming-who { text-shadow: 0 1px 10px rgb(0 0 0 / .7); }
+.incoming.photo .muted, .incoming.photo .ring-action { color: rgb(255 255 255 / .85); }
 
 /* ---------- the call ---------- */
 
@@ -136,6 +144,14 @@ button.settings-row:hover { background: var(--surface-2); }
 .call-info h2 { font-size: 26px; margin: 18px 0 4px; overflow-wrap: anywhere; }
 .call-info p { margin: 0; color: #d6dbe7; font-size: 15px; }
 .timer { font-variant-numeric: tabular-nums; }
+#call-timer { pointer-events: auto; padding: 2px 0; border: 0; background: none; color: #d6dbe7; font: inherit; font-size: 15px; text-shadow: inherit; cursor: pointer; text-decoration: underline dotted rgb(255 255 255 / .45); text-underline-offset: 4px; }
+.call-details { pointer-events: auto; display: inline-grid; gap: 3px; margin-top: 8px; padding: 8px 12px; border-radius: 12px; background: rgb(0 0 0 / .5); text-align: start; text-shadow: none; }
+.call-info .call-details p { font-size: 13px; font-variant-numeric: tabular-nums; }
+.call-details bdi { white-space: nowrap; }
+/* Picture-in-picture (the Android app sets html.pip): only the others' video or picture. */
+.pip .call-controls, .pip .call-info > :not(#call-avatar), .pip #local-video, .pip .tile-name, .pip .toast { display: none !important; }
+.pip .call-info { top: 50%; transform: translateY(-50%); padding: 0; }
+.pip #call-avatar { width: 38vmin; height: 38vmin; font-size: 16vmin; }
 .call.remote-video .call-info, .call.preview .call-info {
   top: 0; padding: calc(env(safe-area-inset-top) + 18px) 0 40px; padding-inline: 20px calc(min(28vw, 150px) + 28px); text-align: start;
   background: linear-gradient(rgb(0 0 0 / .55), transparent);

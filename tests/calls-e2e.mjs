@@ -365,6 +365,20 @@ try {
     // Video in the best codec both browsers have: AV1, then VP9, then VP8.
     const video = await alice.ev(`(async () => { const s = await Object.values(sc.down)[0].pc.getStats(); let id; s.forEach((r) => { if (r.type === 'inbound-rtp' && r.kind === 'video' && r.framesDecoded > 0) id = r.codecId; }); return id && s.get(id).mimeType; })()`);
     if (video !== 'video/AV1') throw new Error(`call video received as ${video}, not video/AV1`);
+    // The timer opens the call's details: what each side sends, in which codecs, and the connection.
+    await alice.click('#call-timer');
+    await alice.waitFor(`(() => { const d = document.getElementById('call-details'); const t = d.textContent;
+      return !d.hidden && /^You: AV1 \\d+×\\d+ \\d+ fps [\\d.]+ [kM]b\\/s · (RED|Opus) /.test(d.children[0].textContent)
+        && /: AV1 \\d+×\\d+/.test(d.children[1].textContent) && /Connection: (direct|through the relay) · round trip \\d+ ms/.test(t); })()`, 'call details', 10000);
+    await alice.shot('call-details-phone');
+    await alice.click('#call-timer');
+    if (!(await alice.ev(`document.getElementById('call-details').hidden`))) throw new Error('call details stay open');
+    // Picture-in-picture (set by the Android app): only the other side's video.
+    const pip = await alice.ev(`(() => { document.documentElement.classList.add('pip');
+      const shown = ['.call-controls', '#call-name', '#call-timer', '#local-video'].filter((s) => getComputedStyle(document.querySelector(s)).display !== 'none');
+      const remote = getComputedStyle(document.getElementById('remote-video')).display;
+      document.documentElement.classList.remove('pip'); return { shown, remote }; })()`);
+    if (pip.shown.length || pip.remote === 'none') throw new Error(`picture-in-picture: ${JSON.stringify(pip)}`);
     await alice.waitFor(`(async () => { for (const d of Object.values(sc.down)) { const s = await d.pc.getStats(); let ok = false; s.forEach((r) => { if (r.type === 'inbound-rtp' && r.kind === 'audio' && r.totalSamplesReceived > 48000 && r.concealedSamples < r.totalSamplesReceived / 4) ok = true; }); if (ok) return true; } return false; })()`, 'RED audio decoded');
     await bob.waitFor(`document.getElementById('call').classList.contains('remote-video') && ${visible('#call-timer')} && /^\\d+:\\d\\d$/.test(${text('#call-timer')})`, 'remote video and a running timer');
     // Remote video full screen, self view in a corner, controls on screen.
@@ -633,13 +647,13 @@ try {
     await alice.page.call('DOM.setFileInputFiles', { files: [file], objectId: result.objectId });
     await alice.waitFor(img('#settings-avatar') + ` && ${img('#me-avatar')} && ${toast('photo was changed')} && !document.getElementById('photo-remove').hidden`, 'photo set, also on the settings button');
     const size = await alice.ev(`document.querySelector('#settings-avatar img').naturalWidth + 'x' + document.querySelector('#settings-avatar img').naturalHeight`);
-    if (size !== '256x256') throw new Error(`photo is ${size}`);
+    if (size !== '200x200') throw new Error(`photo is ${size}`); // the middle square, not enlarged
     await alice.shot('photo-settings');
     await alice.click('#settings-back');
     // Bob has alice as a contact: her row updates at once; her call shows it while ringing.
     await bob.waitFor(`!!${contactRow(ALICE)}.querySelector('.avatar img')?.naturalWidth`, 'bob sees the photo');
     await alice.ev(`${contactButton(BOB, 'call-voice')}.click(); true`, true);
-    await bob.waitFor(ringingFrom(ALICE) + ` && ${img('#incoming-avatar')}`, 'ringing with the photo');
+    await bob.waitFor(ringingFrom(ALICE) + ` && document.getElementById('incoming').classList.contains('photo') && getComputedStyle(document.getElementById('incoming')).backgroundImage.includes('blob:')`, 'ringing with the photo full screen');
     await bob.shot('incoming-photo-phone');
     await alice.click('#hangup');
     await bob.waitFor(idle, 'bob idle');

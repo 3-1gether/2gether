@@ -116,7 +116,7 @@ object Avatars {
         return BitmapFactory.decodeFile(file.path)
     }
 
-    private const val MAX_SIDE = 1024 // the web app sends 256x256
+    private const val MAX_SIDE = 1024 // the web app sends up to 1024x1024
 }
 
 /** The incoming-call notification: full-screen on the lock screen, ringtone until answered or 45 s. */

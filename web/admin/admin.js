@@ -193,7 +193,8 @@ function renderAccounts() {
 }
 
 function quality(p) {
-    let side = (s, text) => s && t(text, {rate: rate(s.bitrate), loss: percent(s.loss), jitter: digits(Math.round(s.jitter))});
+    let side = (s, text) => s && t(text, {rate: rate(s.bitrate), loss: percent(s.loss), jitter: digits(Math.round(s.jitter))})
+        + (s.codecs && s.codecs.length ? ` (${s.codecs.map(c => ({opus: 'Opus', red: 'Opus + RED'})[c] || c).join(', ')})` : '');
     let parts = [side(p.up, 'sends {rate}, {loss} lost, jitter {jitter} ms'), side(p.down, 'gets {rate}, {loss} lost, jitter {jitter} ms')];
     let line = el('span', 'row-sub quality' + ([p.up, p.down].some(s => s && s.loss > 0.05) ? ' bad' : ''));
     line.append(el('span', '', `${p.username}: ${parts.filter(Boolean).join(' · ') || t('connecting')}`));

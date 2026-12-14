@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- Over the caller's picture: keeps the name and the buttons at the bottom readable. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <gradient
+        android:angle="270"
+        android:centerColor="#00000000"
+        android:centerY="0.4"
+        android:endColor="#D9000000"
+        android:startColor="#40000000" />
+</shape>

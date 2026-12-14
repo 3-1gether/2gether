@@ -275,7 +275,7 @@ try {
     await boss.waitFor(`(() => { const r = document.querySelector('#live .live-call');
       return !!r && r.querySelector('.row-title').textContent === ${JSON.stringify(`${PAT} → ${KIM}`)}
         && /^Video call · \\d\\d:\\d\\d$/.test(r.querySelector('.row-sub').textContent)
-        && [...r.querySelectorAll('.quality')].filter((q) => /sends \\d+ kbit\\/s|sends [\\d.]+ Mbit\\/s/.test(q.textContent)).length === 2; })()`, 'the call with both sides flowing', 30000);
+        && [...r.querySelectorAll('.quality')].filter((q) => /sends (\\d+ kbit|[\\d.]+ Mbit)\\/s, [^·]* ms \\(AV1, Opus \\+ RED\\)/.test(q.textContent)).length === 2; })()`, 'the call with both sides flowing, and its codecs', 30000);
     if (await boss.ev(visible('#live-empty'))) throw new Error('"no calls" shown during a call');
     await boss.shot('calls-now');
     await p.click('#hangup');

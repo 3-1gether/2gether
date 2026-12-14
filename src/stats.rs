@@ -23,6 +23,7 @@ pub fn up(c: &UpConn) -> Value {
                 "bitrate": t.rate.estimate() * 8,
                 "maxBitrate": t.max_up_bitrate(),
                 "loss": f64::from(loss) / 256.0,
+                "codec": t.codec.mime_type,
             });
             let j = jitter_ms(jitter, t.codec.clock_rate);
             if j > 0.0 {
@@ -44,6 +45,7 @@ pub fn down(c: &DownConn) -> Value {
                 "bitrate": t.stats.rate.estimate() * 8,
                 "maxBitrate": t.stats.get_max_bitrate().0,
                 "loss": f64::from(loss) / 256.0,
+                "codec": t.remote.codec.mime_type,
             });
             let j = jitter_ms(jitter, t.remote.codec.clock_rate);
             if j > 0.0 {

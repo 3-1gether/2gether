@@ -235,7 +235,12 @@ fn summary(conns: Option<&Value>) -> Value {
     }
     let sum = |k: &str| tracks.iter().filter_map(|t| t[k].as_f64()).sum::<f64>();
     let max = |k: &str| tracks.iter().filter_map(|t| t[k].as_f64()).fold(0.0, f64::max);
-    json!({"bitrate": sum("bitrate"), "loss": max("loss"), "jitter": max("jitter")})
+    // Video first: "video/AV1", "audio/opus" → ["AV1", "opus"].
+    let mut codecs: Vec<&str> = tracks.iter().filter_map(|t| t["codec"].as_str()).collect();
+    codecs.sort_by_key(|c| !c.starts_with("video/"));
+    codecs.dedup();
+    let codecs: Vec<&str> = codecs.iter().map(|c| c.split_once('/').map_or(*c, |(_, n)| n)).collect();
+    json!({"bitrate": sum("bitrate"), "loss": max("loss"), "jitter": max("jitter"), "codecs": codecs})
 }
 
 /// The calls ringing or going on; for each person in one, what the server receives from them

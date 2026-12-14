@@ -5,13 +5,13 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
-import android.graphics.Outline
 import android.os.Bundle
 import android.os.SystemClock
+import android.view.Gravity
 import android.view.View
-import android.view.ViewOutlineProvider
 import android.widget.Button
 import android.widget.ImageView
+import android.widget.LinearLayout
 import android.widget.TextView
 import androidx.activity.ComponentActivity
 import androidx.core.content.ContextCompat
@@ -41,16 +41,14 @@ class IncomingCallActivity : ComponentActivity() {
         val name = intent.getStringExtra(Ringer.EXTRA_NAME).orEmpty()
         findViewById<TextView>(R.id.caller).text = name.ifEmpty { from }
         intent.getStringExtra(Ringer.EXTRA_AVATAR)?.let { Avatars.decode(File(it)) }?.let { face ->
-            findViewById<ImageView>(R.id.avatar).apply {
+            // The caller's picture over the whole screen; the name and buttons at the bottom, over a shade.
+            findViewById<ImageView>(R.id.photo).apply {
                 setImageBitmap(face)
-                scaleType = ImageView.ScaleType.CENTER_CROP
-                val side = (112 * resources.displayMetrics.density).toInt()
-                layoutParams = layoutParams.apply { width = side; height = side }
-                outlineProvider = object : ViewOutlineProvider() {
-                    override fun getOutline(view: View, outline: Outline) = outline.setOval(0, 0, view.width, view.height)
-                }
-                clipToOutline = true
+                visibility = View.VISIBLE
             }
+            findViewById<View>(R.id.shade).visibility = View.VISIBLE
+            findViewById<View>(R.id.avatar).visibility = View.GONE
+            findViewById<LinearLayout>(R.id.content).gravity = Gravity.BOTTOM or Gravity.CENTER_HORIZONTAL
         }
         val video = intent.getBooleanExtra(Ringer.EXTRA_VIDEO, false)
         val kind = getString(if (video) R.string.incoming_video else R.string.incoming_voice)
