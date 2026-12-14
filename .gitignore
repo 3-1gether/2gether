@@ -11,6 +11,7 @@
 *.p12
 *.pem
 *.key
+*.p8
 .env
 .env.*
 *service-account*.json
