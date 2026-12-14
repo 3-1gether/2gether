@@ -131,7 +131,7 @@ async fn sessions() {
     let s = login("alice", "alice-pw").await;
     assert_eq!(s.len(), 43, "32 bytes, base64url");
     let (code, v) = api("GET", "me", &s, Value::Null).await;
-    assert_eq!((code, v), (StatusCode::OK, json!({"username": "alice", "name": "", "avatar": 0, "settings": {"simple": false, "lang": ""}})));
+    assert_eq!((code, v), (StatusCode::OK, json!({"username": "alice", "name": "", "avatar": 0, "settings": {"simple": false, "lang": "", "voice": false}})));
     let (code, _) = api("GET", "me", "", Value::Null).await;
     assert_eq!(code, StatusCode::UNAUTHORIZED);
     let (code, _) = api("GET", "me", "garbage", Value::Null).await;
@@ -946,7 +946,7 @@ async fn setting_up_a_phone() {
     let row = |list: Value| list.as_array().unwrap().iter().find(|r| r["username"] == "bob").cloned().unwrap();
 
     // Nobody chose anything yet: each device keeps its own language.
-    assert_eq!(api("GET", "me", &b, Value::Null).await.1["settings"], json!({"simple": false, "lang": ""}));
+    assert_eq!(api("GET", "me", &b, Value::Null).await.1["settings"], json!({"simple": false, "lang": "", "voice": false}));
     // Only administrators, and only for accounts that exist.
     assert_eq!(api("PUT", "admin/settings/alice", &b, json!({"simple": true})).await.0, StatusCode::FORBIDDEN);
     assert_eq!(api("PUT", "admin/contacts/alice/bob", &b, Value::Null).await.0, StatusCode::FORBIDDEN);
@@ -958,13 +958,13 @@ async fn setting_up_a_phone() {
 
     // Settings: bob's phone hears at once.
     assert_eq!(api("PUT", "admin/settings/bob", &a, json!({"lang": "de"})).await.0, StatusCode::BAD_REQUEST);
-    assert_eq!(api("PUT", "admin/settings/bob", &a, json!({"simple": true, "lang": "fa"})).await.0, StatusCode::NO_CONTENT);
-    assert_eq!(eb.wait("settings").await["settings"], json!({"simple": true, "lang": "fa"}));
-    assert_eq!(api("GET", "me", &b, Value::Null).await.1["settings"], json!({"simple": true, "lang": "fa"}));
+    assert_eq!(api("PUT", "admin/settings/bob", &a, json!({"simple": true, "lang": "fa", "voice": true})).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(eb.wait("settings").await["settings"], json!({"simple": true, "lang": "fa", "voice": true}));
+    assert_eq!(api("GET", "me", &b, Value::Null).await.1["settings"], json!({"simple": true, "lang": "fa", "voice": true}));
     // The user changes one; the other stays.
     assert_eq!(api("PUT", "settings", &b, json!({"simple": false})).await.0, StatusCode::NO_CONTENT);
-    assert_eq!(eb.wait("settings").await["settings"], json!({"simple": false, "lang": "fa"}));
-    assert_eq!(row(api("GET", "admin/accounts", &a, Value::Null).await.1)["settings"], json!({"simple": false, "lang": "fa"}));
+    assert_eq!(eb.wait("settings").await["settings"], json!({"simple": false, "lang": "fa", "voice": true}));
+    assert_eq!(row(api("GET", "admin/accounts", &a, Value::Null).await.1)["settings"], json!({"simple": false, "lang": "fa", "voice": true}));
 
     // Contacts, in the order added.
     assert_eq!(api("PUT", "admin/contacts/bob/carol", &a, Value::Null).await.0, StatusCode::NO_CONTENT);

@@ -353,16 +353,17 @@ async fn me(headers: HeaderMap) -> ApiResult {
     let mut st = lock();
     let (name, avatar) = st.profile(&a.user);
     let d = st.user(&a.user);
-    ok(json!({"username": a.user, "name": name, "avatar": avatar, "settings": {"simple": d.simple, "lang": d.lang}}))
+    ok(json!({"username": a.user, "name": name, "avatar": avatar, "settings": d.settings()}))
 }
 
 #[derive(Deserialize)]
 struct SettingsChange {
     simple: Option<bool>,
     lang: Option<String>,
+    voice: Option<bool>,
 }
 
-/// Simple mode and the language, which the back office can set too; the user's devices get a
+/// Simple mode, its kind of call and the language, which the back office can set too; the user's devices get a
 /// `settings` event.
 async fn set_settings(headers: HeaderMap, body: Bytes) -> ApiResult {
     let a = auth(&headers)?;
@@ -382,7 +383,10 @@ fn change_settings(user: &str, body: &Bytes) -> ApiResult {
     if let Some(lang) = s.lang {
         d.lang = lang;
     }
-    let ev = json!({"type": "settings", "settings": {"simple": d.simple, "lang": d.lang}});
+    if let Some(voice) = s.voice {
+        d.voice = voice;
+    }
+    let ev = json!({"type": "settings", "settings": d.settings()});
     st.save_user(user);
     st.emit(user, &ev);
     no_content()

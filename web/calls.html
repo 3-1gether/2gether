@@ -93,9 +93,10 @@
       <button id="lang-button" class="settings-row" type="button" aria-haspopup="dialog"><svg data-icon="globe"></svg><span>Language</span><span id="lang-value" class="row-value"></span><svg data-icon="chevron-right" class="chevron"></svg></button>
       <label class="settings-row" for="simple-toggle">
         <svg data-icon="layout-grid"></svg>
-        <span class="row-main"><span>Simple mode</span><span id="simple-hint" class="row-hint">Big photos; one tap starts a video call</span></span>
+        <span class="row-main"><span>Simple mode</span><span id="simple-hint" class="row-hint">Big photos; one tap starts a call</span></span>
         <input id="simple-toggle" class="switch" type="checkbox" role="switch" aria-describedby="simple-hint">
       </label>
+      <button id="tap-button" class="settings-row" type="button" aria-haspopup="dialog" hidden><svg data-icon="phone"></svg><span>Tapping a photo starts</span><span id="tap-value" class="row-value"></span><svg data-icon="chevron-right" class="chevron"></svg></button>
     </div>
   </section>
   <section class="settings-group">
@@ -243,6 +244,17 @@
       <div class="choice"><input type="radio" name="theme" id="theme-system" value="system"><label for="theme-system">System</label></div>
       <div class="choice"><input type="radio" name="theme" id="theme-light" value="light"><label for="theme-light">Light</label></div>
       <div class="choice"><input type="radio" name="theme" id="theme-dark" value="dark"><label for="theme-dark">Dark</label></div>
+    </fieldset>
+    <div class="dialog-actions"><button class="btn ghost" value="cancel">Cancel</button></div>
+  </form>
+</dialog>
+
+<dialog id="tap-dialog" class="dialog" aria-labelledby="tap-dialog-title">
+  <form method="dialog" class="dialog-form">
+    <h2 id="tap-dialog-title">Tapping a photo starts</h2>
+    <fieldset class="choices" aria-labelledby="tap-dialog-title">
+      <div class="choice"><input type="radio" name="tap" id="tap-video" value="video"><label for="tap-video">Video call</label></div>
+      <div class="choice"><input type="radio" name="tap" id="tap-voice" value="voice"><label for="tap-voice">Voice call</label></div>
     </fieldset>
     <div class="dialog-actions"><button class="btn ghost" value="cancel">Cancel</button></div>
   </form>

@@ -14,6 +14,7 @@ const NAME_KEY = 'twogether-calls-name';
 const AVATAR_KEY = 'twogether-calls-avatar';
 const SEEN_KEY = 'twogether-calls-seen';
 const SIMPLE_KEY = 'twogether-calls-simple';
+const VOICE_KEY = 'twogether-calls-voice';
 translatePage();
 const TITLE = document.title;
 
@@ -355,6 +356,7 @@ function signedOut(message) {
     contacts = [];
     contactsLoaded = false;
     historyEntries = [];
+    setVoiceTaps(false);
     setSimple(false); // the account's: the next one brings its own
     renderHistory();
     showScreen('auth');
@@ -441,21 +443,35 @@ function openSettings() {
 
 // In simple mode only a touch held on the button opens them, so a stray touch changes nothing.
 let settingsHold = null, settingsHeld = false;
+function settingsHoldDone() {
+    clearTimeout(settingsHold);
+    if(!settingsHeld) {
+        settingsHeld = true;
+        openSettings();
+    }
+}
 $('settings-button').onpointerdown = () => {
     settingsHeld = false;
     if(simple)
-        settingsHold = setTimeout(() => { settingsHeld = true; openSettings(); }, 700);
+        settingsHold = setTimeout(settingsHoldDone, 700);
 };
 $('settings-button').onpointerup = $('settings-button').onpointerleave = $('settings-button').onpointercancel =
     () => clearTimeout(settingsHold);
-$('settings-button').oncontextmenu = e => simple && e.preventDefault();
+// Android's own touch and hold, which comes even if the browser took the touch over meanwhile.
+$('settings-button').oncontextmenu = e => {
+    if(!simple)
+        return;
+    e.preventDefault();
+    settingsHoldDone();
+};
 $('settings-button').onclick = e => {
-    if(settingsHeld)
-        settingsHeld = false;
-    else if(simple && e.detail !== 0) // a tap, not the keyboard
-        toast(t('Touch and hold to open the settings.'));
-    else
+    // A hold may end without a click (Android's touch and hold), so the flag can be stale here.
+    let held = settingsHeld;
+    settingsHeld = false;
+    if(!simple || e.detail === 0) // the keyboard always opens them
         openSettings();
+    else if(!held)
+        toast(t('Touch and hold to open the settings.'));
 };
 $('settings-back').onclick = () => history.back();
 window.addEventListener('popstate', () => {
@@ -518,15 +534,17 @@ function setLanguage(lang) {
     location.reload();
 }
 
-/* Simple mode: big photos of the contacts, in the order they were added; one tap, a video call.
-   No Recent, no adding; the settings open only when held. */
+/* Simple mode: big photos of the contacts, in the order they were added; one tap, a video call
+   (or a voice call, as chosen). No Recent, no adding; the settings open only when held. */
 let simple = load(SIMPLE_KEY) === '1';
+let voiceTaps = load(VOICE_KEY) === '1';
 
 function setSimple(on) {
     simple = on;
     save(SIMPLE_KEY, on ? '1' : null);
     $('home').classList.toggle('simple', on);
     $('simple-toggle').checked = on;
+    $('tap-button').hidden = !on;
     $('settings-button').setAttribute('aria-label', t(on ? 'Settings (touch and hold)' : 'Settings'));
     $('settings-button').title = $('settings-button').getAttribute('aria-label');
     if(on)
@@ -545,10 +563,37 @@ $('simple-toggle').onchange = async () => {
     }
 };
 
+function setVoiceTaps(on) {
+    voiceTaps = on;
+    save(VOICE_KEY, on ? '1' : null);
+    $('tap-value').textContent = t(on ? 'Voice call' : 'Video call');
+    if(simple)
+        renderContacts();
+}
+
+$('tap-button').onclick = () => {
+    for(let radio of $('tap-dialog').querySelectorAll('input'))
+        radio.checked = radio.value === (voiceTaps ? 'voice' : 'video');
+    $('tap-dialog').showModal();
+};
+for(let radio of document.querySelectorAll('input[name=tap]')) {
+    radio.onchange = async () => {
+        $('tap-dialog').close();
+        try {
+            await api('PUT', 'settings', {voice: radio.value === 'voice'});
+            setVoiceTaps(radio.value === 'voice');
+        } catch(err) {
+            toast(err.message);
+        }
+    };
+}
+
 /** The account's settings, which the back office can change too: from GET me and the event socket. */
 function applySettings(s) {
     if(!s)
         return;
+    if(!!s.voice !== voiceTaps)
+        setVoiceTaps(!!s.voice);
     if(s.simple !== simple)
         setSimple(s.simple);
     // Empty: never chosen for the account, each device keeps its own. Not during a call:
@@ -743,11 +788,11 @@ function renderContacts() {
             li.dataset.username = c.username;
             let b = el('button');
             b.type = 'button';
-            b.setAttribute('aria-label', t('Video call {name}', {name: label}));
+            b.setAttribute('aria-label', t(voiceTaps ? 'Voice call {name}' : 'Video call {name}', {name: label}));
             let hint = el('span', 'big-hint');
-            hint.append(icon('video'), el('span', '', t('Video call')));
+            hint.append(icon(voiceTaps ? 'phone' : 'video'), el('span', '', t(voiceTaps ? 'Voice call' : 'Video call')));
             b.append(avatar(label, c.username, c.avatar, c.online), el('span', 'big-name', label), hint);
-            b.onclick = () => startCall(c.username, true, c);
+            b.onclick = () => startCall(c.username, !voiceTaps, c);
             li.append(b);
             ul.append(li);
             continue;
@@ -2510,6 +2555,7 @@ $('update-download').onclick = () => {
 async function start() {
     for(let svg of document.querySelectorAll('svg[data-icon]'))
         setIcon(svg, svg.dataset.icon);
+    setVoiceTaps(voiceTaps);
     setSimple(simple); // as last time, until the server says
     try {
         config = await api('GET', 'config');

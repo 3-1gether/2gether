@@ -73,8 +73,8 @@ Failed logins are delayed 200 ms, as Galène does for passwords.
 | `POST claim` (no auth) | `{"username", "code", "password"}` → `{"session", "username", "name", "avatar"}`: the holder of an invite code chooses the password of an account that has none, and is signed in. The code then stops working. 410 if the code is wrong, expired or used, or the account has a password; 400 for a bad password (the code still works). |
 | `POST login` (no auth) | `{"username", "password"}` → `{"session", "username", "name", "avatar"}` |
 | `POST logout` | → 204 (this session only) |
-| `GET me` | → `{"username", "name", "avatar", "settings": {"simple": bool, "lang": ""\|"system"\|"en"\|"fa"}}` |
-| `PUT settings` | `{"simple"?: bool, "lang"?: "system"\|"en"\|"fa"}` → 204 (400 for another language): the account's settings, which the back office can change too. `simple` is simple mode (the home screen is big photos of the contacts, in the order added; one tap starts a video call; no Recent, no adding, the settings open when their button is held). `lang` is empty until chosen in the app or the back office; until then each device keeps its own. Sends a `settings` event. |
+| `GET me` | → `{"username", "name", "avatar", "settings": {"simple": bool, "lang": ""\|"system"\|"en"\|"fa", "voice": bool}}` |
+| `PUT settings` | `{"simple"?: bool, "lang"?: "system"\|"en"\|"fa", "voice"?: bool}` → 204 (400 for another language): the account's settings, which the back office can change too. `simple` is simple mode (the home screen is big photos of the contacts, in the order added; one tap starts a video call, or a voice call with `voice`; no Recent, no adding, the settings open when their button is held). `lang` is empty until chosen in the app or the back office; until then each device keeps its own. Sends a `settings` event. |
 | `PUT name` | `{"name"}` → 204. Trimmed; at most 64 characters, no control characters or bidirectional overrides (400 otherwise); empty clears it. Sends a `profile` event. |
 | `PUT avatar` | body: the JPEG (any `Content-Type`) → `{"avatar": version}`; 400 if not a JPEG, 413 over 256 KiB. Sends a `profile` event. |
 | `DELETE avatar` | → 204. Sends a `profile` event if there was one. |
@@ -141,7 +141,7 @@ also counts as being *online*.
 {"type": "answered-elsewhere", "id": "…"}
 {"type": "presence",  "username": "…", "online": true, "seen": 0}
 {"type": "profile",   "username": "…", "name": "…", "avatar": 0}
-{"type": "settings",  "settings": {"simple": false, "lang": "fa"}}
+{"type": "settings",  "settings": {"simple": false, "lang": "fa", "voice": false}}
 {"type": "contacts"}
 ```
 

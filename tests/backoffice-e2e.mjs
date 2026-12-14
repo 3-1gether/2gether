@@ -352,6 +352,23 @@ try {
     await p.waitFor(`${visible('#call')} && document.getElementById('call-name').textContent === ${JSON.stringify(BOSS)}`, 'one tap calls');
     await p.click('#hangup');
     await p.waitFor(`${visible('#home')}`, 'call over', 10000);
+    // The back office makes a tap a voice call.
+    await boss.ev(`(() => { const s = document.getElementById('account-call'); s.value = 'voice'; s.dispatchEvent(new Event('change')); return true; })()`);
+    await p.waitFor(`document.querySelector('#contacts .big-contact button')?.getAttribute('aria-label') === ${JSON.stringify(`Voice call ${BOSS}`)}`, 'a tap calls with voice');
+    await p.ev(`document.querySelector('#contacts .big-contact button').click(); true`);
+    await p.waitFor(`${visible('#call')} && current && current.video === false`, 'a voice call');
+    await p.click('#hangup');
+    await p.waitFor(`${visible('#home')}`, 'voice call over', 10000);
+    // Android's own touch and hold (contextmenu) opens the settings too; pat goes back to video there.
+    await p.ev(`${button}.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true})); ${button}.dispatchEvent(new PointerEvent('pointercancel', {bubbles: true}));
+      ${button}.dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true})); true`);
+    await p.waitFor(`${visible('#settings')} && ${visible('#tap-button')} && ${text('#tap-value')} === 'Voice call'`, 'held the Android way: the settings, voice chosen');
+    await p.click('#tap-button');
+    await p.click('#tap-video');
+    await p.waitFor(`!document.getElementById('tap-dialog').open && ${text('#tap-value')} === 'Video call'`, 'video again');
+    await boss.waitFor(`document.getElementById('account-call').value === 'video'`, 'the back office shows video', 12000);
+    await p.ev(`history.back(); true`);
+    await p.waitFor(`${visible('#home')} && document.querySelector('#contacts .big-contact button')?.getAttribute('aria-label') === ${JSON.stringify(`Video call ${BOSS}`)}`, 'a tap calls with video again');
     // Pat turns it off in the app's settings; the back office sees it.
     await p.ev(`${button}.dispatchEvent(new KeyboardEvent('keydown')); ${button}.click(); true`);
     await p.waitFor(visible('#settings'), 'the keyboard opens the settings');

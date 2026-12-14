@@ -86,6 +86,15 @@ pub struct UserData {
     /// The app's language ("system", "en" or "fa"); empty until chosen in the app or the back
     /// office, and then each device keeps its own.
     pub lang: String,
+    /// In simple mode, a tap on a photo starts a voice call instead of a video call.
+    pub voice: bool,
+}
+
+impl UserData {
+    /// What `GET me`, the `settings` event and the back office show of the settings.
+    pub fn settings(&self) -> Value {
+        json!({"simple": self.simple, "lang": self.lang, "voice": self.voice})
+    }
 }
 
 pub struct Call {

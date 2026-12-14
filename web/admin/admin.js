@@ -427,6 +427,7 @@ function fillAccount(username) {
     $('account-contacts-count').textContent = digits(a.contacts.length);
     $('account-simple').checked = a.settings.simple;
     $('account-lang').value = a.settings.lang || 'system';
+    $('account-call').value = a.settings.voice ? 'voice' : 'video';
     return true;
 }
 
@@ -458,6 +459,7 @@ $('account-photo-remove').onclick = () => act(async () => {
 
 $('account-simple').onchange = () => act(() => api('PUT', `admin/settings/${user()}`, {simple: $('account-simple').checked}));
 $('account-lang').onchange = () => act(() => api('PUT', `admin/settings/${user()}`, {lang: $('account-lang').value}));
+$('account-call').onchange = () => act(() => api('PUT', `admin/settings/${user()}`, {voice: $('account-call').value === 'voice'}));
 
 $('account-contacts').onclick = () => {
     fillContacts();

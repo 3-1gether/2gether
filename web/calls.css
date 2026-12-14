@@ -66,7 +66,8 @@ button.settings-row:hover { background: var(--surface-2); }
 .big-hint { display: inline-flex; align-items: center; gap: 6px; color: var(--ok); font-weight: 600; font-size: 15px; }
 .big-hint svg { width: 20px; height: 20px; }
 .big-name { font-size: 21px; font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-#settings-button { -webkit-touch-callout: none; user-select: none; }
+/* Held in simple mode: a finger drifting while held mustn't turn into a scroll, which cancels the hold. */
+#settings-button { -webkit-touch-callout: none; user-select: none; touch-action: none; }
 
 /* An on/off switch (a checkbox with role=switch). */
 input.switch {

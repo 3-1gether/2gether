@@ -125,9 +125,16 @@
       </div>
       <button id="account-contacts" type="button" class="settings-row" aria-haspopup="dialog"><span>Contacts</span><span id="account-contacts-count" class="row-value"></span></button>
       <label class="settings-row" for="account-simple">
-        <span class="row-main"><span>Simple mode</span><span id="account-simple-hint" class="row-hint">Big photos of their contacts; one tap starts a video call</span></span>
+        <span class="row-main"><span>Simple mode</span><span id="account-simple-hint" class="row-hint">Big photos of their contacts; one tap starts a call</span></span>
         <input id="account-simple" class="switch" type="checkbox" role="switch" aria-describedby="account-simple-hint">
       </label>
+      <div class="settings-row">
+        <label for="account-call">Tapping a photo starts</label>
+        <select id="account-call">
+          <option value="video">A video call</option>
+          <option value="voice">A voice call</option>
+        </select>
+      </div>
       <div class="settings-row">
         <label for="account-lang">Language</label>
         <select id="account-lang">

@@ -61,7 +61,7 @@ pub(super) async fn accounts(headers: HeaderMap) -> AdminResult {
                 "username": u, "name": data.name, "avatar": data.avatar, "admin": is_admin(&desc, d),
                 "password": !d.password.kind.is_empty(), "invite": invite, "online": online,
                 "seen": data.seen, "lastCall": last_call, "devices": devices, "contacts": contacts,
-                "settings": {"simple": data.simple, "lang": data.lang},
+                "settings": data.settings(),
             })
         })
         .collect();

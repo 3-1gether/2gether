@@ -14,7 +14,7 @@
 #account-dialog .settings-card { border: 1px solid var(--border); border-radius: 14px; overflow: hidden; }
 .card-title { font-size: 13px; color: var(--muted); margin: 6px 0 -4px; font-weight: 600; }
 .settings-row .row-value { margin-inline-start: auto; color: var(--muted); }
-#account-lang { margin-inline-start: auto; width: auto; }
+#account-lang, #account-call { margin-inline-start: auto; width: auto; }
 #contact-list { margin: 0; padding: 0; }
 .pick-row { display: flex; gap: 8px; }
 .pick-row select { flex: 1; min-width: 0; }
