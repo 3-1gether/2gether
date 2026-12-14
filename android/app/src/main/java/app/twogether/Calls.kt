@@ -77,13 +77,6 @@ fun isCallsPage(url: String?, server: String): Boolean {
     return path == "/calls" || path.startsWith("/calls/")
 }
 
-/**
- * The media volume for a call volume of [call] out of [callMax], out of [mediaMax]: the same
- * share, and never silent (the lowest call volume is still heard).
- */
-fun mediaVolumeFor(call: Int, callMax: Int, mediaMax: Int): Int =
-    if (callMax <= 0) mediaMax else ((call * mediaMax + callMax / 2) / callMax).coerceIn(1, mediaMax)
-
 fun acceptUrl(server: String, id: String) = "${server.trimEnd('/')}/calls/#accept=$id"
 
 fun apiUrl(server: String, path: String) = "${server.trimEnd('/')}/calls-api/v1/$path"

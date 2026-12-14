@@ -15,16 +15,6 @@ import kotlin.concurrent.thread
 
 class CallsTest {
     @Test
-    fun mediaFollowsTheCallVolume() {
-        assertEquals(15, mediaVolumeFor(7, 7, 15))
-        assertEquals(9, mediaVolumeFor(4, 7, 15)) // 8.57, rounded
-        assertEquals(2, mediaVolumeFor(1, 7, 15))
-        assertEquals("never silent", 1, mediaVolumeFor(0, 5, 25))
-        assertEquals(25, mediaVolumeFor(5, 5, 25))
-        assertEquals(15, mediaVolumeFor(3, 0, 15))
-    }
-
-    @Test
     fun parsesIncomingAndCancelled() {
         val server = "https://host:8443"
         assertEquals(

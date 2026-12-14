@@ -8,11 +8,8 @@ import android.app.LocaleManager
 import android.app.NotificationManager
 import android.app.PictureInPictureParams
 import android.app.UiModeManager
-import android.content.BroadcastReceiver
 import android.content.ContentValues
-import android.content.Context
 import android.content.Intent
-import android.content.IntentFilter
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
@@ -173,7 +170,6 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
-        followCallVolume(false)
         MeetingService.stop(this)
         releaseProximity()
         web.destroy()
@@ -305,10 +301,9 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * During a call the volume keys set the phone's call volume, as in other calling apps, on
-     * every phone and whatever else plays. Picture-in-picture and the lock screen set it too
-     * (Android does that whenever the phone is in call mode, which the WebView turns on for echo
-     * cancelling).
+     * During a call the volume keys set the media volume: the WebView plays the call as media.
+     * Android would set the call volume instead (the phone is in call mode, which the WebView
+     * turns on for echo cancelling), which doesn't change how loud the call is.
      */
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         val direction = when (keyCode) {
@@ -317,7 +312,7 @@ class MainActivity : ComponentActivity() {
             else -> return super.onKeyDown(keyCode, event)
         }
         if (!inCall) return super.onKeyDown(keyCode, event)
-        audio.adjustStreamVolume(AudioManager.STREAM_VOICE_CALL, direction, AudioManager.FLAG_SHOW_UI)
+        audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, AudioManager.FLAG_SHOW_UI)
         return true
     }
 
@@ -325,45 +320,8 @@ class MainActivity : ComponentActivity() {
         (inCall && (keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN)) ||
             super.onKeyUp(keyCode, event)
 
-    /** The media volume before the call, while media follows the call volume; -1 otherwise. */
-    private var mediaVolumeBefore = -1
-
-    private val callVolumeChanged = object : BroadcastReceiver() {
-        override fun onReceive(context: Context, intent: Intent) {
-            if (intent.getIntExtra(EXTRA_VOLUME_STREAM_TYPE, -1) == AudioManager.STREAM_VOICE_CALL) setMediaToCallVolume()
-        }
-    }
-
-    /**
-     * The WebView plays the call as media on some phones and as a voice call on others (even
-     * from one call to the next), so during a call the media volume follows the call volume,
-     * and goes back to what it was after.
-     */
-    private fun followCallVolume(on: Boolean) {
-        if (on == (mediaVolumeBefore >= 0)) return
-        if (on) {
-            mediaVolumeBefore = audio.getStreamVolume(AudioManager.STREAM_MUSIC)
-            ContextCompat.registerReceiver(this, callVolumeChanged, IntentFilter(VOLUME_CHANGED), ContextCompat.RECEIVER_NOT_EXPORTED)
-            setMediaToCallVolume()
-        } else {
-            unregisterReceiver(callVolumeChanged)
-            runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC, mediaVolumeBefore, 0) }
-            mediaVolumeBefore = -1
-        }
-    }
-
-    private fun setMediaToCallVolume() {
-        val volume = mediaVolumeFor(
-            audio.getStreamVolume(AudioManager.STREAM_VOICE_CALL),
-            audio.getStreamMaxVolume(AudioManager.STREAM_VOICE_CALL),
-            audio.getStreamMaxVolume(AudioManager.STREAM_MUSIC),
-        )
-        runCatching { audio.setStreamVolume(AudioManager.STREAM_MUSIC, volume, 0) }
-    }
-
     private fun setInCall(active: Boolean, video: Boolean) {
         inCall = active
-        followCallVolume(active)
         releaseProximity()
         val power = getSystemService(PowerManager::class.java)
         if (active && !video && power.isWakeLockLevelSupported(PowerManager.PROXIMITY_SCREEN_OFF_WAKE_LOCK)) {
@@ -656,9 +614,6 @@ class MainActivity : ComponentActivity() {
         private const val KEY_SERVER = "server"
         private const val CALLS = "calls/"
         private const val CALL_MAX_MS = 12 * 60 * 60 * 1000L // a call's token lifetime
-        // Sent by Android on every volume change (AudioManager's hidden VOLUME_CHANGED_ACTION).
-        private const val VOLUME_CHANGED = "android.media.VOLUME_CHANGED_ACTION"
-        private const val EXTRA_VOLUME_STREAM_TYPE = "android.media.EXTRA_VOLUME_STREAM_TYPE"
 
         /** The page shown while this activity is resumed, so the messaging service knows the page rings. */
         @Volatile var resumedUrl: String? = null
