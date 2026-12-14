@@ -42,12 +42,11 @@ const ICONS = {
     pencil: '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>',
     x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
     check: '<path d="M20 6 9 17l-5-5"/>',
+    'screen-share': '<path d="M13 3H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-3"/><path d="M8 21h8"/><path d="M12 17v4"/><path d="m17 8 5-5"/><path d="M17 3h5v5"/>',
+    'screen-share-off': '<path d="M13 3H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-3"/><path d="M8 21h8"/><path d="M12 17v4"/><path d="m22 3-5 5"/><path d="m17 3 5 5"/>',
     'volume-2': '<path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/>',
     bluetooth: '<path d="m7 7 10 10-5 5V2l5 5L7 17"/>',
     headphones: '<path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3"/>',
-    'life-buoy': '<circle cx="12" cy="12" r="10"/><path d="m4.93 4.93 4.24 4.24"/><path d="m14.83 9.17 4.24-4.24"/><path d="m14.83 14.83 4.24 4.24"/><path d="m9.17 14.83-4.24 4.24"/><circle cx="12" cy="12" r="4"/>',
-    circle: '<circle cx="12" cy="12" r="9"/>',
-    square: '<rect width="16" height="16" x="4" y="4" rx="2"/>',
     'battery-low': '<rect width="16" height="10" x="2" y="7" rx="2" ry="2"/><path d="M22 11v2"/><path d="M6 11v2"/>',
     signal: '<path d="M2 20h.01"/><path d="M7 20v-4"/><path d="M12 20v-8"/>',
 };
@@ -1344,7 +1343,8 @@ function updateControls() {
     let share = $('share-screen');
     share.hidden = c.state !== 'active' || !canShareScreen();
     share.setAttribute('aria-pressed', !!c.screen);
-    share.setAttribute('aria-label', t(c.screen ? 'Stop sharing your screen' : 'Ask for help'));
+    share.setAttribute('aria-label', t(c.screen ? 'Stop sharing your screen' : 'Share your screen'));
+    setIcon(share.querySelector('svg'), c.screen ? 'screen-share-off' : 'screen-share');
     updateAudioButton();
     $('camera').setAttribute('aria-pressed', cameraOff);
     $('camera').setAttribute('aria-label', t(cameraOff ? 'Turn camera on' : 'Turn camera off'));
@@ -1497,6 +1497,7 @@ function joinCall() {
         } else if(kind === 'join') {
             publish(conn);
             publishScreen(conn);
+            // A shared screen reaches voice calls too.
             conn.request({'': c.video ? ['audio', 'video'] : ['audio'], screenshare: ['video']});
             sendCamera(conn);
         }
@@ -1507,21 +1508,13 @@ function joinCall() {
         if(kind === 'camera') {
             (c.cameraOff ||= {})[id] = !(value && value.on);
             renderStage();
-        } else if(kind === 'help') {
-            (c.help ||= {})[id] = !!(value && value.control);
-            renderStage();
-        } else if(kind === 'control') {
-            // A helper's tap, swipe or key on our shared screen: only while we let them.
-            if(c.screen && c.screen.control && value && typeof value === 'object')
-                native('remoteInput', JSON.stringify(value));
         } else if(kind === 'status') {
             gotStatus(id, username, value);
         }
     };
     conn.ondownstream = s => {
-        // they (re)joined: tell them how our camera, screen, connection and battery are
+        // they (re)joined: tell them how our camera, connection and battery are
         sendCamera(conn);
-        sendHelp(conn);
         sendStatus(conn);
         s.ondowntrack = () => gotRemote(s);
         s.onclose = replace => {
@@ -1681,14 +1674,8 @@ function renderStage() {
             video.play().catch(() => {});
         }
         let screen = isScreen(s);
-        let control = screen && !!(c.help && c.help[s.source]);
-        tile.querySelector('.tile-name').textContent = !screen ? label :
-            t(control ? "{name}'s screen" : "{name}'s screen (view only)", {name: label});
+        tile.querySelector('.tile-name').textContent = screen ? t("{name}'s screen", {name: label}) : label;
         tile.classList.toggle('screen', screen);
-        tile.classList.toggle('control', control);
-        tile.dataset.source = s.source;
-        if(control && !tile.querySelector('.tile-nav'))
-            tile.append(screenNav());
         tile.classList.toggle('no-video', s.stream.getVideoTracks().length === 0 || (!screen && (!c.video || cameraOff(s))));
         tile.classList.remove('ringing');
     }
@@ -1897,10 +1884,7 @@ function hangup(reason) {
 $('hangup').onclick = () => hangup();
 
 // Tapping the other side's video hides the name and buttons; tapping again brings them back.
-$('remote-video').onclick = $('grid').onclick = e => {
-    if(!e.target.closest('.tile.screen.control'))
-        $('call').classList.toggle('bare');
-};
+$('remote-video').onclick = $('grid').onclick = () => $('call').classList.toggle('bare');
 
 // Adding someone: a contact who isn't in the call; it rings for them.
 $('add-person').onclick = () => {
@@ -2106,23 +2090,38 @@ $('audio-route').onclick = () => {
     $('audio-dialog').showModal();
 };
 
-/* ---------- asking for help: the Android app shares its screen, helpers control it ---------- */
+/* ---------- sharing the screen (view only) ---------- */
 
-/** Only the Android app: browsers and iPhones can't be controlled from afar
- *  (TwogetherNative.startScreenShare, docs/calls-api.md, App bridge). */
+/** Desktop browsers, and the Android app, which captures the screen itself
+ *  (TwogetherNative.startScreenShare): phone browsers and iPhones can't. */
 function canShareScreen() {
     let n = window.TwogetherNative;
-    return !!n && typeof n.startScreenShare === 'function';
+    if(n)
+        return typeof n.startScreenShare === 'function';
+    return !!(navigator.mediaDevices && navigator.mediaDevices.getDisplayMedia) && !/Android|iPhone|iPad/i.test(navigator.userAgent);
 }
 
-$('share-screen').onclick = () => {
+$('share-screen').onclick = async () => {
     let c = current;
     if(!c || c.state !== 'active')
         return;
-    if(c.screen)
+    if(c.screen) {
         stopScreenShare();
-    else
+        return;
+    }
+    if(window.TwogetherNative) {
         native('startScreenShare'); // Android asks the user, then sends the screen: see 'twogether-screen'
+        return;
+    }
+    let stream;
+    try {
+        stream = await navigator.mediaDevices.getDisplayMedia({video: {frameRate: {ideal: 15, max: 30}}, audio: false});
+    } catch(e) {
+        if(e.name !== 'NotAllowedError') // the user said no
+            toast(t("Couldn't share your screen: {error}", {error: e.message}));
+        return;
+    }
+    shareScreen(c, stream);
 };
 
 /** Sends [stream] as the call's shared screen; [stop] cleans up its source. */
@@ -2133,9 +2132,11 @@ function shareScreen(c, stream, stop) {
             stop();
         return;
     }
+    let track = stream.getVideoTracks()[0];
     // Text stays sharp: when the network can't keep up, fewer frames rather than a blurred screen.
-    stream.getVideoTracks()[0].contentHint = 'detail';
-    c.screen = {stream, stop, control: false};
+    track.contentHint = 'detail';
+    track.onended = () => current === c && c.screen && c.screen.stream === stream && stopScreenShare(); // the browser's own "Stop sharing"
+    c.screen = {stream, stop};
     if(sc)
         publishScreen(sc);
     updateControls();
@@ -2155,17 +2156,6 @@ function publishScreen(conn) {
     s.up = up;
 }
 
-/** Tells the others whether they may control our shared screen. */
-function sendHelp(conn) {
-    let s = current && current.screen;
-    if(conn && s)
-        try {
-            conn.userMessage('help', '', {control: s.control}, true);
-        } catch(e) {
-            console.warn(e);
-        }
-}
-
 function stopScreenShare() {
     let c = current, s = c && c.screen;
     if(!s)
@@ -2179,9 +2169,8 @@ function stopScreenShare() {
     updateControls();
 }
 
-// The Android app's screen: 'control:1' (helpers may tap: the accessibility service is on) or
-// 'control:0', then JPEG frames (base64) over a message port, drawn on a canvas whose stream is
-// sent; 'end' when the user stops sharing from Android's own controls.
+// The Android app's screen: JPEG frames (base64) over a message port, drawn on a canvas whose
+// stream is sent; 'end' when the user stops sharing from Android's own controls.
 window.addEventListener('message', e => {
     if(e.data !== 'twogether-screen' || !e.ports || !e.ports[0])
         return;
@@ -2217,24 +2206,16 @@ window.addEventListener('message', e => {
         }
         busy = false;
     };
-    let mine = () => current === c && c.screen && c.screen.stream === stream;
     port.onmessage = m => {
         if(m.data === 'end') {
-            if(mine())
+            if(current === c && c.screen && c.screen.stream === stream)
                 stopScreenShare();
-        } else if(m.data === 'control:1' || m.data === 'control:0') {
-            if(mine()) {
-                c.screen.control = m.data === 'control:1';
-                sendHelp(sc);
-                if(c.screen.control)
-                    announce(t('They can now see and control your screen.'));
-            }
-        } else if(typeof m.data === 'string') {
-            // Only the newest frame matters: one that comes while another is decoded replaces it.
-            pending = m.data;
-            if(!busy)
-                decode();
+            return;
         }
+        // Only the newest frame matters: one that comes while another is decoded replaces it.
+        pending = typeof m.data === 'string' ? m.data : pending;
+        if(!busy)
+            decode();
     };
     shareScreen(c, stream, () => {
         clearInterval(keep);
@@ -2245,62 +2226,6 @@ window.addEventListener('message', e => {
         native('stopScreenShare');
     });
 });
-
-/* The helper's side: taps, presses and swipes on the shared screen, and Android's Back, Home
-   and Recent apps, sent to its owner as fractions of the screen. */
-
-function sendControl(source, value) {
-    if(sc && source)
-        try {
-            sc.userMessage('control', source, value);
-        } catch(e) {
-            console.warn(e);
-        }
-}
-
-function screenNav() {
-    let nav = el('div', 'tile-nav');
-    for(let [key, name, label] of [['back', 'arrow-left', t('Back')], ['home', 'circle', t('Home')], ['recents', 'square', t('Recent apps')]])
-        nav.append(iconButton(name, label, e => sendControl(e.currentTarget.closest('.tile').dataset.source, {type: 'key', key})));
-    return nav;
-}
-
-/** Where [e] is on the picture in [video] (shown whole, maybe with bars), as fractions; null off it. */
-function screenPoint(video, e) {
-    let r = video.getBoundingClientRect(), vw = video.videoWidth, vh = video.videoHeight;
-    if(!vw || !vh)
-        return null;
-    let scale = Math.min(r.width / vw, r.height / vh), w = vw * scale, h = vh * scale;
-    let x = (e.clientX - r.left - (r.width - w) / 2) / w, y = (e.clientY - r.top - (r.height - h) / 2) / h;
-    return x >= 0 && x <= 1 && y >= 0 && y <= 1 ? {x, y} : null;
-}
-
-{
-    let press = null;
-    $('grid').addEventListener('pointerdown', e => {
-        let tile = e.target.closest('.tile.screen.control');
-        if(!tile || e.target.closest('.tile-nav'))
-            return;
-        let p = screenPoint(tile.querySelector('video'), e);
-        if(!p)
-            return;
-        e.preventDefault();
-        press = {tile, p, x: e.clientX, y: e.clientY, t: performance.now()};
-    });
-    let up = e => {
-        if(!press)
-            return;
-        let {tile, p, x, y, t: t0} = press;
-        press = null;
-        if(e.type === 'pointercancel')
-            return;
-        let ms = Math.round(Math.min(Math.max(performance.now() - t0, 40), 3000)); // a long press is a long tap
-        let q = Math.hypot(e.clientX - x, e.clientY - y) > 12 && screenPoint(tile.querySelector('video'), e);
-        sendControl(tile.dataset.source, q ? {type: 'swipe', x: p.x, y: p.y, x2: q.x, y2: q.y, ms} : {type: 'tap', x: p.x, y: p.y, ms});
-    };
-    window.addEventListener('pointerup', up);
-    window.addEventListener('pointercancel', up);
-}
 
 /* ---------- call waiting: someone calls during a call ---------- */
 

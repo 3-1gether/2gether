@@ -592,8 +592,8 @@ try {
     await bob.waitFor(`!document.getElementById('audio-dialog').open && bridgeCalls.at(-1).join() === 'setAudioRoute,b' && document.getElementById('audio-route').getAttribute('aria-label') === 'Audio output: Buds'`, 'Bluetooth chosen');
   });
 
-  await step('ask for help: the app shares its screen, the helper taps, swipes and presses Back', async () => {
-    // The Android app: 320×640 frames over a message port; the accessibility service is on.
+  await step('sharing the screen from the app (view only); a desktop browser can share too', async () => {
+    // The Android app: 320×640 frames over a message port.
     await bob.ev(`Object.assign(TwogetherNative, {
         startScreenShare: () => {
           bridgeCalls.push(['startScreenShare']);
@@ -602,49 +602,27 @@ try {
           let n = 0;
           window.screenPort = ch.port1;
           window.postMessage('twogether-screen', '*', [ch.port2]);
-          ch.port1.postMessage(window.control === false ? 'control:0' : 'control:1');
           window.screenTimer = setInterval(() => { x.fillStyle = n++ % 2 ? '#c33' : '#3c3'; x.fillRect(0, 0, 320, 640); ch.port1.postMessage(c.toDataURL('image/jpeg').split(',')[1]); }, 100);
         },
         stopScreenShare: () => { bridgeCalls.push(['stopScreenShare']); clearInterval(window.screenTimer); },
-        remoteInput: (json) => bridgeCalls.push(['remoteInput', json]),
       }); updateControls(); true`);
     const pressed = `document.getElementById('share-screen').getAttribute('aria-pressed')`;
-    await bob.waitFor(`${visible('#share-screen')} && document.getElementById('share-screen').getAttribute('aria-label') === 'Ask for help'`, 'Ask for help in the app');
-    if (await alice.ev(visible('#share-screen'))) throw new Error('a browser can ask for help (it cannot be controlled)');
+    await bob.waitFor(visible('#share-screen'), 'share button in the app');
+    if (!(await alice.ev(visible('#share-screen')))) throw new Error('a desktop browser cannot share');
     await bob.click('#share-screen');
-    const tile = `document.querySelector('#grid .tile.screen.control')`;
     const sees = `(document.getElementById('call').classList.contains('has-screen') && document.querySelectorAll('#grid .tile').length === 2
-      && ${tile} && ${tile}.querySelector('video').videoWidth === 320 && !${tile}.querySelector('video').paused
-      && ${tile}.querySelector('.tile-name').textContent === ${JSON.stringify(`${BOB}'s screen`)} && ${tile}.querySelectorAll('.tile-nav button').length === 3)`;
-    await alice.waitFor(sees, "alice sees bob's screen, with Back, Home and Recent apps", 20000);
-    if (await bob.ev(pressed) !== 'true') throw new Error('Ask for help not pressed');
+      && [...document.querySelectorAll('#grid .tile.screen video')].some((v) => v.videoWidth === 320 && !v.paused)
+      && ${text('#grid .tile.screen .tile-name')} === ${JSON.stringify(`${BOB}'s screen`)})`;
+    await alice.waitFor(sees, "alice sees bob's screen (and his voice tile), in a voice call", 20000);
+    if (await bob.ev(pressed) !== 'true') throw new Error('share button not pressed');
     await mediaFlows(alice, ['audio']);
-    await alice.shot('help-helper');
-    // A tap a quarter across and three quarters down the picture; a swipe up; Back.
-    const input = (from, to) => ['pointerdown', 'pointerup'].map((type, i) => {
-      const [fx, fy] = i ? to : from;
-      return `(() => { const v = ${tile}.querySelector('video'), r = v.getBoundingClientRect(), s = Math.min(r.width / v.videoWidth, r.height / v.videoHeight);
-        const x = r.left + (r.width - v.videoWidth * s) / 2 + ${fx} * v.videoWidth * s, y = r.top + (r.height - v.videoHeight * s) / 2 + ${fy} * v.videoHeight * s;
-        (${i} ? window : v).dispatchEvent(new PointerEvent('${type}', { bubbles: true, clientX: x, clientY: y, pointerId: 1 })); return true; })()`;
-    });
-    for (const e of input([0.25, 0.75], [0.25, 0.75])) await alice.ev(e, true);
-    for (const e of input([0.5, 0.8], [0.5, 0.2])) await alice.ev(e, true);
-    await alice.ev(`${tile}.querySelector('.tile-nav button').click(); true`, true);
-    await bob.waitFor(`bridgeCalls.filter((c) => c[0] === 'remoteInput').length === 3`, "bob's app gets three inputs");
-    const got = (await bob.ev(`bridgeCalls.filter((c) => c[0] === 'remoteInput').map((c) => JSON.parse(c[1]))`));
-    const near = (a, b) => Math.abs(a - b) < 0.01;
-    if (!(got[0].type === 'tap' && near(got[0].x, 0.25) && near(got[0].y, 0.75))) throw new Error(`tap: ${JSON.stringify(got[0])}`);
-    if (!(got[1].type === 'swipe' && near(got[1].y, 0.8) && near(got[1].y2, 0.2))) throw new Error(`swipe: ${JSON.stringify(got[1])}`);
-    if (got[2].type !== 'key' || got[2].key !== 'back') throw new Error(`key: ${JSON.stringify(got[2])}`);
-    if (await alice.ev(`document.getElementById('call').classList.contains('bare')`)) throw new Error('taps on the screen hid the buttons');
-    // Stopped by bob; then view only (no control allowed): no taps, no buttons.
+    await alice.shot('screen-share');
     await bob.click('#share-screen');
     await bob.waitFor(`bridgeCalls.at(-1)[0] === 'stopScreenShare' && ${pressed} === 'false'`, 'bob stopped');
     await alice.waitFor(`!document.getElementById('call').classList.contains('has-screen') && !document.querySelector('#grid .tile')`, 'the screen is gone for alice');
-    await bob.ev('window.control = false; true');
-    await bob.click('#share-screen');
-    await alice.waitFor(`document.querySelector('#grid .tile.screen:not(.control)')?.querySelector('.tile-name').textContent === ${JSON.stringify(`${BOB}'s screen (view only)`)} && !document.querySelector('.tile-nav')`, 'view only');
     // Stopped from Android's own controls: 'end' on the port.
+    await bob.click('#share-screen');
+    await alice.waitFor(sees, 'shared again', 20000);
     await bob.ev(`screenPort.postMessage('end'); true`);
     await bob.waitFor(`${pressed} === 'false'`, 'bob stopped by Android');
     await alice.waitFor(`!document.querySelector('#grid .tile')`, 'gone again');

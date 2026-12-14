@@ -26,7 +26,6 @@ import android.os.PowerManager
 import android.provider.MediaStore
 import android.provider.Settings
 import android.util.Base64
-import android.util.DisplayMetrics
 import android.util.Rational
 import android.view.KeyEvent
 import android.view.View
@@ -390,27 +389,6 @@ class MainActivity : ComponentActivity() {
             ended = { runOnUiThread { screenEnded(port) } },
         )
         web.postWebMessage(WebMessage("twogether-screen", arrayOf(ports[1])), Uri.parse(origin))
-        // Whether helpers may tap: the page tells them, and passes on their input (remoteInput).
-        port.postMessage(WebMessage(if (RemoteControl.enabled) "control:1" else "control:0"))
-        MeetingService.controlled(this, RemoteControl.enabled)
-    }
-
-    /** Ask for help: the screen, and control of the phone once the user has allowed it (once, in
-     *  the accessibility settings); until then the screen only, so the helper can guide them. */
-    private fun askForHelp() {
-        if (!inCall || screen != null) return
-        if (RemoteControl.enabled) return captureScreen()
-        AlertDialog.Builder(this)
-            .setTitle(R.string.help_title)
-            .setMessage(R.string.help_text)
-            .setPositiveButton(R.string.help_settings) { _, _ -> startActivity(Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS)) }
-            .setNeutralButton(R.string.help_view_only) { _, _ -> captureScreen() }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
-    }
-
-    private fun captureScreen() {
-        if (inCall && screen == null) askScreen.launch(getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent())
     }
 
     private fun screenEnded(port: WebMessagePort) {
@@ -721,24 +699,11 @@ class MainActivity : ComponentActivity() {
             if (fromServer()) runOnUiThread { if (inCall) routes.set(id) }
         }
 
-        /** Ask for help: asks the user, then sends the screen to the page over a message port ('twogether-screen'). */
+        /** Asks Android (each time), then sends the screen to the page over a message port ('twogether-screen'). */
         @JavascriptInterface
         fun startScreenShare() {
-            if (fromServer()) runOnUiThread { askForHelp() }
-        }
-
-        /** A helper's tap, swipe or key ({"type": "tap"|"swipe"|"key", …}), passed on by the page. */
-        @JavascriptInterface
-        fun remoteInput(json: String) {
-            if (!fromServer()) return
-            val input = parseRemoteInput(json) ?: return
-            runOnUiThread {
-                if (screen == null) return@runOnUiThread // only while sharing
-                val size = DisplayMetrics().also {
-                    @Suppress("DEPRECATION") // the whole screen, as shared
-                    windowManager.defaultDisplay.getRealMetrics(it)
-                }
-                RemoteControl.perform(input, size.widthPixels, size.heightPixels)
+            if (fromServer()) runOnUiThread {
+                if (inCall && screen == null) askScreen.launch(getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent())
             }
         }
 

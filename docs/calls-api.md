@@ -214,19 +214,13 @@ the incoming-call screen, the in-call screen (joins `group` with `token` through
 missed-call notifications), on load and on `hashchange` (the app may open the link in a page
 that already shows `/calls/`).
 
-**Ask for help** (the Android app only: browsers and iPhones can't be controlled): the phone
-shares its screen as a second up stream labelled `screenshare` (through the bridge below), and
-the others can tap, swipe and press Back, Home and Recent apps on it. Everyone requests
-`{"": [kinds], "screenshare": ["video"]}`, so a shared screen also reaches voice calls; it shows
-as large as it gets, the people in a row under it. Galène user messages in the call's group
-(`userMessage(kind, dest, value)`):
+**Sharing the screen** (view only; desktop browsers through `getDisplayMedia`, the Android app
+through the bridge below; phone browsers and iPhones can't): a second up stream labelled
+`screenshare`. Everyone requests `{"": [kinds], "screenshare": ["video"]}`, so a shared screen
+also reaches voice calls; it shows as large as it gets, the people in a row under it.
 
-- `help`, to everyone, `{"control": bool}`: whether the sharer's helpers may control it (the
-  app's accessibility service is on); sent when sharing starts and to anyone who joins.
-- `control`, to the sharer's client id: `{"type": "tap", "x", "y", "ms"}` (a long `ms` is a long
-  press), `{"type": "swipe", "x", "y", "x2", "y2", "ms"}` or `{"type": "key", "key": "back" |
-  "home" | "recents"}`; positions are fractions (0–1) of the shared screen. The sharer's page
-  passes them to the app (`remoteInput`) only while it shares with control on.
+Galène user messages in the call's group (`userMessage(kind, dest, value)`), besides `camera`:
+
 - `status`, to everyone, `{"weak": bool, "battery": percent | null}`: the sender's own link to
   the server is weak (a round trip over 400 ms or over 5 % loss of what it sends, twice in a row
   at 2 s apart; fine again after three good looks), and its battery is at 15 % or less and not
@@ -292,19 +286,13 @@ message to the app (`webkit.messageHandlers.twogether`) and returns at once, so 
   voice call and the speaker for a video call. The page shows a speaker button, or with three
   or more routes a choice.
 - `TwogetherNative.setAudioRoute(id)`: one of those routes.
-- `TwogetherNative.startScreenShare()` (Android only; **Ask for help**): unless the app's
-  accessibility service (RemoteControl) is on, the app first offers to open Android's
-  accessibility settings (once; sideloaded apps may first need App info → ⋮ → Allow restricted
-  settings) or to show the screen only. It asks Android to capture the screen, then posts the
-  page a message `"twogether-screen"` with a `MessagePort`, over which it sends `"control:1"` or
-  `"control:0"`, each changed frame as a base64 JPEG (at most 10 a second, 1280 px at most, the
-  phone's current orientation) and `"end"` when the user stops it from Android's own controls or
-  the call's notification (**Stop sharing**). The page draws them on a canvas and sends its
-  `captureStream()`.
+- `TwogetherNative.startScreenShare()` (Android only): the app asks Android to capture the
+  screen (Android asks the user every time), then posts the page a message `"twogether-screen"`
+  with a `MessagePort`, over which it sends each changed frame as a base64 JPEG (at most 10 a
+  second, 1280 px at most, the phone's current orientation) and `"end"` when the user stops it
+  from Android's own controls or the call's notification (**Stop sharing**). The page draws them
+  on a canvas and sends its `captureStream()`.
 - `TwogetherNative.stopScreenShare()` (Android only).
-- `TwogetherNative.remoteInput(json)` (Android only): a helper's `control` message, which the
-  app checks (fractions in 0–1, `ms` up to 3 s, the three keys) and performs through its
-  accessibility service, only while it shares the screen.
 - `TwogetherNative.watchBattery()` (iOS only; WebKit has no `navigator.getBattery`): during the
   call the app calls the page's `nativeBattery({level, charging})` now and on every change.
 

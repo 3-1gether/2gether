@@ -19,8 +19,8 @@ android {
         minSdk = 29
         targetSdk = 35
         // Raise both for every APK put on the server: phones update to a higher versionCode.
-        versionCode = 2
-        versionName = "1.1"
+        versionCode = 3
+        versionName = "1.2"
     }
 
     buildTypes {
@@ -47,6 +47,4 @@ dependencies {
         implementation("androidx.fragment:fragment:1.8.5")
     }
     testImplementation("junit:junit:4.13.2")
-    // Android's own org.json in unit tests (android.jar has only stubs there).
-    testImplementation("org.json:json:20240303")
 }

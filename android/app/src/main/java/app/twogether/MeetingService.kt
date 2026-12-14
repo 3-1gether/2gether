@@ -38,7 +38,7 @@ class MeetingService : Service() {
             NOTIFICATION_ID,
             notification(
                 title ?: getString(R.string.in_meeting),
-                if (projecting) getString(if (controlled) R.string.sharing_controlled else R.string.sharing_screen) else text,
+                if (projecting) getString(R.string.sharing_screen) else text,
             ),
             types,
         )
@@ -89,7 +89,6 @@ class MeetingService : Service() {
         private var text: String? = null
         private var running = false
         private var projecting = false
-        private var controlled = false
         private var onProjecting: (() -> Unit)? = null
 
         /** "In a meeting" with the group's name, or "In a call". */
@@ -114,16 +113,9 @@ class MeetingService : Service() {
             ContextCompat.startForegroundService(context, Intent(context, MeetingService::class.java))
         }
 
-        /** Whether the people helping can control the phone, for the notification. */
-        fun controlled(context: Context, on: Boolean) {
-            controlled = on
-            refresh(context)
-        }
-
         fun stopProjection(context: Context) {
             if (!projecting) return
             projecting = false
-            controlled = false
             onProjecting = null
             refresh(context)
         }

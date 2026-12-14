@@ -252,11 +252,7 @@ button.settings-row:hover { background: var(--surface-2); }
 .call.has-screen .grid { grid-template-columns: repeat(var(--others, 1), minmax(0, 1fr)); grid-template-rows: minmax(0, 1fr); grid-auto-rows: 96px; }
 .tile.screen { order: -1; grid-column: 1 / -1; }
 .tile.screen video { object-fit: contain; background: #000; }
-/* Helping: taps on it go to the other phone; Android's Back, Home and Recent apps on top. */
 .call.has-screen .tile:not(.screen) .tile-avatar { width: auto; height: min(64px, 70%); font-size: 26px; }
-.tile.screen.control video { touch-action: none; cursor: pointer; }
-.tile-nav { position: absolute; inset-inline-end: 8px; bottom: 6px; display: flex; gap: 6px; }
-.tile-nav .icon-btn { width: 40px; height: 40px; border-radius: 50%; background: rgb(0 0 0 / .55); color: #fff; }
 
 /* Call waiting: someone else calls. */
 .waiting {

@@ -37,20 +37,6 @@ class CallsTest {
     }
 
     @Test
-    fun parsesHelpersInput() {
-        assertEquals(RemoteGesture(0.5f, 0.25f, 0.5f, 0.25f, 40), parseRemoteInput("""{"type":"tap","x":0.5,"y":0.25,"ms":40}"""))
-        assertEquals(RemoteGesture(0f, 1f, 1f, 0f, 3000), parseRemoteInput("""{"type":"swipe","x":0,"y":1,"x2":1,"y2":0,"ms":99999}"""))
-        assertEquals(RemoteKey("home"), parseRemoteInput("""{"type":"key","key":"home"}"""))
-        // Off the screen, not a number, unknown: nothing.
-        assertNull(parseRemoteInput("""{"type":"tap","x":1.5,"y":0.5}"""))
-        assertNull(parseRemoteInput("""{"type":"tap","x":"a","y":0.5}"""))
-        assertNull(parseRemoteInput("""{"type":"swipe","x":0,"y":0}"""))
-        assertNull(parseRemoteInput("""{"type":"key","key":"power"}"""))
-        assertNull(parseRemoteInput("""{"type":"type","text":"x"}"""))
-        assertNull(parseRemoteInput("not json"))
-    }
-
-    @Test
     fun callBackLinks() {
         assertEquals("https://h:8443/calls/#call=alice&video=1", callUrl("https://h:8443/", "alice", true))
         assertEquals("https://h/calls/#call=a%20b%26c&video=0", callUrl("https://h", "a b&c", false))

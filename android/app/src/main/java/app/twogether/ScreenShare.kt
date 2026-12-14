@@ -39,7 +39,7 @@ class ScreenShare(
     private var scheduled = false
     @Volatile private var stopped = false
 
-    /** The phone turned: the capture takes the new shape, so helpers' taps land where they aim. */
+    /** The phone turned: the capture takes the new shape, so the others see it the right way up. */
     private val turned = object : DisplayManager.DisplayListener {
         override fun onDisplayChanged(id: Int) {
             if (id != Display.DEFAULT_DISPLAY || stopped) return

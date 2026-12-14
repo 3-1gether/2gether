@@ -16,7 +16,6 @@ import javax.net.ssl.HttpsURLConnection
 import javax.net.ssl.SSLContext
 import javax.net.ssl.TrustManagerFactory
 import javax.net.ssl.X509TrustManager
-import org.json.JSONObject
 
 // The one-to-one calls protocol (docs/calls-api.md) without Android types, so unit tests run it.
 
@@ -54,30 +53,6 @@ private fun call(id: String, data: Map<String, String>): Incoming? {
     val from = (data["caller"] ?: data["from"])?.takeIf { it.isNotEmpty() } ?: return null
     val server = data["server"] ?: return null
     return Incoming(id, from, data["video"] == "1", server, data["name"]?.trim().orEmpty(), data["avatar"]?.toLongOrNull() ?: 0)
-}
-
-/** A helper's input on the shared screen (Ask for help): positions are fractions of the screen. */
-sealed interface RemoteInput
-/** A tap (the same start and end; a long [ms] is a long press) or a swipe. */
-data class RemoteGesture(val x: Float, val y: Float, val x2: Float, val y2: Float, val ms: Long) : RemoteInput
-/** "back", "home" or "recents". */
-data class RemoteKey(val key: String) : RemoteInput
-
-/** Null for anything malformed: it comes from the other people in the call. */
-fun parseRemoteInput(json: String): RemoteInput? {
-    val o = runCatching { JSONObject(json) }.getOrNull() ?: return null
-    fun frac(k: String) = o.optDouble(k, Double.NaN).takeIf { it in 0.0..1.0 }?.toFloat()
-    val ms = o.optLong("ms", 50).coerceIn(1, 3000)
-    return when (o.optString("type")) {
-        "tap" -> {
-            val x = frac("x") ?: return null
-            val y = frac("y") ?: return null
-            RemoteGesture(x, y, x, y, ms)
-        }
-        "swipe" -> RemoteGesture(frac("x") ?: return null, frac("y") ?: return null, frac("x2") ?: return null, frac("y2") ?: return null, ms)
-        "key" -> o.optString("key").takeIf { it in setOf("back", "home", "recents") }?.let(::RemoteKey)
-        else -> null
-    }
 }
 
 /** Same scheme, host and port (default ports filled in); false if either isn't a URL. */
