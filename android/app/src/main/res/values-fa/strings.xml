@@ -21,6 +21,7 @@
     <string name="in_call">در تماس</string>
     <string name="leave_call">تماس را قطع می‌کنید؟</string>
     <string name="ringing_channel">تماس‌های ورودی</string>
+    <string name="loud_ringing_channel">تماس‌های ورودی، با صدای بلندتر به درخواست تماس‌گیرنده</string>
     <string name="incoming_video">تماس تصویری ورودی</string>
     <string name="incoming_voice">تماس صوتی ورودی</string>
     <string name="accept">پاسخ</string>

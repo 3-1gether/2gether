@@ -14,6 +14,7 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.media.AudioManager
+import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
 import android.net.Uri
 import android.net.http.SslError
@@ -55,6 +56,7 @@ import androidx.lifecycle.Lifecycle
 import java.io.File
 import java.net.URI
 import kotlin.concurrent.thread
+import org.json.JSONArray
 
 /**
  * A thin shell around the server's web UI: it adds what a browser tab lacks on a phone
@@ -87,6 +89,8 @@ class MainActivity : ComponentActivity() {
     /** The screen being shared in the call, and the page's end of its message channel. */
     private var screen: ScreenShare? = null
     private var screenPort: WebMessagePort? = null
+    /** What the others draw on the shared screen. */
+    private val pointer by lazy { Pointer(this) }
 
     private val askScreen =
         registerForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
@@ -369,6 +373,16 @@ class MainActivity : ComponentActivity() {
         if (!active) offerUpdate()
     }
 
+    /** Android's question, for the whole screen: Android 14+ would otherwise offer "a single app" first. */
+    private fun screenCaptureIntent(): Intent {
+        val projections = getSystemService(MediaProjectionManager::class.java)
+        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+            projections.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
+        } else {
+            projections.createScreenCaptureIntent()
+        }
+    }
+
     /** Shares the screen once the user allowed it and the foreground service claims it. */
     private fun startScreen(code: Int, data: Intent) {
         if (!inCall || screen != null) return MeetingService.stopProjection(this)
@@ -394,6 +408,7 @@ class MainActivity : ComponentActivity() {
         }
         screenPort = null
         screen = null
+        pointer.stop()
         MeetingService.stopProjection(this)
     }
 
@@ -683,13 +698,37 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun startScreenShare() {
             if (fromServer()) runOnUiThread {
-                if (inCall && screen == null) askScreen.launch(getSystemService(MediaProjectionManager::class.java).createScreenCaptureIntent())
+                if (inCall && screen == null) askScreen.launch(screenCaptureIntent())
             }
         }
 
         @JavascriptInterface
         fun stopScreenShare() {
             if (fromServer()) runOnUiThread { screen?.stop() }
+        }
+
+        /** Whether the others' drawing can show over every app ("Display over other apps"). */
+        @JavascriptInterface
+        fun canDrawOnScreen() = fromServer() && pointer.allowed()
+
+        /** Android's "Display over other apps" switch for this app. */
+        @JavascriptInterface
+        fun allowDrawOnScreen() {
+            if (fromServer()) runOnUiThread {
+                runCatching { startActivity(Intent(Settings.ACTION_MANAGE_OVERLAY_PERMISSION, Uri.parse("package:$packageName"))) }
+            }
+        }
+
+        /** Someone drew on the shared screen: [points] a JSON array of x, y fractions of the screen;
+         *  false if it can't show (no permission). */
+        @JavascriptInterface
+        fun drawOnScreen(points: String, start: Boolean): Boolean {
+            if (!fromServer() || !pointer.allowed()) return false
+            val xy = runCatching { JSONArray(points) }.getOrNull() ?: return true
+            val n = minOf(xy.length(), MAX_POINTS) and 1.inv()
+            val array = FloatArray(n) { xy.optDouble(it, 0.0).toFloat() }
+            runOnUiThread { if (screen != null) pointer.draw(array, start) }
+            return true
         }
 
         /** The language chosen in the calls settings ("en", "fa" or "system") for the app's own screens. */
@@ -744,6 +783,8 @@ class MainActivity : ComponentActivity() {
     companion object {
         const val PREFS = "twogether"
         const val KEY_PIN = "pin:"
+        /** Of the coordinates in one drawn batch: the page sends at most 800. */
+        private const val MAX_POINTS = 800
         /** "Stop sharing" on the call's notification. */
         const val ACTION_STOP_SHARING = "app.twogether.STOP_SHARING"
         private const val KEY_SERVER = "server"

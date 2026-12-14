@@ -21,7 +21,8 @@ import javax.net.ssl.X509TrustManager
 
 /** An FCM data message from the server. */
 sealed interface CallPush
-/** `from` is the caller's username; `name` the name they chose, empty if none; `avatar` their picture's version, 0 if none. */
+/** `from` is the caller's username; `name` the name they chose, empty if none; `avatar` their picture's version, 0 if none;
+ *  [loud]: the caller asks for the ringing call to ring at full volume, even on silent. */
 data class Incoming(
     val id: String,
     val from: String,
@@ -29,6 +30,7 @@ data class Incoming(
     val server: String,
     val name: String = "",
     val avatar: Long = 0,
+    val loud: Boolean = false,
 ) : CallPush {
     /** What to call the caller. */
     val shown: String get() = name.ifEmpty { from }
@@ -52,7 +54,25 @@ private fun call(id: String, data: Map<String, String>): Incoming? {
     // FCM rejects the key "from"; servers send "caller" ("from" is accepted too).
     val from = (data["caller"] ?: data["from"])?.takeIf { it.isNotEmpty() } ?: return null
     val server = data["server"] ?: return null
-    return Incoming(id, from, data["video"] == "1", server, data["name"]?.trim().orEmpty(), data["avatar"]?.toLongOrNull() ?: 0)
+    return Incoming(id, from, data["video"] == "1", server, data["name"]?.trim().orEmpty(), data["avatar"]?.toLongOrNull() ?: 0, data["loud"] == "1")
+}
+
+/**
+ * How the phone rings, for the caller to see (docs/calls-api.md, Ring status). [mode] is AudioManager's
+ * ringer mode (0 silent, 1 vibrate, 2 normal), [volume] of [max] the ring's volume, [filter]
+ * NotificationManager's interruption filter (above 1: Do Not Disturb).
+ */
+fun ringerReport(blocked: Boolean, loud: Boolean, mode: Int, volume: Int, max: Int, filter: Int): String {
+    val ringer = when {
+        blocked -> "blocked"
+        loud -> "loud"
+        mode == 0 -> "silent"
+        mode == 1 -> "vibrate"
+        volume <= 0 -> "silent"
+        else -> "sound"
+    }
+    val percent = if (max > 0) (volume * 100 / max).coerceIn(0, 100) else 0
+    return """{"ringer":"$ringer","volume":$percent,"dnd":${filter > 1}}"""
 }
 
 /** Same scheme, host and port (default ports filled in); false if either isn't a URL. */
@@ -94,6 +114,9 @@ class CallsAccount(val server: String, val session: String, val pin: String?) {
     fun removePushToken(token: String) = send("DELETE", apiUrl(server, "push/" + URLEncoder.encode(token, "UTF-8")))
 
     fun decline(id: String) = send("POST", apiUrl(server, "calls/$id/decline"))
+
+    /** [report] from [ringerReport]. */
+    fun ringer(id: String, report: String) = send("POST", apiUrl(server, "calls/$id/ringer"), report)
 
     /** Blocking, a few seconds at most: a user's picture (a small JPEG), or null. */
     fun picture(user: String, version: Long): ByteArray? {

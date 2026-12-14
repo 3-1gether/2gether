@@ -50,6 +50,11 @@ const ICONS = {
     headphones: '<path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3"/>',
     'battery-low': '<rect width="16" height="10" x="2" y="7" rx="2" ry="2"/><path d="M22 11v2"/><path d="M6 11v2"/>',
     signal: '<path d="M2 20h.01"/><path d="M7 20v-4"/><path d="M12 20v-8"/>',
+    bell: '<path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/>',
+    'bell-ring': '<path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M22 8c0-2.3-.8-4.3-2-6"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/><path d="M4 2C2.8 3.7 2 5.7 2 8"/>',
+    'bell-off': '<path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M17 17H4a1 1 0 0 1-.74-1.673C4.59 13.956 6 12.499 6 8a6 6 0 0 1 .258-1.742"/><path d="m2 2 20 20"/><path d="M8.668 3.01A6 6 0 0 1 18 8c0 2.687.77 4.653 1.707 6.05"/>',
+    vibrate: '<path d="m2 8 2 2-2 2 2 2-2 2"/><path d="m22 8-2 2 2 2-2 2 2 2"/><rect width="8" height="14" x="8" y="5" rx="1"/>',
+    eye: '<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/>',
 };
 
 function setIcon(svg, name) {
@@ -700,11 +705,18 @@ function handleEvent(ev) {
     case 'incoming':
         gotIncoming(ev.call);
         break;
+    case 'ringer':
+        if(current && current.id === ev.id && current.dir === 'out') {
+            current.ringer = ev.ringer;
+            renderAlerts();
+        }
+        break;
     case 'accepted':
         if(current && current.id === ev.id && current.dir === 'out' && current.state === 'ringing') {
             current.state = 'connecting';
             stopTone();
             setStatus(t('Connecting…'));
+            renderAlerts();
             joinCall();
         }
         break;
@@ -911,11 +923,12 @@ $('add-form').onsubmit = async e => {
 };
 
 /** Asks a yes/no question in a modal dialog; resolves to true if confirmed. */
-function confirmDialog(title, text, ok) {
+function confirmDialog(title, text, ok, safe = false) {
     let d = $('confirm-dialog');
     $('confirm-title').textContent = title;
     $('confirm-text').textContent = text;
     $('confirm-ok').textContent = ok;
+    $('confirm-ok').className = 'btn ' + (safe ? 'primary' : 'danger'); // red for what can't be undone
     d.returnValue = '';
     d.showModal();
     $('confirm-cancel').focus();
@@ -1247,6 +1260,9 @@ function showIncoming(call) {
     $('accept-voice').setAttribute('aria-label', t(call.video ? 'Accept as a voice call' : 'Accept'));
     $('accept-voice-label').textContent = t(call.video ? 'Voice' : 'Accept');
     $('incoming').hidden = false;
+    // The caller sees it's ringing in front of us (the Android app says how it rings otherwise).
+    if(document.visibilityState === 'visible')
+        api('POST', `calls/${call.id}/ringer`, {ringer: 'open'}).catch(() => {});
     document.title = t('{name} is calling…', {name: label});
     announce(t(call.video ? 'Incoming video call from {name}' : 'Incoming voice call from {name}', {name: label}));
     tone('ring');
@@ -1453,6 +1469,8 @@ function updateControls() {
     let share = $('share-screen');
     share.hidden = c.state !== 'active' || !canShareScreen();
     share.setAttribute('aria-pressed', !!c.screen);
+    let theirScreen = [...(c.remotes || new Map()).values()].some(s => s.label === 'screenshare');
+    $('ask-screen').hidden = !screenPeer(c) || !!c.screen || theirScreen;
     share.setAttribute('aria-label', t(c.screen ? 'Stop sharing your screen' : 'Share your screen'));
     setIcon(share.querySelector('svg'), c.screen ? 'screen-share-off' : 'screen-share');
     updateAudioButton();
@@ -1620,6 +1638,24 @@ function joinCall() {
             renderStage();
         } else if(kind === 'status') {
             gotStatus(id, username, value);
+        } else if(kind === 'screen-request') {
+            if(value && value.to === me)
+                askedForScreen(username);
+        } else if(kind === 'screen-reply') {
+            if(value && value.to === me)
+                toast(t(value.why === 'declined' ? '{name} said not now' : "{name} can't share their screen from this device",
+                    {name: nameIn(c, username)}));
+        } else if(kind === 'draw') {
+            gotDrawing(conn, id, username, value);
+        } else if(kind === 'draw-off') {
+            // once a call each: they can't see what we draw
+            if(!(c.drawOffShown ||= new Set()).has(id)) {
+                c.drawOffShown.add(id);
+                let why = value && value.why;
+                toast(t(why === 'permission' ? "{name} can't see your drawing yet: their phone must let 2gether display over other apps" :
+                    why === 'update' ? '{name} needs the latest 2gether app to see your drawing' : "{name} can't see your drawing on this device",
+                    {name: nameIn(c, username)}));
+            }
         }
     };
     conn.ondownstream = s => {
@@ -1786,6 +1822,15 @@ function renderStage() {
         let screen = isScreen(s);
         tile.querySelector('.tile-name').textContent = screen ? t("{name}'s screen", {name: label}) : label;
         tile.classList.toggle('screen', screen);
+        if(screen) {
+            tile.dataset.source = s.source;
+            if(!tile.querySelector('canvas.drawing'))
+                drawOn(tile);
+            if(!c.drawHint) {
+                c.drawHint = true;
+                toast(t("Draw on {name}'s screen to point at things", {name: label}));
+            }
+        }
         tile.classList.toggle('no-video', s.stream.getVideoTracks().length === 0 || (!screen && (!c.video || cameraOff(s))));
         tile.classList.remove('ringing');
     }
@@ -2335,7 +2380,175 @@ window.addEventListener('message', e => {
             last.close();
         native('stopScreenShare');
     });
+    if(c.screen && c.screen.stream === stream) {
+        c.screen.native = true; // others can draw on it
+        offerDrawing(c, shown(c.name, c.peer));
+    }
 });
+
+/* ---------- "Can I see your screen?" and drawing on a shared screen (docs/calls-api.md) ---------- */
+
+/** Who "Can I see your screen?" asks: the one other person in the call. */
+function screenPeer(c) {
+    if(!c || c.state !== 'active')
+        return null;
+    let others = (c.members || []).filter(m => m.username !== me && m.state === 'joined');
+    return others.length > 1 ? null : others.length ? others[0].username : c.peer;
+}
+
+$('ask-screen').onclick = () => {
+    let c = current, peer = screenPeer(c);
+    if(!peer || !sc)
+        return;
+    sc.userMessage('screen-request', '', {to: peer}, true);
+    toast(t('Asked {name} to show their screen', {name: nameIn(c, peer)}));
+};
+
+async function askedForScreen(username) {
+    let c = current, name = nameIn(c, username);
+    let reply = why => sc && sc.userMessage('screen-reply', '', {to: username, why}, true);
+    if(c.screen)
+        return;
+    if(!canShareScreen()) {
+        reply('cannot');
+        return;
+    }
+    let yes = await confirmDialog(t('{name} wants to see your screen', {name}),
+        t('They see everything on your screen until you stop sharing.'), t('Show my screen'), true);
+    if(!yes)
+        reply('declined');
+    else if(current === c && !c.screen)
+        $('share-screen').onclick(); // Android, or the browser, asks once more
+}
+
+/** Android shows the others' drawing over every app only once 2gether may display over other
+ *  apps: asked once a call, when the screen is shared or someone draws. */
+async function offerDrawing(c, name) {
+    let n = window.TwogetherNative;
+    if(!n || typeof n.canDrawOnScreen !== 'function' || n.canDrawOnScreen() || c.drawAsked)
+        return;
+    c.drawAsked = true;
+    if(await confirmDialog(t('Let {name} point at things on your screen?', {name}),
+        t('Android asks you to let 2gether display over other apps. If it says the setting is restricted, open App info for 2gether, tap ⋮ and Allow restricted settings, then try again.'),
+        t('Allow'), true))
+        native('allowDrawOnScreen');
+}
+
+/** Someone drew on our shared screen: points as x, y fractions of the screen. */
+function gotDrawing(conn, id, username, value) {
+    let c = current;
+    if(!c || !c.screen || !value || !Array.isArray(value.p))
+        return;
+    let n = window.TwogetherNative;
+    let points = value.p.slice(0, 800).map(Number).filter(Number.isFinite);
+    let why = !c.screen.native ? 'unsupported' : typeof n.drawOnScreen !== 'function' ? 'update' :
+        n.drawOnScreen(JSON.stringify(points), !!value.start) ? null : 'permission';
+    if(!why || (c.drawOff ||= new Set()).has(id))
+        return;
+    c.drawOff.add(id);
+    conn.userMessage('draw-off', id, {why}, true);
+    if(why === 'permission')
+        offerDrawing(c, nameIn(c, username));
+}
+
+const DRAW_HOLD = 2000, DRAW_FADE = 1000;
+
+/** Drawing on someone's shared screen ([tile]): the strokes go to them as fractions of their
+ *  screen, and show here too; both fade after a few seconds. */
+function drawOn(tile) {
+    let canvas = el('canvas', 'drawing');
+    canvas.setAttribute('aria-hidden', 'true');
+    tile.append(canvas);
+    let video = tile.querySelector('video'), ctx = canvas.getContext('2d');
+    let strokes = [], stroke = null, batch = [], start = false, timer = null, frame = 0;
+    // Where the picture is in the tile (it's letterboxed).
+    let box = () => {
+        let r = video.getBoundingClientRect(), vw = video.videoWidth, vh = video.videoHeight;
+        if(!vw || !vh)
+            return null;
+        let k = Math.min(r.width / vw, r.height / vh);
+        return {x: r.left + (r.width - vw * k) / 2, y: r.top + (r.height - vh * k) / 2, w: vw * k, h: vh * k};
+    };
+    let at = e => {
+        let b = box();
+        if(!b)
+            return null;
+        let x = (e.clientX - b.x) / b.w, y = (e.clientY - b.y) / b.h;
+        return x < 0 || x > 1 || y < 0 || y > 1 ? null : [Math.round(x * 1e4) / 1e4, Math.round(y * 1e4) / 1e4];
+    };
+    let send = () => {
+        clearTimeout(timer);
+        timer = null;
+        if(batch.length && sc)
+            sc.userMessage('draw', tile.dataset.source, {p: batch.flat(), start}, true);
+        batch = [];
+        start = false;
+    };
+    let paint = () => {
+        frame = 0;
+        let r = tile.getBoundingClientRect(), dpr = devicePixelRatio || 1, now = Date.now(), b = box();
+        let [w, h] = [Math.round(r.width * dpr), Math.round(r.height * dpr)];
+        if(canvas.width !== w || canvas.height !== h)
+            [canvas.width, canvas.height] = [w, h];
+        ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
+        ctx.clearRect(0, 0, r.width, r.height);
+        strokes = strokes.filter(s => s === stroke || now - s.last < DRAW_HOLD + DRAW_FADE);
+        if(b) {
+            ctx.lineCap = ctx.lineJoin = 'round';
+            for(let s of strokes) {
+                let age = s === stroke ? 0 : now - s.last;
+                ctx.globalAlpha = age < DRAW_HOLD ? 1 : Math.max(0, 1 - (age - DRAW_HOLD) / DRAW_FADE);
+                ctx.beginPath();
+                s.points.forEach(([x, y], i) => ctx[i ? 'lineTo' : 'moveTo'](b.x - r.left + x * b.w, b.y - r.top + y * b.h));
+                if(s.points.length === 1) // a tap: a dot
+                    ctx.lineTo(b.x - r.left + s.points[0][0] * b.w + .01, b.y - r.top + s.points[0][1] * b.h);
+                for(let [width, color] of [[10, '#fff'], [6, '#ff3b30']]) {
+                    ctx.lineWidth = width;
+                    ctx.strokeStyle = color;
+                    ctx.stroke();
+                }
+            }
+        }
+        if(strokes.length)
+            frame = requestAnimationFrame(paint);
+    };
+    let repaint = () => { frame ||= requestAnimationFrame(paint); };
+    tile.onpointerdown = e => {
+        let p = at(e);
+        if(!p)
+            return;
+        try {
+            tile.setPointerCapture(e.pointerId);
+        } catch(err) {
+            // not a live pointer: drawn all the same
+        }
+        stroke = {points: [p], last: Date.now()};
+        strokes.push(stroke);
+        batch = [p];
+        start = true;
+        send();
+        repaint();
+    };
+    tile.onpointermove = e => {
+        let p = stroke && at(e);
+        if(!p)
+            return;
+        stroke.points.push(p);
+        stroke.last = Date.now();
+        batch.push(p);
+        timer ||= setTimeout(send, 50);
+        repaint();
+    };
+    tile.onpointerup = tile.onpointercancel = () => {
+        if(!stroke)
+            return;
+        stroke.last = Date.now();
+        stroke = null;
+        send();
+        repaint();
+    };
+    tile.onclick = e => e.stopPropagation(); // drawing, not hiding the call's buttons
+}
 
 /* ---------- call waiting: someone calls during a call ---------- */
 
@@ -2484,6 +2697,25 @@ function renderAlerts() {
     if(!c)
         return;
     let lines = [];
+    let r = c.dir === 'out' && c.state === 'ringing' && c.ringer, name = shown(c.name, c.peer);
+    if(r) {
+        let quiet = r.ringer === 'sound' && r.volume != null && r.volume < 30;
+        let says = {
+            loud: ['bell-ring', "Ringing loudly on {name}'s phone"],
+            open: ['bell-ring', '{name} has 2gether open'],
+            sound: quiet ? ['bell', "Ringing quietly on {name}'s phone ({n}%)"] : ['bell-ring', "Ringing on {name}'s phone"],
+            vibrate: ['vibrate', "{name}'s phone is on vibrate"],
+            silent: ['bell-off', "{name}'s phone is on silent"],
+            blocked: ['bell-off', "{name}'s phone can't ring: 2gether's notifications are off"],
+        }[r.ringer];
+        if(says)
+            lines.push([says[0], t(says[1], {name, n: digits(r.volume || 0)}), ['loud', 'open'].includes(r.ringer) || (r.ringer === 'sound' && !quiet)]);
+        if(r.dnd && r.ringer !== 'blocked')
+            lines.push(['moon', t("{name}'s phone is on Do Not Disturb", {name})]);
+    }
+    // Louder rings through silent, vibrate and Do Not Disturb, but not with notifications off.
+    $('ring-louder').hidden = !r || c.askedLouder || r.ringer === 'blocked' || r.ringer === 'loud' || r.ringer === 'open' ||
+        (r.ringer === 'sound' && !(r.volume < 30) && !r.dnd);
     if(c.weak)
         lines.push(['signal', t('Your connection is weak')]);
     let low = batteryLow();
@@ -2499,13 +2731,30 @@ function renderAlerts() {
         if(st.battery != null)
             lines.push(['battery-low', t("{name}'s battery is low ({n}%)", {name, n: digits(st.battery)})]);
     }
-    for(let [name, text] of lines) {
-        let pill = el('span', 'alert');
+    for(let [name, text, good] of lines) {
+        let pill = el('span', 'alert' + (good ? ' good' : ''));
         pill.append(icon(name), el('span', '', text));
         box.append(pill);
     }
     box.hidden = !lines.length;
 }
+
+$('ring-louder').onclick = async () => {
+    let c = current;
+    if(!c || !c.id || c.state !== 'ringing')
+        return;
+    let name = shown(c.name, c.peer);
+    c.askedLouder = true;
+    renderAlerts();
+    try {
+        await api('POST', `calls/${c.id}/louder`);
+        toast(t("Asked {name}'s phone to ring louder", {name}));
+    } catch(err) {
+        c.askedLouder = false;
+        renderAlerts();
+        toast(err.status === 403 ? t("Only people in {name}'s contacts can do that", {name}) : err.message);
+    }
+};
 
 // Leaving the page ends the call (or the ringing) for the other side too, and
 // takes us offline: a page kept in the back/forward cache must not look online.

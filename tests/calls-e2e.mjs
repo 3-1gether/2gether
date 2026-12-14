@@ -594,7 +594,8 @@ try {
 
   await step('sharing the screen from the app (view only); a desktop browser can share too', async () => {
     // The Android app: 320×640 frames over a message port.
-    await bob.ev(`Object.assign(TwogetherNative, {
+    // Like a phone's settings screen, with a clock that keeps the frames coming.
+    await bob.ev(`window.drawn = []; Object.assign(TwogetherNative, {
         startScreenShare: () => {
           bridgeCalls.push(['startScreenShare']);
           const ch = new MessageChannel(), c = document.createElement('canvas'), x = c.getContext('2d');
@@ -602,23 +603,68 @@ try {
           let n = 0;
           window.screenPort = ch.port1;
           window.postMessage('twogether-screen', '*', [ch.port2]);
-          window.screenTimer = setInterval(() => { x.fillStyle = n++ % 2 ? '#c33' : '#3c3'; x.fillRect(0, 0, 320, 640); ch.port1.postMessage(c.toDataURL('image/jpeg').split(',')[1]); }, 100);
+          window.screenTimer = setInterval(() => {
+            x.fillStyle = '#f2f2f7'; x.fillRect(0, 0, 320, 640);
+            x.fillStyle = '#111'; x.font = '13px sans-serif'; x.fillText('12:' + String(n++ % 60).padStart(2, '0'), 14, 20);
+            x.font = 'bold 26px sans-serif'; x.fillText('Settings', 16, 70);
+            ['Wi-Fi', 'Bluetooth', 'Sound & vibration', 'Display', 'Battery', 'Apps', 'Accessibility'].forEach((s, i) => {
+              x.fillStyle = '#fff'; x.fillRect(12, 96 + i * 62, 296, 54);
+              x.fillStyle = ['#0a84ff', '#5e5ce6', '#ff375f', '#ff9f0a', '#30d158', '#64d2ff', '#0a84ff'][i]; x.fillRect(24, 110 + i * 62, 26, 26);
+              x.fillStyle = '#111'; x.font = '16px sans-serif'; x.fillText(s, 64, 129 + i * 62);
+            });
+            ch.port1.postMessage(c.toDataURL('image/jpeg').split(',')[1]);
+          }, 100);
         },
         stopScreenShare: () => { bridgeCalls.push(['stopScreenShare']); clearInterval(window.screenTimer); },
+        canDrawOnScreen: () => !!window.drawAllowed,
+        allowDrawOnScreen: () => bridgeCalls.push(['allowDrawOnScreen']),
+        drawOnScreen: (p, start) => { if (!window.drawAllowed) return false; drawn.push([JSON.parse(p), start]); return true; },
       }); updateControls(); true`);
     const pressed = `document.getElementById('share-screen').getAttribute('aria-pressed')`;
     await bob.waitFor(visible('#share-screen'), 'share button in the app');
     if (!(await alice.ev(visible('#share-screen')))) throw new Error('a desktop browser cannot share');
-    await bob.click('#share-screen');
+    // "Can I see your screen?": alice asks, bob says yes (Android then asks him once more).
+    await alice.waitFor(visible('#ask-screen'), "alice can ask for bob's screen");
+    await alice.click('#ask-screen');
+    const confirmTitle = (s) => `(document.getElementById('confirm-dialog').open && ${text('#confirm-title')} === ${JSON.stringify(s)})`;
+    await bob.waitFor(confirmTitle(`${ALICE} wants to see your screen`), 'bob is asked');
+    await bob.shot('screen-asked-phone');
+    await bob.click('#confirm-ok');
+    // Sharing from the app: may alice's drawing show over his apps? Not yet.
+    await bob.waitFor(confirmTitle(`Let ${ALICE} point at things on your screen?`), 'bob asked about drawing');
+    await bob.shot('draw-allow-phone');
+    await bob.click('#confirm-cancel');
     const sees = `(document.getElementById('call').classList.contains('has-screen') && document.querySelectorAll('#grid .tile').length === 2
       && [...document.querySelectorAll('#grid .tile.screen video')].some((v) => v.videoWidth === 320 && !v.paused)
       && ${text('#grid .tile.screen .tile-name')} === ${JSON.stringify(`${BOB}'s screen`)})`;
     await alice.waitFor(sees, "alice sees bob's screen (and his voice tile), in a voice call", 20000);
     if (await bob.ev(pressed) !== 'true') throw new Error('share button not pressed');
+    if (await alice.ev(visible('#ask-screen'))) throw new Error('"Can I see your screen?" while it is shown');
     await mediaFlows(alice, ['audio']);
     await alice.shot('screen-share');
+    // Alice draws on it: told bob's phone must allow it first; then it reaches his phone.
+    const drawLine = `(() => { const tile = document.querySelector('#grid .tile.screen'), v = tile.querySelector('video'), r = v.getBoundingClientRect();
+      const k = Math.min(r.width / v.videoWidth, r.height / v.videoHeight), w = v.videoWidth * k, h = v.videoHeight * k;
+      const at = (fx, fy) => ({ clientX: r.left + (r.width - w) / 2 + w * fx, clientY: r.top + (r.height - h) / 2 + h * fy, pointerId: 7, bubbles: true });
+      tile.dispatchEvent(new PointerEvent('pointerdown', at(.62, .44)));
+      for (let i = 1; i <= 24; i++) { const a = i / 24 * 2 * Math.PI; tile.dispatchEvent(new PointerEvent('pointermove', at(.5 + .32 * Math.sin(a + 1.2), .465 + .05 * Math.cos(a + 1.2)))); }
+      tile.dispatchEvent(new PointerEvent('pointerup', at(.62, .44))); return true; })()`;
+    await alice.ev(drawLine);
+    await alice.waitFor(toast(`${BOB} can't see your drawing yet`), "alice told bob's phone must allow it");
+    await bob.ev(`window.drawAllowed = true; true`);
+    await alice.ev(drawLine);
+    await bob.waitFor(`drawn.length > 0 && drawn[0][1] === true && drawn.slice(1).every((d) => !d[1])
+      && drawn.flatMap((d) => d[0]).every((v) => v >= 0 && v <= 1) && drawn.flatMap((d) => d[0]).length >= 40`, "bob's phone draws it, as screen fractions");
+    await alice.shot('draw-on-screen');
     await bob.click('#share-screen');
     await bob.waitFor(`bridgeCalls.at(-1)[0] === 'stopScreenShare' && ${pressed} === 'false'`, 'bob stopped');
+    if (await bob.ev(`bridgeCalls.some((c) => c[0] === 'allowDrawOnScreen')`)) throw new Error("Android's switch opened though bob said not now");
+    // Asked again, bob says not now.
+    await alice.waitFor(visible('#ask-screen'), 'alice can ask again');
+    await alice.click('#ask-screen');
+    await bob.waitFor(confirmTitle(`${ALICE} wants to see your screen`), 'bob is asked again');
+    await bob.click('#confirm-cancel');
+    await alice.waitFor(toast(`${BOB} said not now`), 'alice told not now');
     await alice.waitFor(`!document.getElementById('call').classList.contains('has-screen') && !document.querySelector('#grid .tile')`, 'the screen is gone for alice');
     // Stopped from Android's own controls: 'end' on the port.
     await bob.click('#share-screen');
@@ -641,6 +687,34 @@ try {
     await bob.click('#hangup');
     for (const t of [alice, bob]) await t.waitFor(idle, `${t.name} idle`);
     if (await bob.ev(visible('#audio-route'))) throw new Error('speaker button after the call');
+  });
+
+  await step("ring status: how the callee's phone rings, and Ring louder (only for their contacts)", async () => {
+    setRegistration(true);
+    const DAVE = `dave-${RUN}`;
+    const reg = await fetch(`${BASE}/calls-api/v1/register`, { method: 'POST', body: JSON.stringify({ username: DAVE, password: PASSWORD }) });
+    const { session } = await reg.json();
+    const asDave = (method, path, body) => fetch(`${BASE}/calls-api/v1/${path}`,
+      { method, headers: { Authorization: `Bearer ${session}`, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
+    await addContact(alice, DAVE);
+    await alice.ev(`${contactButton(DAVE, 'call-video')}.click(); true`, true);
+    await alice.waitFor(`!!current && !!current.id && current.state === 'ringing'`, 'alice calls dave');
+    const id = await alice.ev('current.id');
+    // Dave's phone (the app) says it's on silent, with Do Not Disturb.
+    if ((await asDave('POST', `calls/${id}/ringer`, { ringer: 'silent', volume: 0, dnd: true })).status !== 204) throw new Error('ringer report');
+    const alerts = text('#call-alerts');
+    await alice.waitFor(`${alerts}.includes(${JSON.stringify(`${DAVE}'s phone is on silent`)}) && ${alerts}.includes('Do Not Disturb') && ${visible('#ring-louder')}`, "alice sees dave's phone is silent");
+    await alice.shot('ring-status-phone');
+    await alice.click('#ring-louder');
+    await alice.waitFor(`${toast(`Only people in ${DAVE}'s contacts can do that`)} && ${visible('#ring-louder')}`, "alice isn't in dave's contacts");
+    await asDave('PUT', `contacts/${encodeURIComponent(ALICE)}`);
+    await alice.click('#ring-louder');
+    await alice.waitFor(`${toast(`Asked ${DAVE}'s phone to ring louder`)} && !${visible('#ring-louder')}`, 'asked for louder');
+    await asDave('POST', `calls/${id}/ringer`, { ringer: 'loud', volume: 100, dnd: true });
+    await alice.waitFor(`${alerts}.includes(${JSON.stringify(`Ringing loudly on ${DAVE}'s phone`)})`, 'ringing loudly');
+    await alice.shot('ring-louder-phone');
+    await alice.click('#hangup');
+    await alice.waitFor(idle, 'alice idle');
   });
 
   await step('call waiting: carol calls alice during a call; declined, then answered', async () => {

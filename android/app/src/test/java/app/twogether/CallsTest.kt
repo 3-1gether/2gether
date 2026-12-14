@@ -32,8 +32,25 @@ class CallsTest {
             parsePush(mapOf("type" to "cancelled", "id" to "id1", "missed" to "1", "caller" to "alice", "name" to "Alice",
                 "avatar" to "7", "video" to "1", "server" to server)),
         )
+        // Again, louder: the caller asked for it.
+        assertEquals(
+            Incoming("id1", "bob", false, server, loud = true),
+            parsePush(mapOf("type" to "incoming", "id" to "id1", "from" to "bob", "video" to "0", "server" to server, "loud" to "1")),
+        )
         // Missed without the caller (an older server): just stop ringing.
         assertEquals(Cancelled("id1"), parsePush(mapOf("type" to "cancelled", "id" to "id1", "missed" to "1")))
+    }
+
+    @Test
+    fun ringerReports() {
+        // Normal ringer mode (2) at 5 of 7, no Do Not Disturb (1).
+        assertEquals("""{"ringer":"sound","volume":71,"dnd":false}""", ringerReport(false, false, 2, 5, 7, 1))
+        assertEquals("""{"ringer":"silent","volume":0,"dnd":false}""", ringerReport(false, false, 2, 0, 7, 1))
+        assertEquals("""{"ringer":"vibrate","volume":0,"dnd":true}""", ringerReport(false, false, 1, 0, 7, 2))
+        assertEquals("""{"ringer":"silent","volume":0,"dnd":false}""", ringerReport(false, false, 0, 0, 7, 0))
+        // Louder rings on the alarm stream whatever the ringer mode; nothing rings with notifications off.
+        assertEquals("""{"ringer":"loud","volume":100,"dnd":false}""", ringerReport(false, true, 0, 7, 7, 1))
+        assertEquals("""{"ringer":"blocked","volume":100,"dnd":true}""", ringerReport(true, true, 2, 7, 7, 4))
     }
 
     @Test

@@ -858,6 +858,7 @@ async fn new_call(headers: HeaderMap, body: Bytes) -> ApiResult {
         added: vec![],
         left: vec![],
         quality: vec![],
+        ringer: None,
     };
     let mut st = lock();
     if st.calls.values().any(|x| x.rings(&c.to)) {
@@ -1039,8 +1040,62 @@ async fn call_action(headers: HeaderMap, UrlPath((id, action)): UrlPath<(String,
             no_content()
         }
         "add" => add(st, &id, &a, &body),
+        "ringer" if !callee || !ringing_for_me => conflict("the call is not ringing"),
+        "ringer" => ringer(st, &id, &body),
+        "louder" if a.user != c.caller || added.is_some() => conflict("only the caller can do that"),
+        "louder" if c.answered.is_some() => conflict("the call is not ringing"),
+        "louder" => louder(st, &id, &a),
         _ => Err(err(StatusCode::NOT_FOUND, "no such action")),
     }
+}
+
+#[derive(Deserialize)]
+struct RingerReport {
+    ringer: String,
+    volume: Option<u8>,
+    #[serde(default)]
+    dnd: bool,
+}
+
+/// From the least to the most likely to be heard.
+const RINGERS: [&str; 6] = ["blocked", "silent", "vibrate", "sound", "open", "loud"];
+
+/// How the callee's phone rings (docs/calls-api.md, Ring status), for the caller to see: of
+/// several devices, the one most likely heard.
+fn ringer(mut st: MutexGuard<'_, State>, id: &str, body: &Bytes) -> ApiResult {
+    let r: RingerReport = parse(body)?;
+    let rank = |name: &str| RINGERS.iter().position(|x| *x == name);
+    let Some(new) = rank(&r.ringer) else {
+        return Err(err(StatusCode::BAD_REQUEST, "unknown ringer"));
+    };
+    let c = st.calls.get_mut(id).expect("checked by call_action");
+    if c.ringer.as_ref().is_some_and(|old| old["ringer"].as_str().and_then(rank).unwrap_or(0) > new) {
+        return no_content();
+    }
+    let v = json!({"ringer": r.ringer, "volume": r.volume.map(|v| v.min(100)), "dnd": r.dnd});
+    c.ringer = Some(v.clone());
+    let caller = c.caller.clone();
+    st.emit(&caller, &json!({"type": "ringer", "id": id, "ringer": v}));
+    no_content()
+}
+
+/// The caller has the callee's phones ring at full volume, even on silent or vibrate
+/// (docs/calls-api.md, Ring status): only someone in the callee's contacts.
+fn louder(mut st: MutexGuard<'_, State>, id: &str, a: &Auth) -> ApiResult {
+    let c = &st.calls[id];
+    let (callee, video, started) = (c.callee.clone(), c.video, c.started);
+    if !st.user(&callee).contacts.contains(&a.user) {
+        return Err(err(StatusCode::FORBIDDEN, "only their contacts can make their phone ring louder"));
+    }
+    let (name, avatar) = st.profile(&a.user);
+    // The Android app does it; an iPhone's VoIP push must always start a call.
+    let targets: Vec<push::Target> = push_targets(&mut st, &callee, None).into_iter().filter(|t| t.platform == "android").collect();
+    let left = st.ring_timeout.saturating_sub((now() - started).try_into().unwrap_or_default());
+    drop(st);
+    let mut data = incoming_push_data(id, &a.user, &name, avatar, video);
+    data["loud"] = json!("1");
+    push::send(targets, data, Some(format!("{}s", left.as_secs().max(1))));
+    no_content()
 }
 
 /// Usernames with their names, for events.

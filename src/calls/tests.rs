@@ -1231,6 +1231,40 @@ async fn push_messages() {
     }
     assert_eq!(seen.lock().unwrap().token_requests.len(), 1);
 
+    // Ring status: how bob's phones ring reaches alice, the most audible one kept. Only someone in
+    // bob's contacts can have them ring louder: an Android push of the call again, marked loud.
+    let mut ea = listen(&a);
+    let (_, call) = api("POST", "calls", &a, json!({"to": "bob", "video": true})).await;
+    let id = call["id"].as_str().unwrap().to_owned();
+    until("incoming pushes", || seen.lock().unwrap().messages.len() == 10).await;
+    let ring = |s: &str, body: Value| {
+        let (s, path) = (s.to_owned(), format!("calls/{id}/ringer"));
+        async move { api("POST", &path, &s, body).await.0 }
+    };
+    assert_eq!(ring(&a, json!({"ringer": "sound"})).await, StatusCode::CONFLICT, "only the callee says");
+    assert_eq!(ring(&b, json!({"ringer": "deafening"})).await, StatusCode::BAD_REQUEST);
+    assert_eq!(ring(&b, json!({"ringer": "silent", "dnd": true})).await, StatusCode::NO_CONTENT);
+    assert_eq!(ea.wait("ringer").await, json!({"type": "ringer", "id": id, "ringer": {"ringer": "silent", "volume": null, "dnd": true}}));
+    assert_eq!(ring(&b_phone, json!({"ringer": "sound", "volume": 250})).await, StatusCode::NO_CONTENT);
+    assert_eq!(ea.wait("ringer").await["ringer"], json!({"ringer": "sound", "volume": 100, "dnd": false}));
+    assert_eq!(ring(&b, json!({"ringer": "vibrate"})).await, StatusCode::NO_CONTENT);
+    let louder = format!("calls/{id}/louder");
+    assert_eq!(api("POST", &louder, &b, Value::Null).await.0, StatusCode::CONFLICT, "only the caller");
+    assert_eq!(api("POST", &louder, &a, Value::Null).await.0, StatusCode::FORBIDDEN, "alice isn't in bob's contacts");
+    api("PUT", "contacts/alice", &b, Value::Null).await;
+    assert_eq!(api("POST", &louder, &a, Value::Null).await.0, StatusCode::NO_CONTENT);
+    until("loud pushes", || seen.lock().unwrap().messages.len() == 12).await;
+    for m in &seen.lock().unwrap().messages[10..] {
+        assert_eq!(m["message"]["data"]["loud"], "1");
+        assert_eq!(m["message"]["data"]["type"], "incoming");
+    }
+    assert!(ea.pending().iter().all(|e| e["type"] != "ringer"), "vibrate is less than sound: not sent");
+    api("POST", &format!("calls/{id}/accept"), &b, Value::Null).await;
+    assert_eq!(api("POST", &louder, &a, Value::Null).await.0, StatusCode::CONFLICT, "answered");
+    assert_eq!(ring(&b, json!({"ringer": "loud"})).await, StatusCode::CONFLICT, "answered");
+    api("POST", &format!("calls/{id}/end"), &a, Value::Null).await;
+    ea.close();
+
     // A device moves to the account that registers it last; logout drops a session's tokens.
     let c = login("carol", "carol-pw").await;
     assert_eq!(api("POST", "push", &c, json!({"token": "bob-phone"})).await.0, StatusCode::NO_CONTENT);

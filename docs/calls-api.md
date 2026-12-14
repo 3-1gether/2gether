@@ -88,6 +88,8 @@ Failed logins are delayed 200 ms, as Galène does for passwords.
 | `POST calls/<id>/decline` | → 204 (the same) |
 | `POST calls/<id>/cancel` | → 204 (caller, before answer) |
 | `POST calls/<id>/add` | `{"to"}` → 204: someone in the answered call adds another account; it rings for them as a call from the adder (`incoming` with `with`), for 45 s. 409 `already in the call`, `busy` (as for `POST calls`), `the call is full` (6 people, those ringing included) or `you are not in the call`; 404 no such user. |
+| `POST calls/<id>/ringer` | `{"ringer": "blocked"\|"silent"\|"vibrate"\|"sound"\|"open"\|"loud", "volume"?: 0–100, "dnd"?: bool}` → 204 (the callee, while it rings; 400 for another `ringer`): how this device rings (see Ring status). |
+| `POST calls/<id>/louder` | → 204 (the caller, while it rings): the callee's Android devices ring again at full volume, even on silent or vibrate (see Ring status). 403 unless the caller is in the callee's contacts. |
 | `POST calls/<id>/end` | → 204 (anyone in it, after answer). Two people: the call ends for both. A group call (anyone was added): they leave, and it goes on while two people are in it, or one with someone ringing; otherwise it ends. |
 | `GET calls` | → history, newest first: `[{"id", "peer", "name", "avatar" (the peer's current ones), "direction": "in"\|"out", "video", "started", "answered", "ended", "status": "ringing"\|"active"\|"completed"\|"missed"\|"declined"\|"cancelled"\|"busy", "with"?}]` (times RFC 3339, `null` until set). In a group call `peer` is whom you called or who added you, and `with` the others who were in it, `[{"username", "name"}]`. |
 | `POST push` | `{"token": "<FCM registration token>", "platform": "android", "version"?: "1.3 (4)"}`, or the iOS app's VoIP push token (hex) with `"platform": "ios"` (`"ios-sandbox"` when run from Xcode) → 204; another platform, an iOS token that isn't hex, or a `version` over 32 characters or with control characters → 400. The apps register on every start, which keeps the version and registration time up to date. |
@@ -143,6 +145,7 @@ also counts as being *online*.
 {"type": "profile",   "username": "…", "name": "…", "avatar": 0}
 {"type": "settings",  "settings": {"simple": false, "lang": "fa", "voice": false}}
 {"type": "contacts"}
+{"type": "ringer",    "id": "…", "ringer": {"ringer": "silent", "volume": 0, "dnd": true}}
 ```
 
 On connect the server first sends `incoming` for any call currently ringing for this user.
@@ -160,6 +163,37 @@ online users who have that user as a contact; `profile` (a changed name or pictu
 came from one of their devices or the back office. The web app applies a new language by
 restarting its page, but not during a call or while a call rings: then the next start or
 reconnection does.
+
+### Ring status
+
+While a one-to-one call rings, the callee's devices say how they ring, and the caller sees it:
+the Android app when it shows the call (`POST calls/<id>/ringer`), the web app when it shows
+the call on screen (`open`). `ringer` is, from the least to the most likely to be heard:
+`blocked` (2gether's notifications or its ringing channel are off: nothing shows or rings),
+`silent`, `vibrate`, `sound` (with `volume`, the ring volume in percent), `open` and `loud`;
+`dnd` is Do Not Disturb. Of several devices the server keeps, and sends the caller as
+`ringer`, the most audible so far.
+
+On silent, on vibrate, quiet (under 30 %) or with Do Not Disturb, the web app offers the caller
+**Ring louder** (`POST calls/<id>/louder`), for someone in the callee's contacts: the server
+sends the callee's Android devices the `incoming` push again with `"loud": "1"`, and the app
+rings on the alarm stream (its "loud" notification channel) at full alarm volume, which plays
+on silent and vibrate and through Do Not Disturb unless that silences alarms too; the alarm
+volume goes back when the ringing stops. It then reports `loud`.
+
+### Seeing and drawing on a shared screen
+
+Galène user messages in the call's group (the web app; no server state):
+
+- `screen-request`, `{"to": "<username>"}`, to the group: "Can I see your screen?". The person
+  asked confirms, and shares as with its own button; or answers `screen-reply`,
+  `{"to": "<asker>", "why": "declined"|"cannot"}` (`cannot`: a phone browser or an iPhone).
+- `draw`, to the sharer's peer id: `{"p": [x, y, …], "start": bool}`, points as fractions
+  (0–1) of the shared picture, batched every 50 ms; `start` begins a stroke. Both sides show
+  strokes for 2 s, then fade them over 1 s.
+- `draw-off`, to the drawer: `{"why": "permission"|"update"|"unsupported"}`, once a call: the
+  sharer can't show drawings (the Android app isn't allowed to display over other apps, is
+  older than 1.4, or the screen is shared from a computer).
 
 ## Push (Firebase Cloud Messaging, APNs)
 
@@ -302,7 +336,12 @@ message to the app (`webkit.messageHandlers.twogether`) and returns at once, so 
   second, 1280 px at most, the phone's current orientation) and `"end"` when the user stops it
   from Android's own controls or the call's notification (**Stop sharing**). The page draws them
   on a canvas and sends its `captureStream()`.
+  Android 14+ is asked for the whole screen only (no "a single app" choice).
 - `TwogetherNative.stopScreenShare()` (Android only).
+- `TwogetherNative.canDrawOnScreen()`, `allowDrawOnScreen()` and `drawOnScreen(points, start)`
+  (Android, 1.4+): whether others' drawing can show over every app (Android's "Display over
+  other apps"), that switch in Android's settings, and a `draw` batch (`points` a JSON array of
+  x, y fractions of the whole screen); `drawOnScreen` returns false without the permission.
 - `TwogetherNative.watchBattery()` (iOS only; WebKit has no `navigator.getBattery`): during the
   call the app calls the page's `nativeBattery({level, charging})` now and on every change.
 

@@ -111,6 +111,8 @@ pub struct Call {
     pub left: Vec<String>,
     /// How each person's connection went, by username, in the order they first showed up.
     pub quality: Vec<(String, Quality)>,
+    /// How the callee's phone rings, as it said (`POST calls/<id>/ringer`): the one most likely heard.
+    pub ringer: Option<Value>,
 }
 
 /// One person's connection during an answered call, from samples of what the server receives
