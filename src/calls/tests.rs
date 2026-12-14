@@ -1032,6 +1032,8 @@ async fn push_messages() {
         assert_eq!(code, StatusCode::NO_CONTENT);
     }
     assert_eq!(api("POST", "push", &b, json!({"token": ""})).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(api("POST", "push", &b, json!({"token": "ab/../x", "platform": "ios"})).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(api("POST", "push", &b, json!({"token": "ab12", "platform": "windows"})).await.0, StatusCode::BAD_REQUEST);
     assert_eq!(tokens_of("bob"), ["bob-device", "dead-device", "bob-phone"]);
 
     // The caller reaches the server under yet another address: each device gets its own.

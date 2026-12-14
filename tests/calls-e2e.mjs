@@ -296,6 +296,9 @@ try {
     const href = await carol.ev(`document.getElementById('open-app').getAttribute('href')`);
     const want = `twogether://${new URL(BASE).host}/calls/#u=${encodeURIComponent(CAROL)}`;
     if (href !== want) throw new Error(`app link ${href}, wanted ${want}`);
+    await carol.page.call('Emulation.setUserAgentOverride', { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.1 Mobile/15E148 Safari/604.1' });
+    await carol.goto(`${APP}#u=${encodeURIComponent(CAROL)}`);
+    await carol.waitFor(visible('#open-app'), 'app offered on an iPhone');
     await carol.page.call('Emulation.setUserAgentOverride', { userAgent: ua });
   });
 

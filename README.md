@@ -6,7 +6,7 @@ is a videoconference server written in Rust that is a drop-in replacement for
 `data/` files, same command-line flags, HTTP routes, admin API and recordings. Galène's
 own web client (with `-static`), `galenectl`, and WHIP tools such as OBS work with it
 unchanged. Its own web UI is the calls app (`/calls/`, where `/` leads) and the back office
-for administrators (`/admin/`); there is also an Android app in `android/`.
+for administrators (`/admin/`); there are also Android and iOS apps in `android/` and `ios/`.
 
 ## Run
 
@@ -33,7 +33,7 @@ port) or `-udp-range lo-hi` (a port per connection), `-turn` (built-in TURN serv
 `auto` by default, `""` to disable), `-relay-only`, `-mdns`. `TWOGETHER_DEBUG=1` logs every
 signalling message.
 
-One-to-one video and voice calls (accounts, contacts, ringing, push to the Android app) are
+One-to-one video and voice calls (accounts, contacts, ringing, push to the Android and iOS apps) are
 at `/calls/`; see [docs/calls-api.md](docs/calls-api.md).
 
 `galenectl` (in `crates/galenectl`) manages groups, users and tokens through the admin
@@ -51,6 +51,7 @@ API, as Galène's does: `cargo run -p galenectl -- -help`.
 | `crates/galenectl` | The command-line administration tool |
 | `web/` | The web UI, built into the binary: the calls app and the back office (`web/admin/`) |
 | `android/` | The Android app (a WebView shell with call support) |
+| `ios/` | The iOS app, the same for iPhone (WKWebView, CallKit); source only, see `ios/README.md` |
 | `tests/` | Browser end-to-end tests (headless Chromium over CDP); `tests/meeting-ui/` is the old meeting page, kept as a fixture for the media tests |
 
 ## Differences from Galène

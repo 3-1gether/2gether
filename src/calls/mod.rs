@@ -3,6 +3,7 @@
 //! participants join with per-call stateful tokens through Galène's protocol.
 
 mod admin;
+mod apns;
 mod push;
 mod store;
 #[cfg(test)]
@@ -44,11 +45,12 @@ pub struct Settings {
     pub group: String,
     pub registration: bool,
     pub fcm: Option<String>,
+    pub apns: Option<apns::Settings>,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { group: "calls".into(), registration: false, fcm: None }
+        Settings { group: "calls".into(), registration: false, fcm: None, apns: None }
     }
 }
 
@@ -275,7 +277,7 @@ pub fn router() -> Router {
 
 async fn get_config() -> ApiResult {
     let registration = settings().registration && config::writable_groups();
-    let push = blocking(push::configured).await?;
+    let push = blocking(|| push::configured() || apns::configured()).await?;
     ok(json!({"registration": registration, "push": push}))
 }
 
@@ -589,6 +591,11 @@ async fn add_push(headers: HeaderMap, body: Bytes) -> ApiResult {
         }
     }
     let platform = if p.platform.is_empty() { "android".into() } else { p.platform };
+    // An APNs token goes into the URL path of the push request.
+    let hex = p.token.bytes().all(|b| b.is_ascii_hexdigit());
+    if !matches!(platform.as_str(), "android" | "ios" | "ios-sandbox") || (platform != "android" && !hex) {
+        return Err(err(StatusCode::BAD_REQUEST, "bad token"));
+    }
     st.user(&a.user).push.push(PushToken { token: p.token, platform, session: a.session, server: server_url(&headers) });
     st.save_user(&a.user);
     no_content()
@@ -624,7 +631,7 @@ fn push_targets(st: &mut State, user: &str, except: Option<&str>) -> Vec<push::T
         .push
         .iter()
         .filter(|p| valid.contains(&p.session) && Some(p.session.as_str()) != except)
-        .map(|p| push::Target { user: user.to_owned(), token: p.token.clone(), server: p.server.clone() })
+        .map(|p| push::Target { user: user.to_owned(), token: p.token.clone(), server: p.server.clone(), platform: p.platform.clone() })
         .collect()
 }
 

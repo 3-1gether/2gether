@@ -1,0 +1,37 @@
+# XcodeGen spec (https://github.com/yonaskolb/XcodeGen): `xcodegen` writes Twogether.xcodeproj.
+name: Twogether
+options:
+  deploymentTarget:
+    iOS: "15.0"
+settings:
+  base:
+    MARKETING_VERSION: "1.0"
+    CURRENT_PROJECT_VERSION: "1"
+    SWIFT_VERSION: "5.0"
+    # Your Apple team id (Xcode → Settings → Accounts), or pick the team in Signing & Capabilities.
+    DEVELOPMENT_TEAM: ""
+    CODE_SIGN_STYLE: Automatic
+targets:
+  Twogether:
+    type: application
+    platform: iOS
+    sources: [Twogether]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.twogether
+        INFOPLIST_FILE: Twogether/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Twogether/Twogether.entitlements
+        ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
+        TARGETED_DEVICE_FAMILY: "1,2"
+    scheme:
+      testTargets: [TwogetherTests]
+  TwogetherTests:
+    type: bundle.unit-test
+    platform: iOS
+    sources: [TwogetherTests]
+    dependencies:
+      - target: Twogether
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: app.twogether.tests
+        GENERATE_INFOPLIST_FILE: YES

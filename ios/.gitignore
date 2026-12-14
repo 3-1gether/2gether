@@ -1,0 +1,6 @@
+Twogether.xcodeproj/
+build/
+DerivedData/
+xcuserdata/
+# APNs keys are secrets: they go in the server data directory only.
+*.p8

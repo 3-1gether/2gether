@@ -135,11 +135,13 @@ fn access_token(agent: &ureq::Agent) -> Result<(String, String), String> {
     Ok((a.access_token, project))
 }
 
-/// A device: its user, FCM token, and the server URL it registered through.
+/// A device: its user, push token, the server URL it registered through, and its platform
+/// (`android`, or `ios` / `ios-sandbox` for APNs).
 pub struct Target {
     pub user: String,
     pub token: String,
     pub server: String,
+    pub platform: String,
 }
 
 struct Job {
@@ -148,7 +150,6 @@ struct Job {
     ttl: Option<String>,
 }
 
-/// Queues a data message (all values strings) to the given devices.
 /// Why FCM will never deliver to a token again, from its error reply: the app was
 /// uninstalled (`UNREGISTERED`), or the token is of another Firebase project
 /// (`SENDER_ID_MISMATCH`, e.g. from before the server's key changed).
@@ -157,8 +158,11 @@ fn dead_token(reply: &Value) -> Option<String> {
     codes.into_iter().find(|c| matches!(*c, "UNREGISTERED" | "SENDER_ID_MISMATCH")).map(str::to_owned)
 }
 
+/// Queues a data message (all values strings) to the given devices: FCM, or APNs for iOS.
 pub fn send(targets: Vec<Target>, data: Value, ttl: Option<String>) {
     static TX: OnceLock<Mutex<mpsc::Sender<Job>>> = OnceLock::new();
+    let (ios, targets): (Vec<Target>, Vec<Target>) = targets.into_iter().partition(|t| t.platform.starts_with("ios"));
+    super::apns::send(ios, data.clone(), ttl.as_deref().and_then(|t| t.trim_end_matches('s').parse().ok()));
     if targets.is_empty() || key_path().is_none() {
         return;
     }
@@ -185,7 +189,7 @@ fn deliver(agent: &ureq::Agent, job: Job) {
         }
     };
     let url = format!("{}/v1/projects/{project}/messages:send", ENDPOINTS.read().unwrap().fcm.trim_end_matches('/'));
-    for Target { user, token, server } in job.targets {
+    for Target { user, token, server, .. } in job.targets {
         let mut android = json!({"priority": "high"});
         if let Some(ttl) = &job.ttl {
             android["ttl"] = json!(ttl);

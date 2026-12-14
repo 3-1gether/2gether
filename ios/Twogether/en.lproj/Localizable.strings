@@ -1,0 +1,15 @@
+/* The app's own screens; the rest is the web app's (web/i18n.js). Same text as Android's strings.xml. */
+"setup_hint" = "Enter the address of your 2gether server to call your contacts, or of any Galène server for meetings.";
+"connect" = "Connect";
+"cancel" = "Cancel";
+"ok" = "OK";
+"switch_server_title" = "Connect to %@?";
+"switch_server" = "A link asks the app to use this server from now on. Only connect if you know it: it will see the password you sign in with.";
+"bad_address" = "That doesn't look like a server address.";
+"cannot_reach" = "Couldn't reach the server: %@";
+"untrusted_certificate" = "This server's certificate isn't signed by a trusted authority (Galène servers often use a self-signed one).\n\nTrust it only if this fingerprint matches the server's data/cert.pem:\n\n%@";
+"changed_certificate" = "This server's certificate CHANGED since you last trusted it. This may mean someone is intercepting the connection.\n\nNew fingerprint:\n\n%@";
+"trust" = "Trust";
+"certificate_rejected" = "Certificate not trusted.";
+"try_again" = "Try again";
+"save_failed" = "Couldn't save %@";

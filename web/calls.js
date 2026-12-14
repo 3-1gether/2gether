@@ -189,7 +189,7 @@ function when(iso) {
     return d.toLocaleDateString(LOCALE, {day: 'numeric', month: 'short'});
 }
 
-/** The Android app's bridge (window.TwogetherNative), when running in it. */
+/** The Android or iOS app's bridge (window.TwogetherNative), when running in one. */
 function native(fn, ...args) {
     let n = window.TwogetherNative;
     if(!n || typeof n[fn] !== 'function')
@@ -1146,7 +1146,7 @@ function readInvite() {
     if(code)
         inApp.set('code', code);
     $('open-app').href = `twogether://${location.host}${location.pathname}#${inApp}`;
-    $('open-app').hidden = !!window.TwogetherNative || !/Android/i.test(navigator.userAgent);
+    $('open-app').hidden = !!window.TwogetherNative || !/Android|iPhone|iPad/i.test(navigator.userAgent);
     return true;
 }
 

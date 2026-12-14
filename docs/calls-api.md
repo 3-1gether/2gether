@@ -15,13 +15,17 @@ feature; nothing here changes Galène's protocol, files or API, so Galène clien
   {
       "group": "calls",
       "registration": false,
-      "fcm": "fcm-service-account.json"
+      "fcm": "fcm-service-account.json",
+      "apns": {"key": "AuthKey_ABC123DEFG.p8", "keyId": "ABC123DEFG", "teamId": "TEAM123456"}
   }
   ```
 
   `registration`: open sign-up (accounts are group users, so it also needs `"writableGroups":
   true` in `data/config.json`, as the admin API does). `fcm`: Firebase service-account key file, relative to the data
-  directory; absent → no push (calls ring only in open apps). Re-read on change.
+  directory; absent → no push to Android (calls ring only in open apps). `apns`: for the iOS app,
+  the APNs key file (Apple Developer → Keys, with Apple Push Notifications service) relative to the
+  data directory, its key id, the team id, and `topic` (default `app.twogether.voip`: the app's
+  bundle id + `.voip`); absent → no push to iPhones. Re-read on change.
 - **A call** is the auto-subgroup `calls/<id>` (`id`: 22 random base64url characters). Each
   participant joins it with a Galène stateful token the server issues for that subgroup, their
   username and permissions `present`, `message`; it expires 12 hours after issue and is
@@ -76,7 +80,7 @@ Failed logins are delayed 200 ms, as Galène does for passwords.
 | `POST calls/<id>/add` | `{"to"}` → 204: someone in the answered call adds another account; it rings for them as a call from the adder (`incoming` with `with`), for 45 s. 409 `already in the call`, `busy`, `the call is full` (6 people, those ringing included) or `you are not in the call`; 404 no such user. |
 | `POST calls/<id>/end` | → 204 (anyone in it, after answer). Two people: the call ends for both. A group call (anyone was added): they leave, and it goes on while two people are in it, or one with someone ringing; otherwise it ends. |
 | `GET calls` | → history, newest first: `[{"id", "peer", "name", "avatar" (the peer's current ones), "direction": "in"\|"out", "video", "started", "answered", "ended", "status": "ringing"\|"active"\|"completed"\|"missed"\|"declined"\|"cancelled"\|"busy", "with"?}]` (times RFC 3339, `null` until set). In a group call `peer` is whom you called or who added you, and `with` the others who were in it, `[{"username", "name"}]`. |
-| `POST push` | `{"token": "<FCM registration token>", "platform": "android"}` → 204 |
+| `POST push` | `{"token": "<FCM registration token>", "platform": "android"}`, or the iOS app's VoIP push token (hex) with `"platform": "ios"` (`"ios-sandbox"` when run from Xcode) → 204; another platform, or an iOS token that isn't hex → 400 |
 | `DELETE push/<token>` | → 204 |
 
 ### Back office
@@ -100,7 +104,8 @@ API's credentials (HTTP Basic: a global admin, or a calls account with the `admi
 A call rings for 45 s, then becomes `missed`. An answered call ends on `end`, or when both
 participants have left its group (with a 30 s grace period for reconnecting); anyone still in
 the group is then kicked out. For tests, `TWOGETHER_RING_TIMEOUT_SECS` and `TWOGETHER_CALL_GRACE_SECS`
-override these, and `TWOGETHER_FCM_URL` / `TWOGETHER_FCM_TOKEN_URL` the FCM and OAuth endpoints.
+override these, `TWOGETHER_FCM_URL` / `TWOGETHER_FCM_TOKEN_URL` the FCM and OAuth endpoints,
+and `TWOGETHER_APNS_URL` Apple's (`http://` for HTTP/2 without TLS).
 
 ## Events
 
@@ -136,7 +141,7 @@ call also tells the others whether its camera is on with a Galène user message,
 when it joins, when someone else's stream arrives and when it switches the camera. `presence` goes to the
 online users who have that user as a contact; `profile` (a changed name or picture) too, and to the user's own sockets.
 
-## Push (Firebase Cloud Messaging)
+## Push (Firebase Cloud Messaging, APNs)
 
 Sent with the FCM HTTP v1 API (OAuth 2 token from the service-account key, RS256 JWT).
 Data-only messages, `android.priority = "high"`; incoming calls use `ttl = "45s"`.
@@ -157,6 +162,13 @@ reach the server under another address than the callee.
 `cancelled` is sent to the callee's devices when the call is cancelled, missed, declined
 on another device or answered elsewhere, so they stop ringing. Tokens that FCM reports as
 `UNREGISTERED` are dropped.
+
+iOS tokens get the same data as an Apple VoIP push (PushKit): HTTP/2 `POST /3/device/<token>` to
+`api.push.apple.com` (`api.sandbox.push.apple.com` for `ios-sandbox`), `apns-push-type: voip`,
+`apns-topic` from the settings, `apns-priority: 10`, `apns-expiration` 45 s ahead for `incoming`
+(0, now or never, for `cancelled`), authorised with an ES256 provider token (`kid` the key id,
+`iss` the team id, renewed every 40 minutes). The body is the data object itself. Tokens Apple
+answers with 410, `BadDeviceToken` or `DeviceTokenNotForTopic` are dropped.
 
 ## Web app
 
@@ -186,9 +198,11 @@ server or its logs. In a phone's browser the form also offers "Open in the 2geth
 `https://<host>/calls/#u=<username>`, asking first if that is not the server it uses. The
 back office gives an account's invite link. Links never carry a password.
 
-## Android bridge
+## App bridge (Android, iOS)
 
-The WebView exposes `window.TwogetherNative` when running in the app:
+The WebView exposes `window.TwogetherNative` when running in an app. On iOS each function posts a
+message to the app (`webkit.messageHandlers.twogether`) and returns at once, so there
+`unregisterPush` doesn't wait for `DELETE push` (`POST logout` drops the session's tokens anyway):
 
 - `TwogetherNative.registerPush(server, session)`: called by the web app after sign-in, with
   `server` = `location.origin`. The app gets its FCM token, keeps `server` and `session`
@@ -211,3 +225,9 @@ The WebView exposes `window.TwogetherNative` when running in the app:
 Incoming push → a full-screen call notification (CallStyle) with a ringtone. **Accept** opens
 `<server>/calls/#accept=<id>` in the app; **Decline** calls `POST calls/<id>/decline` with the
 stored session, without opening the app.
+
+On iOS the push rings with CallKit (the system's call screen, also on the lock screen; the name,
+with the username next to a chosen name, but no picture). **Accept** opens the same page once the
+app is on screen (after unlocking); **Decline**, or the 45 s timeout, as on Android. iOS requires
+every VoIP push to report a call, so a `cancelled` push, or an `incoming` one while the calls page
+is on screen (it rings by itself), reports one and ends it at once.
