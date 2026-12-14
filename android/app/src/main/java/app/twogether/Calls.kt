@@ -1,8 +1,6 @@
 package app.twogether
 
 import android.annotation.SuppressLint
-import android.media.AudioAttributes
-import android.media.AudioManager
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
@@ -80,16 +78,11 @@ fun isCallsPage(url: String?, server: String): Boolean {
 }
 
 /**
- * The stream the volume keys set during a call: the one the call is heard on. The WebView plays
- * it as media on most devices (while the phone is in call mode), as a voice call on some;
- * [usages]: the AudioAttributes usages of the active players.
+ * The media volume for a call volume of [call] out of [callMax], out of [mediaMax]: the same
+ * share, and never silent (the lowest call volume is still heard).
  */
-fun callVolumeStream(usages: Collection<Int>): Int =
-    if (AudioAttributes.USAGE_VOICE_COMMUNICATION in usages && AudioAttributes.USAGE_MEDIA !in usages) {
-        AudioManager.STREAM_VOICE_CALL
-    } else {
-        AudioManager.STREAM_MUSIC
-    }
+fun mediaVolumeFor(call: Int, callMax: Int, mediaMax: Int): Int =
+    if (callMax <= 0) mediaMax else ((call * mediaMax + callMax / 2) / callMax).coerceIn(1, mediaMax)
 
 fun acceptUrl(server: String, id: String) = "${server.trimEnd('/')}/calls/#accept=$id"
 

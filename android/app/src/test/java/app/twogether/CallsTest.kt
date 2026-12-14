@@ -15,14 +15,13 @@ import kotlin.concurrent.thread
 
 class CallsTest {
     @Test
-    fun volumeKeysFollowTheCallsSound() {
-        val voice = android.media.AudioAttributes.USAGE_VOICE_COMMUNICATION
-        val media = android.media.AudioAttributes.USAGE_MEDIA
-        // Seen on a phone: call mode on, the call itself played as media.
-        assertEquals(android.media.AudioManager.STREAM_MUSIC, callVolumeStream(listOf(media, voice)))
-        assertEquals(android.media.AudioManager.STREAM_MUSIC, callVolumeStream(listOf(media)))
-        assertEquals(android.media.AudioManager.STREAM_VOICE_CALL, callVolumeStream(listOf(voice)))
-        assertEquals(android.media.AudioManager.STREAM_MUSIC, callVolumeStream(emptyList()))
+    fun mediaFollowsTheCallVolume() {
+        assertEquals(15, mediaVolumeFor(7, 7, 15))
+        assertEquals(9, mediaVolumeFor(4, 7, 15)) // 8.57, rounded
+        assertEquals(2, mediaVolumeFor(1, 7, 15))
+        assertEquals("never silent", 1, mediaVolumeFor(0, 5, 25))
+        assertEquals(25, mediaVolumeFor(5, 5, 25))
+        assertEquals(15, mediaVolumeFor(3, 0, 15))
     }
 
     @Test
