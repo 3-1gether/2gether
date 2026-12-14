@@ -131,7 +131,7 @@ async fn sessions() {
     let s = login("alice", "alice-pw").await;
     assert_eq!(s.len(), 43, "32 bytes, base64url");
     let (code, v) = api("GET", "me", &s, Value::Null).await;
-    assert_eq!((code, v), (StatusCode::OK, json!({"username": "alice", "name": "", "avatar": 0})));
+    assert_eq!((code, v), (StatusCode::OK, json!({"username": "alice", "name": "", "avatar": 0, "settings": {"simple": false, "lang": ""}})));
     let (code, _) = api("GET", "me", "", Value::Null).await;
     assert_eq!(code, StatusCode::UNAUTHORIZED);
     let (code, _) = api("GET", "me", "garbage", Value::Null).await;
@@ -537,7 +537,7 @@ async fn names() {
     // Bob has alice as a contact; alice's other device updates too.
     assert_eq!(eb.pending().last(), Some(&ev));
     assert_eq!(ea2.pending().last(), Some(&ev));
-    assert_eq!(api("GET", "me", &a, Value::Null).await.1, json!({"username": "alice", "name": "Alice Liddell", "avatar": 0}));
+    assert_eq!(api("GET", "me", &a, Value::Null).await.1["name"], "Alice Liddell");
     assert_eq!(api("GET", "contacts", &b, Value::Null).await.1, json!([{"username": "alice", "name": "Alice Liddell", "avatar": 0, "online": true, "seen": 0}]));
     let (_, v) = api("POST", "login", "", json!({"username": "alice", "password": "alice-pw"})).await;
     assert_eq!(v["name"], "Alice Liddell");
@@ -930,6 +930,65 @@ async fn back_office() {
 
     // The calls going on: none.
     assert_eq!(api("GET", "admin/calls", &a, Value::Null).await, (StatusCode::OK, json!([])));
+}
+
+/// The back office sets up someone's phone: their contacts, photo, simple mode and language.
+#[tokio::test]
+async fn setting_up_a_phone() {
+    let _serial = galene::SERIAL.lock().await;
+    let _env = setup(false);
+    let (a, b) = (login("alice", "alice-pw").await, login("bob", "bob-pw-1").await);
+    let group = settings().group;
+    let etag = config::store().get_user_tag(&group, "alice", false).unwrap();
+    let desc = UserDescription { permissions: galene_config::Permissions::List(vec!["admin".into()]), ..Default::default() };
+    config::store().update_user(&group, "alice", false, &etag, &desc).unwrap();
+    let mut eb = listen(&b);
+    let row = |list: Value| list.as_array().unwrap().iter().find(|r| r["username"] == "bob").cloned().unwrap();
+
+    // Nobody chose anything yet: each device keeps its own language.
+    assert_eq!(api("GET", "me", &b, Value::Null).await.1["settings"], json!({"simple": false, "lang": ""}));
+    // Only administrators, and only for accounts that exist.
+    assert_eq!(api("PUT", "admin/settings/alice", &b, json!({"simple": true})).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(api("PUT", "admin/contacts/alice/bob", &b, Value::Null).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(raw("PUT", "admin/avatars/alice", &b, vec![0xff, 0xd8, 0xff, 0xd9]).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(api("PUT", "admin/settings/nobody", &a, json!({"simple": true})).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(api("PUT", "admin/contacts/nobody/bob", &a, Value::Null).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(api("PUT", "admin/contacts/bob/nobody", &a, Value::Null).await.0, StatusCode::NOT_FOUND);
+    assert_eq!(api("PUT", "admin/contacts/bob/bob", &a, Value::Null).await.0, StatusCode::BAD_REQUEST);
+
+    // Settings: bob's phone hears at once.
+    assert_eq!(api("PUT", "admin/settings/bob", &a, json!({"lang": "de"})).await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(api("PUT", "admin/settings/bob", &a, json!({"simple": true, "lang": "fa"})).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(eb.wait("settings").await["settings"], json!({"simple": true, "lang": "fa"}));
+    assert_eq!(api("GET", "me", &b, Value::Null).await.1["settings"], json!({"simple": true, "lang": "fa"}));
+    // The user changes one; the other stays.
+    assert_eq!(api("PUT", "settings", &b, json!({"simple": false})).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(eb.wait("settings").await["settings"], json!({"simple": false, "lang": "fa"}));
+    assert_eq!(row(api("GET", "admin/accounts", &a, Value::Null).await.1)["settings"], json!({"simple": false, "lang": "fa"}));
+
+    // Contacts, in the order added.
+    assert_eq!(api("PUT", "admin/contacts/bob/carol", &a, Value::Null).await.0, StatusCode::NO_CONTENT);
+    eb.wait("contacts").await;
+    assert_eq!(api("PUT", "admin/contacts/bob/alice", &a, Value::Null).await.0, StatusCode::NO_CONTENT);
+    eb.wait("contacts").await;
+    let names = |v: Value| v.as_array().unwrap().iter().map(|c| c["username"].as_str().unwrap().to_owned()).collect::<Vec<_>>();
+    assert_eq!(names(api("GET", "contacts", &b, Value::Null).await.1), ["carol", "alice"]);
+    assert_eq!(row(api("GET", "admin/accounts", &a, Value::Null).await.1)["contacts"], json!(["carol", "alice"]));
+    assert_eq!(api("DELETE", "admin/contacts/bob/carol", &a, Value::Null).await.0, StatusCode::NO_CONTENT);
+    eb.wait("contacts").await;
+    assert_eq!(names(api("GET", "contacts", &b, Value::Null).await.1), ["alice"]);
+
+    // The photo, checked as the user's own is; bob and his contacts see it.
+    assert_eq!(raw("PUT", "admin/avatars/bob", &a, b"<svg>".to_vec()).await.0, StatusCode::BAD_REQUEST);
+    let jpeg = [&[0xff, 0xd8, 0xff, 0xe0][..], &[7; 100], &[0xff, 0xd9]].concat();
+    let (code, _, body) = raw("PUT", "admin/avatars/bob", &a, jpeg.clone()).await;
+    assert_eq!(code, StatusCode::OK);
+    let v = serde_json::from_slice::<Value>(&body).unwrap()["avatar"].as_u64().unwrap();
+    assert_eq!(eb.wait("profile").await["avatar"], v);
+    assert_eq!(raw("GET", "avatars/bob", &a, vec![]).await.2, jpeg);
+    assert_eq!(raw("DELETE", "admin/avatars/bob", &a, vec![]).await.0, StatusCode::NO_CONTENT);
+    assert_eq!(eb.wait("profile").await["avatar"], 0);
+    eb.close();
 }
 
 #[tokio::test]

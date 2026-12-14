@@ -31,9 +31,10 @@ async function api(method, path, body) {
     let headers = {};
     if(session)
         headers.Authorization = `Bearer ${session}`;
+    let blob = body instanceof Blob;
     if(body !== undefined)
-        headers['Content-Type'] = 'application/json';
-    let r = await fetch(API + path, {method, headers, body: body === undefined ? undefined : JSON.stringify(body)});
+        headers['Content-Type'] = blob ? body.type : 'application/json';
+    let r = await fetch(API + path, {method, headers, body: body === undefined || blob ? body : JSON.stringify(body)});
     let data = null;
     if(r.status !== 204) {
         try {
@@ -304,6 +305,10 @@ async function refresh() {
         renderAccounts();
         renderCalls(calls);
         renderPast(past);
+        if(current && $('account-dialog').open)
+            fillAccount(current.username);
+        if(current && $('contacts-dialog').open)
+            fillContacts();
     } catch(e) {
         console.warn(e);
     }
@@ -401,9 +406,15 @@ $('add-form').onsubmit = async e => {
 };
 
 function openAccount(username) {
+    if(fillAccount(username))
+        $('account-dialog').showModal();
+}
+
+/** The account dialog, again after each refresh. */
+function fillAccount(username) {
     let a = accounts.find(x => x.username === username);
     if(!a)
-        return;
+        return false;
     current = a;
     avatar($('account-avatar'), a);
     $('account-name').textContent = shown(a);
@@ -412,8 +423,82 @@ function openAccount(username) {
     $('account-role').textContent = a.admin ? t('Remove admin role') : t('Make admin');
     $('account-role').hidden = a.admin && a.username === me;
     $('account-delete').hidden = a.username === me;
-    $('account-dialog').showModal();
+    $('account-photo-remove').hidden = !a.avatar;
+    $('account-contacts-count').textContent = digits(a.contacts.length);
+    $('account-simple').checked = a.settings.simple;
+    $('account-lang').value = a.settings.lang || 'system';
+    return true;
 }
+
+/* ---------- setting up their app: photo, contacts, simple mode, language ---------- */
+
+const user = () => encodeURIComponent(current.username);
+
+$('account-photo').onclick = () => $('account-photo-input').click();
+
+$('account-photo-input').onchange = () => act(async () => {
+    let file = $('account-photo-input').files[0];
+    $('account-photo-input').value = '';
+    if(!file)
+        return;
+    let photo;
+    try {
+        photo = await squarePhoto(file);
+    } catch(e) {
+        throw new Error(t("Couldn't read that picture."));
+    }
+    await api('PUT', `admin/avatars/${user()}`, photo);
+    toast(t('Photo changed'));
+});
+
+$('account-photo-remove').onclick = () => act(async () => {
+    await api('DELETE', `admin/avatars/${user()}`);
+    toast(t('Photo removed'));
+});
+
+$('account-simple').onchange = () => act(() => api('PUT', `admin/settings/${user()}`, {simple: $('account-simple').checked}));
+$('account-lang').onchange = () => act(() => api('PUT', `admin/settings/${user()}`, {lang: $('account-lang').value}));
+
+$('account-contacts').onclick = () => {
+    fillContacts();
+    $('contacts-dialog').showModal();
+};
+
+function fillContacts() {
+    let a = current;
+    $('contacts-title').textContent = t('Contacts of {name}', {name: shown(a)});
+    let ul = $('contact-list');
+    ul.textContent = '';
+    for(let u of a.contacts) {
+        let li = el('li', 'row');
+        let pic = el('span', 'avatar small');
+        pic.setAttribute('aria-hidden', 'true');
+        avatar(pic, accounts.find(x => x.username === u) || {username: u});
+        let remove = el('button', 'btn ghost small', t('Remove'));
+        remove.type = 'button';
+        remove.setAttribute('aria-label', t('Remove {name}', {name: nameOf(u)}));
+        remove.onclick = () => act(() => api('DELETE', `admin/contacts/${user()}/${encodeURIComponent(u)}`));
+        let main = el('div', 'row-main');
+        main.append(el('span', 'row-title', nameOf(u)));
+        li.append(pic, main, remove);
+        ul.append(li);
+    }
+    $('contact-none').hidden = a.contacts.length > 0;
+    let pick = $('contact-pick'), chosen = pick.value;
+    pick.textContent = '';
+    for(let o of accounts.filter(x => x.username !== a.username && !a.contacts.includes(x.username)).sort((x, y) => shown(x).localeCompare(shown(y))))
+        pick.append(new Option(o.name ? `${o.name} (${o.username})` : o.username, o.username));
+    if([...pick.options].some(o => o.value === chosen))
+        pick.value = chosen;
+    pick.disabled = $('contact-add').disabled = pick.options.length === 0;
+}
+
+$('contacts-form').onsubmit = e => {
+    e.preventDefault();
+    let u = $('contact-pick').value;
+    if(u)
+        act(() => api('PUT', `admin/contacts/${user()}/${encodeURIComponent(u)}`));
+};
 
 async function act(f) {
     try {

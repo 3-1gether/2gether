@@ -51,6 +51,38 @@ button.settings-row:hover { background: var(--surface-2); }
 .fab:hover { background: var(--accent); }
 .fab svg { width: 26px; height: 26px; }
 #contacts-panel { padding-bottom: 96px; }
+
+/* Simple mode: two big photos a row; one tap calls. */
+#home.simple .tabs, #home.simple #add-open { display: none; }
+#home.simple #contacts-panel { padding-bottom: 0; }
+#home.simple #contacts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 16px 16px calc(env(safe-area-inset-bottom) + 16px); }
+.big-contact button {
+  width: 100%; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 18px 8px 14px;
+  border: 1px solid var(--border); border-radius: 22px; background: var(--surface); color: var(--text); cursor: pointer;
+}
+.big-contact button:active { background: var(--surface-2); }
+.big-contact .avatar { width: min(34vw, 150px); height: min(34vw, 150px); font-size: 56px; }
+.big-contact .dot { width: 26px; height: 26px; border-width: 3px; inset-inline-end: 4px; bottom: 4px; }
+.big-hint { display: inline-flex; align-items: center; gap: 6px; color: var(--ok); font-weight: 600; font-size: 15px; }
+.big-hint svg { width: 20px; height: 20px; }
+.big-name { font-size: 21px; font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+#settings-button { -webkit-touch-callout: none; user-select: none; }
+
+/* An on/off switch (a checkbox with role=switch). */
+input.switch {
+  appearance: none; flex: none; margin: 0; width: 46px; height: 28px; border-radius: 99px;
+  background: var(--surface-4); position: relative; cursor: pointer; transition: background .15s;
+}
+input.switch::before {
+  content: ''; position: absolute; top: 3px; inset-inline-start: 3px; width: 22px; height: 22px; border-radius: 50%;
+  background: #fff; box-shadow: 0 1px 3px rgb(0 0 0 / .3); transition: transform .15s;
+}
+input.switch:checked { background: var(--accent-strong); }
+input.switch:checked::before { transform: translateX(18px); }
+[dir=rtl] input.switch:checked::before { transform: translateX(-18px); }
+input.switch:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
+.row-hint { color: var(--muted); font-size: 13px; }
+label.settings-row, .settings-row label { cursor: pointer; color: var(--text); font-size: 16px; font-weight: 400; }
 #add-error:empty { display: none; }
 .empty { padding: 24px 16px; text-align: center; margin: 0; }
 

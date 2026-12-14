@@ -11,6 +11,7 @@
 <link rel="stylesheet" href="/common.css">
 <link rel="stylesheet" href="/calls.css">
 <link rel="stylesheet" href="/admin/admin.css">
+<script src="/photo.js" defer></script>
 <script src="/admin/admin.js" defer></script>
 </head>
 <body>
@@ -113,6 +114,30 @@
         <span id="account-status" class="muted"></span>
       </div>
     </div>
+    <h3 class="card-title">Their app</h3>
+    <div class="settings-card">
+      <div class="settings-row">
+        <span>Photo</span>
+        <span class="spacer"></span>
+        <button id="account-photo-remove" class="btn ghost small" type="button">Remove</button>
+        <button id="account-photo" class="btn small" type="button">Choose…</button>
+        <input id="account-photo-input" type="file" accept="image/*" hidden>
+      </div>
+      <button id="account-contacts" type="button" class="settings-row" aria-haspopup="dialog"><span>Contacts</span><span id="account-contacts-count" class="row-value"></span></button>
+      <label class="settings-row" for="account-simple">
+        <span class="row-main"><span>Simple mode</span><span id="account-simple-hint" class="row-hint">Big photos of their contacts; one tap starts a video call</span></span>
+        <input id="account-simple" class="switch" type="checkbox" role="switch" aria-describedby="account-simple-hint">
+      </label>
+      <div class="settings-row">
+        <label for="account-lang">Language</label>
+        <select id="account-lang">
+          <option value="system">The phone's language</option>
+          <option value="en">English</option>
+          <option value="fa" lang="fa">فارسی</option>
+        </select>
+      </div>
+    </div>
+    <h3 class="card-title">Account</h3>
     <div class="settings-card">
       <button id="account-invite" type="button" class="settings-row"></button>
       <button id="account-rename" type="button" class="settings-row">Rename</button>
@@ -120,6 +145,20 @@
       <button id="account-delete" type="button" class="settings-row danger">Delete account</button>
     </div>
     <div class="dialog-actions"><button type="submit" class="btn ghost">Close</button></div>
+  </form>
+</dialog>
+
+<dialog id="contacts-dialog" class="dialog" aria-labelledby="contacts-title">
+  <form id="contacts-form" class="dialog-form" method="dialog">
+    <h2 id="contacts-title"></h2>
+    <p class="muted">In this order on their phone in simple mode.</p>
+    <ul id="contact-list" class="list"></ul>
+    <p id="contact-none" class="muted">No contacts yet.</p>
+    <div class="field">
+      <label for="contact-pick">Add a contact</label>
+      <div class="pick-row"><select id="contact-pick"></select><button id="contact-add" type="submit" class="btn primary small">Add</button></div>
+    </div>
+    <div class="dialog-actions"><button type="button" class="btn ghost" data-close>Done</button></div>
   </form>
 </dialog>
 

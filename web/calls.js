@@ -12,9 +12,8 @@ const SESSION_KEY = 'twogether-calls-session';
 const USER_KEY = 'twogether-calls-user';
 const NAME_KEY = 'twogether-calls-name';
 const AVATAR_KEY = 'twogether-calls-avatar';
-const PHOTO_SIZE = 1024; // shown full screen to the people one calls
-const PHOTO_BYTES = 256 * 1024; // the server's limit
 const SEEN_KEY = 'twogether-calls-seen';
+const SIMPLE_KEY = 'twogether-calls-simple';
 translatePage();
 const TITLE = document.title;
 
@@ -42,6 +41,7 @@ const ICONS = {
     pencil: '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>',
     x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
     check: '<path d="M20 6 9 17l-5-5"/>',
+    'layout-grid': '<rect width="7" height="7" x="3" y="3" rx="1"/><rect width="7" height="7" x="14" y="3" rx="1"/><rect width="7" height="7" x="14" y="14" rx="1"/><rect width="7" height="7" x="3" y="14" rx="1"/>',
     'screen-share': '<path d="M13 3H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-3"/><path d="M8 21h8"/><path d="M12 17v4"/><path d="m17 8 5-5"/><path d="M17 3h5v5"/>',
     'screen-share-off': '<path d="M13 3H4a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h16a2 2 0 0 0 2-2v-3"/><path d="M8 21h8"/><path d="M12 17v4"/><path d="m22 3-5 5"/><path d="m17 3 5 5"/>',
     'volume-2': '<path d="M11 4.702a.705.705 0 0 0-1.203-.498L6.413 7.587A1.4 1.4 0 0 1 5.416 8H3a1 1 0 0 0-1 1v6a1 1 0 0 0 1 1h2.416a1.4 1.4 0 0 1 .997.413l3.383 3.384A.705.705 0 0 0 11 19.298z"/><path d="M16 9a5 5 0 0 1 0 6"/><path d="M19.364 18.364a9 9 0 0 0 0-12.728"/>',
@@ -355,7 +355,7 @@ function signedOut(message) {
     contacts = [];
     contactsLoaded = false;
     historyEntries = [];
-    renderContacts();
+    setSimple(false); // the account's: the next one brings its own
     renderHistory();
     showScreen('auth');
     setRegistering(false);
@@ -404,29 +404,6 @@ function setMyProfile(name, avatar) {
     $('photo-remove').hidden = !avatar;
 }
 
-/** The middle square of a picture as a JPEG: up to PHOTO_SIZE (never enlarged), smaller if
- *  needed to fit in PHOTO_BYTES. */
-async function squarePhoto(file) {
-    let img = await createImageBitmap(file);
-    let side = Math.min(img.width, img.height);
-    let size = Math.min(side, PHOTO_SIZE), blob;
-    try {
-        for(;;) {
-            let canvas = document.createElement('canvas');
-            canvas.width = canvas.height = size;
-            canvas.getContext('2d').drawImage(img, (img.width - side) / 2, (img.height - side) / 2, side, side,
-                                              0, 0, size, size);
-            blob = await new Promise((resolve, reject) =>
-                canvas.toBlob(b => b ? resolve(b) : reject(new Error('no JPEG')), 'image/jpeg', 0.85));
-            if(blob.size <= PHOTO_BYTES || size <= 256)
-                return blob;
-            size = Math.max(256, Math.round(size * 0.75));
-        }
-    } finally {
-        img.close();
-    }
-}
-
 $('photo-choose').onclick = () => $('photo-input').click();
 
 $('photo-input').onchange = async () => {
@@ -456,10 +433,29 @@ $('photo-remove').onclick = async () => {
 /* ---------- settings ---------- */
 
 // A history entry, so that the back button (the phone's too) closes the settings.
-$('settings-button').onclick = () => {
+function openSettings() {
     history.pushState({settings: true}, '', '#settings');
     showScreen('settings');
     $('settings-back').focus();
+}
+
+// In simple mode only a touch held on the button opens them, so a stray touch changes nothing.
+let settingsHold = null, settingsHeld = false;
+$('settings-button').onpointerdown = () => {
+    settingsHeld = false;
+    if(simple)
+        settingsHold = setTimeout(() => { settingsHeld = true; openSettings(); }, 700);
+};
+$('settings-button').onpointerup = $('settings-button').onpointerleave = $('settings-button').onpointercancel =
+    () => clearTimeout(settingsHold);
+$('settings-button').oncontextmenu = e => simple && e.preventDefault();
+$('settings-button').onclick = e => {
+    if(settingsHeld)
+        settingsHeld = false;
+    else if(simple && e.detail !== 0) // a tap, not the keyboard
+        toast(t('Touch and hold to open the settings.'));
+    else
+        openSettings();
 };
 $('settings-back').onclick = () => history.back();
 window.addEventListener('popstate', () => {
@@ -501,18 +497,64 @@ for(let radio of document.querySelectorAll('input[name=theme]')) {
 }
 
 for(let radio of document.querySelectorAll('input[name=lang]')) {
-    radio.onchange = () => {
+    radio.onchange = async () => {
         try {
-            if(radio.value === 'system')
-                localStorage.removeItem(LANG_KEY);
-            else
-                localStorage.setItem(LANG_KEY, radio.value);
-        } catch(e) {
-            /* private mode: this page only */
+            await api('PUT', 'settings', {lang: radio.value}); // the back office shows it, and can change it
+        } catch(err) {
+            $('lang-dialog').close();
+            toast(err.message);
+            return;
         }
-        native('setLanguage', radio.value);
-        location.reload();
+        setLanguage(radio.value);
     };
+}
+
+/** Restarts the page in [lang] ('system', 'en' or 'fa'), unless it can't be kept. */
+function setLanguage(lang) {
+    save(LANG_KEY, lang === 'system' ? null : lang);
+    if(langChoice() !== lang)
+        return; // private mode: it would come back as it was
+    native('setLanguage', lang);
+    location.reload();
+}
+
+/* Simple mode: big photos of the contacts, in the order they were added; one tap, a video call.
+   No Recent, no adding; the settings open only when held. */
+let simple = load(SIMPLE_KEY) === '1';
+
+function setSimple(on) {
+    simple = on;
+    save(SIMPLE_KEY, on ? '1' : null);
+    $('home').classList.toggle('simple', on);
+    $('simple-toggle').checked = on;
+    $('settings-button').setAttribute('aria-label', t(on ? 'Settings (touch and hold)' : 'Settings'));
+    $('settings-button').title = $('settings-button').getAttribute('aria-label');
+    if(on)
+        selectTab('contacts');
+    renderContacts();
+}
+
+$('simple-toggle').onchange = async () => {
+    let on = $('simple-toggle').checked;
+    try {
+        await api('PUT', 'settings', {simple: on});
+        setSimple(on);
+    } catch(err) {
+        $('simple-toggle').checked = simple;
+        toast(err.message);
+    }
+};
+
+/** The account's settings, which the back office can change too: from GET me and the event socket. */
+function applySettings(s) {
+    if(!s)
+        return;
+    if(s.simple !== simple)
+        setSimple(s.simple);
+    // Empty: never chosen for the account, each device keeps its own. Not during a call:
+    // the next start or reconnection brings it.
+    if(s.lang && s.lang !== langChoice() && !current && !incoming.size)
+        setLanguage(s.lang);
 }
 
 $('name-button').onclick = () => {
@@ -557,6 +599,7 @@ function openEvents() {
         $('offline').hidden = true;
         refreshContacts();
         refreshHistory();
+        api('GET', 'me').then(r => applySettings(r.settings), () => {});
     };
     ws.onmessage = e => {
         try {
@@ -652,6 +695,12 @@ function handleEvent(ev) {
     case 'profile':
         profileChanged(ev.username, ev.name, ev.avatar);
         break;
+    case 'settings':
+        applySettings(ev.settings);
+        break;
+    case 'contacts': // changed on another device or in the back office
+        refreshContacts();
+        break;
     }
 }
 
@@ -684,10 +733,25 @@ function renderContacts() {
             lastCall.set(h.peer, t);
     }
     let called = c => lastCall.get(c.username) || 0;
-    let sorted = [...contacts].sort((a, b) =>
+    // Simple mode: where they were put, never moving.
+    let sorted = simple ? contacts : [...contacts].sort((a, b) =>
         (called(b) - called(a)) || shown(a.name, a.username).localeCompare(shown(b.name, b.username)));
     for(let c of sorted) {
         let label = shown(c.name, c.username);
+        if(simple) {
+            let li = el('li', 'big-contact');
+            li.dataset.username = c.username;
+            let b = el('button');
+            b.type = 'button';
+            b.setAttribute('aria-label', t('Video call {name}', {name: label}));
+            let hint = el('span', 'big-hint');
+            hint.append(icon('video'), el('span', '', t('Video call')));
+            b.append(avatar(label, c.username, c.avatar, c.online), el('span', 'big-name', label), hint);
+            b.onclick = () => startCall(c.username, true, c);
+            li.append(b);
+            ul.append(li);
+            continue;
+        }
         let li = el('li', 'row');
         li.dataset.username = c.username;
         let main = el('span', 'row-main');
@@ -708,6 +772,7 @@ function renderContacts() {
         ul.append(li);
     }
     $('contacts-empty').hidden = contacts.length > 0;
+    $('contacts-empty').textContent = t(simple ? 'No contacts yet.' : 'No contacts yet. Add someone by their exact username.');
     let card = $('contact-dialog');
     if(card.open)
         fillContact(card.dataset.username);
@@ -2445,6 +2510,7 @@ $('update-download').onclick = () => {
 async function start() {
     for(let svg of document.querySelectorAll('svg[data-icon]'))
         setIcon(svg, svg.dataset.icon);
+    setSimple(simple); // as last time, until the server says
     try {
         config = await api('GET', 'config');
     } catch(e) {

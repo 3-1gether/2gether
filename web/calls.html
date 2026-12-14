@@ -11,6 +11,7 @@
 <link rel="stylesheet" href="/common.css">
 <link rel="stylesheet" href="/calls.css">
 <script src="/protocol.js" defer></script>
+<script src="/photo.js" defer></script>
 <script src="/calls.js" defer></script>
 </head>
 <body>
@@ -90,6 +91,11 @@
     <div class="settings-card">
       <button id="theme-button" class="settings-row" type="button" aria-haspopup="dialog"><svg data-icon="moon"></svg><span>Theme</span><span id="theme-value" class="row-value"></span><svg data-icon="chevron-right" class="chevron"></svg></button>
       <button id="lang-button" class="settings-row" type="button" aria-haspopup="dialog"><svg data-icon="globe"></svg><span>Language</span><span id="lang-value" class="row-value"></span><svg data-icon="chevron-right" class="chevron"></svg></button>
+      <label class="settings-row" for="simple-toggle">
+        <svg data-icon="layout-grid"></svg>
+        <span class="row-main"><span>Simple mode</span><span id="simple-hint" class="row-hint">Big photos; one tap starts a video call</span></span>
+        <input id="simple-toggle" class="switch" type="checkbox" role="switch" aria-describedby="simple-hint">
+      </label>
     </div>
   </section>
   <section class="settings-group">

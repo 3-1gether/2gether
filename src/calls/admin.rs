@@ -55,10 +55,13 @@ pub(super) async fn accounts(headers: HeaderMap) -> AdminResult {
             let last_call = data.history.iter().map(|e| e.started).max().map(rfc3339);
             let devices: Vec<Value> =
                 data.push.iter().map(|p| json!({"platform": p.platform, "version": p.version, "registered": p.registered})).collect();
+            // Not accounts deleted since.
+            let contacts: Vec<&String> = data.contacts.iter().filter(|c| desc.users.as_ref().is_some_and(|us| us.contains_key(*c))).collect();
             json!({
                 "username": u, "name": data.name, "avatar": data.avatar, "admin": is_admin(&desc, d),
                 "password": !d.password.kind.is_empty(), "invite": invite, "online": online,
-                "seen": data.seen, "lastCall": last_call, "devices": devices,
+                "seen": data.seen, "lastCall": last_call, "devices": devices, "contacts": contacts,
+                "settings": {"simple": data.simple, "lang": data.lang},
             })
         })
         .collect();
@@ -155,11 +158,42 @@ pub(super) async fn invite(headers: HeaderMap, UrlPath(user): UrlPath<String>, b
 
 /// Sets an account's name, as the user can (`PUT name`).
 pub(super) async fn set_name(headers: HeaderMap, UrlPath(user): UrlPath<String>, body: Bytes) -> AdminResult {
-    check(&headers).await?;
-    if account(&settings().group, &user).is_none() {
+    existing(&headers, &user).await?;
+    rename(&user, &body).map_err(fail)
+}
+
+/// Setting up someone's phone from here: what they could do in the app themselves.
+async fn existing(headers: &HeaderMap, user: &str) -> Result<(), Response> {
+    check(headers).await?;
+    if account(&settings().group, user).is_none() {
         return Err(fail(err(StatusCode::NOT_FOUND, "no such user")));
     }
-    rename(&user, &body).map_err(fail)
+    Ok(())
+}
+
+pub(super) async fn set_settings(headers: HeaderMap, UrlPath(user): UrlPath<String>, body: Bytes) -> AdminResult {
+    existing(&headers, &user).await?;
+    change_settings(&user, &body).map_err(fail)
+}
+
+pub(super) async fn set_avatar(headers: HeaderMap, UrlPath(user): UrlPath<String>, body: Bytes) -> AdminResult {
+    existing(&headers, &user).await?;
+    store_avatar(&user, &body).map_err(fail)
+}
+
+pub(super) async fn del_avatar(headers: HeaderMap, UrlPath(user): UrlPath<String>) -> AdminResult {
+    existing(&headers, &user).await?;
+    remove_avatar(&user).map_err(fail)
+}
+
+pub(super) async fn add_contact(headers: HeaderMap, UrlPath((user, contact)): UrlPath<(String, String)>) -> AdminResult {
+    existing(&headers, &user).await?;
+    add_contact_of(&user, &contact).map_err(fail)
+}
+
+pub(super) async fn del_contact(headers: HeaderMap, UrlPath((user, contact)): UrlPath<(String, String)>) -> AdminResult {
+    existing(&headers, &user).await?;
+    del_contact_of(&user, &contact).map_err(fail)
 }
 
 #[derive(Deserialize)]

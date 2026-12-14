@@ -73,15 +73,16 @@ Failed logins are delayed 200 ms, as Galène does for passwords.
 | `POST claim` (no auth) | `{"username", "code", "password"}` → `{"session", "username", "name", "avatar"}`: the holder of an invite code chooses the password of an account that has none, and is signed in. The code then stops working. 410 if the code is wrong, expired or used, or the account has a password; 400 for a bad password (the code still works). |
 | `POST login` (no auth) | `{"username", "password"}` → `{"session", "username", "name", "avatar"}` |
 | `POST logout` | → 204 (this session only) |
-| `GET me` | → `{"username", "name", "avatar"}` |
+| `GET me` | → `{"username", "name", "avatar", "settings": {"simple": bool, "lang": ""\|"system"\|"en"\|"fa"}}` |
+| `PUT settings` | `{"simple"?: bool, "lang"?: "system"\|"en"\|"fa"}` → 204 (400 for another language): the account's settings, which the back office can change too. `simple` is simple mode (the home screen is big photos of the contacts, in the order added; one tap starts a video call; no Recent, no adding, the settings open when their button is held). `lang` is empty until chosen in the app or the back office; until then each device keeps its own. Sends a `settings` event. |
 | `PUT name` | `{"name"}` → 204. Trimmed; at most 64 characters, no control characters or bidirectional overrides (400 otherwise); empty clears it. Sends a `profile` event. |
 | `PUT avatar` | body: the JPEG (any `Content-Type`) → `{"avatar": version}`; 400 if not a JPEG, 413 over 256 KiB. Sends a `profile` event. |
 | `DELETE avatar` | → 204. Sends a `profile` event if there was one. |
 | `GET avatars/<username>` | → the picture, `image/jpeg`, cacheable for a year (ask with `?v=<version>`); 404 if none. Any signed-in user may fetch any picture, as with names. |
 | `POST password` | `{"old", "new"}` → 204; 400 if `old` is wrong |
 | `GET contacts` | → `[{"username", "name", "avatar", "online": bool, "seen"}]`; `seen`: when they were last online (their last event socket closed), ms since the epoch, 0 if never |
-| `PUT contacts/<username>` | → 204; 404 if no such account |
-| `DELETE contacts/<username>` | → 204 |
+| `PUT contacts/<username>` | → 204; 404 if no such account, 400 yourself. Added at the end; sends a `contacts` event to the user's sockets. |
+| `DELETE contacts/<username>` | → 204. Sends a `contacts` event if it was one. |
 | `POST calls` | `{"to", "video": bool}` → 201 `{"id", "group", "token"}`; rings the callee. 409 `busy` if a call rings for the callee or they ring someone (Busy and call waiting, above; the caller's history gets a `busy` entry). |
 | `POST calls/<id>/accept` | → `{"id", "group", "token"}` (the callee, or someone added while it rings for them); first leaves any other call they're in, as `end` would |
 | `POST calls/<id>/decline` | → 204 (the same) |
@@ -102,10 +103,13 @@ API's credentials (HTTP Basic: a global admin, or a calls account with the `admi
 
 | Request | |
 |---|---|
-| `GET admin/accounts` | → `[{"username", "name", "avatar", "admin": bool, "password": bool, "invite", "online": bool, "seen", "lastCall", "devices"}, …]`: `password` false for an account that hasn't chosen one (then `invite` is its pending invite's expiry, or null if it expired); `seen` as in `GET contacts`; `lastCall` the start of the latest call in its history (or null); `devices` the phones that get its calls (push tokens), `[{"platform": "android"\|"ios"\|"ios-sandbox", "version": "1.3 (4)" ("" if the app didn't say), "registered": ms since the epoch (0 if unknown)}]` |
+| `GET admin/accounts` | → `[{"username", "name", "avatar", "admin": bool, "password": bool, "invite", "online": bool, "seen", "lastCall", "devices", "contacts": [username, …], "settings"}, …]`: `contacts` in the order added, `settings` as in `GET me`; `password` false for an account that hasn't chosen one (then `invite` is its pending invite's expiry, or null if it expired); `seen` as in `GET contacts`; `lastCall` the start of the latest call in its history (or null); `devices` the phones that get its calls (push tokens), `[{"platform": "android"\|"ios"\|"ios-sandbox", "version": "1.3 (4)" ("" if the app didn't say), "registered": ms since the epoch (0 if unknown)}]` |
 | `POST admin/accounts` | `{"username", "name"?}` → 201 `{"code", "expires"}`: a new account without a password, and its invite. 400 bad username or name, 409 taken. A deleted account's leftovers never reach a new one with the same name. |
 | `POST admin/invites/<username>` | → `{"code", "expires"}` for an account without a password: its current invite code, or a new one valid for 7 days (`data/var/call-invites.json`). 409 if it has a password, unless the body is `{"reset": true}`: then the password goes, the account is signed out everywhere, and a new code is made. 404 if no such account. |
 | `PUT admin/names/<username>` | `{"name"}` → 204, with the rules of `PUT name`; 404 if no such account. Sends a `profile` event. |
+| `PUT admin/settings/<username>` | as `PUT settings`, for that account (setting up someone's phone from the back office) |
+| `PUT admin/avatars/<username>`, `DELETE admin/avatars/<username>` | as `PUT avatar` and `DELETE avatar` |
+| `PUT admin/contacts/<username>/<contact>`, `DELETE admin/contacts/<username>/<contact>` | as `PUT contacts/<contact>` and `DELETE contacts/<contact>`, for `<username>`. These four answer 404 if there is no such account. |
 | `PUT admin/roles/<username>` | `{"admin": bool}` → 204: gives or takes the `admin` permission (the account's other permissions stay) |
 | `DELETE admin/accounts/<username>` | → 204: the account, its sessions, invite, data and picture |
 | `GET admin/calls` | → `[{"id", "caller", "callee", "added": [{"username", "state"}], "video", "answered", "people": [{"username", "up", "down"}]}]`: the calls ringing (`answered` null) or going on; `up` is what the server receives from that person and `down` what it sends them, each `{"bitrate"` (bit/s), `"loss"` (0–1, the worst track), `"jitter"`, `"rtt"` (ms, 0 if not measured), `"codecs"` (video first, e.g. `["AV1", "opus"]`)`}` or null. `rtt` is the round trip of the connection's ICE consent checks. |
@@ -137,6 +141,8 @@ also counts as being *online*.
 {"type": "answered-elsewhere", "id": "…"}
 {"type": "presence",  "username": "…", "online": true, "seen": 0}
 {"type": "profile",   "username": "…", "name": "…", "avatar": 0}
+{"type": "settings",  "settings": {"simple": false, "lang": "fa"}}
+{"type": "contacts"}
 ```
 
 On connect the server first sends `incoming` for any call currently ringing for this user.
@@ -150,6 +156,10 @@ call also tells the others whether its camera is on with a Galène user message,
 `{"type": "usermessage", "kind": "camera", "value": {"on": bool}}`, sent to the call's group
 when it joins, when someone else's stream arrives and when it switches the camera. `presence` goes to the
 online users who have that user as a contact; `profile` (a changed name or picture) too, and to the user's own sockets.
+`settings` and `contacts` (fetch them again) go to the user's own sockets, whether the change
+came from one of their devices or the back office. The web app applies a new language by
+restarting its page, but not during a call or while a call rings: then the next start or
+reconnection does.
 
 ## Push (Firebase Cloud Messaging, APNs)
 

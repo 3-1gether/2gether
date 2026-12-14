@@ -256,11 +256,15 @@ pub fn router() -> Router {
         .route("/logout", post(logout))
         .route("/me", get(me))
         .route("/name", put(set_name))
+        .route("/settings", put(set_settings))
         .route("/admin/accounts", get(admin::accounts).post(admin::create))
         .route("/admin/accounts/{username}", delete(admin::delete_account))
         .route("/admin/invites/{username}", post(admin::invite))
         .route("/admin/names/{username}", put(admin::set_name))
         .route("/admin/roles/{username}", put(admin::set_role))
+        .route("/admin/settings/{username}", put(admin::set_settings))
+        .route("/admin/avatars/{username}", put(admin::set_avatar).delete(admin::del_avatar))
+        .route("/admin/contacts/{username}/{contact}", put(admin::add_contact).delete(admin::del_contact))
         .route("/admin/calls", get(admin::calls))
         .route("/admin/history", get(admin::past_calls))
         .route("/claim", post(claim))
@@ -346,8 +350,42 @@ async fn logout(headers: HeaderMap) -> ApiResult {
 
 async fn me(headers: HeaderMap) -> ApiResult {
     let a = auth(&headers)?;
-    let (name, avatar) = lock().profile(&a.user);
-    ok(json!({"username": a.user, "name": name, "avatar": avatar}))
+    let mut st = lock();
+    let (name, avatar) = st.profile(&a.user);
+    let d = st.user(&a.user);
+    ok(json!({"username": a.user, "name": name, "avatar": avatar, "settings": {"simple": d.simple, "lang": d.lang}}))
+}
+
+#[derive(Deserialize)]
+struct SettingsChange {
+    simple: Option<bool>,
+    lang: Option<String>,
+}
+
+/// Simple mode and the language, which the back office can set too; the user's devices get a
+/// `settings` event.
+async fn set_settings(headers: HeaderMap, body: Bytes) -> ApiResult {
+    let a = auth(&headers)?;
+    change_settings(&a.user, &body)
+}
+
+fn change_settings(user: &str, body: &Bytes) -> ApiResult {
+    let s: SettingsChange = parse(body)?;
+    if s.lang.as_deref().is_some_and(|l| !["system", "en", "fa"].contains(&l)) {
+        return Err(err(StatusCode::BAD_REQUEST, "unknown language"));
+    }
+    let mut st = lock();
+    let d = st.user(user);
+    if let Some(simple) = s.simple {
+        d.simple = simple;
+    }
+    if let Some(lang) = s.lang {
+        d.lang = lang;
+    }
+    let ev = json!({"type": "settings", "settings": {"simple": d.simple, "lang": d.lang}});
+    st.save_user(user);
+    st.emit(user, &ev);
+    no_content()
 }
 
 #[derive(Deserialize)]
@@ -417,6 +455,10 @@ const MAX_AVATAR: usize = 256 * 1024;
 /// decodes it, and serves it only as image/jpeg with nosniff.
 async fn set_avatar(headers: HeaderMap, body: Bytes) -> ApiResult {
     let a = auth(&headers)?;
+    store_avatar(&a.user, &body)
+}
+
+fn store_avatar(user: &str, body: &Bytes) -> ApiResult {
     if body.len() > MAX_AVATAR {
         return Err(err(StatusCode::PAYLOAD_TOO_LARGE, "the picture is too large"));
     }
@@ -424,24 +466,28 @@ async fn set_avatar(headers: HeaderMap, body: Bytes) -> ApiResult {
         return Err(err(StatusCode::BAD_REQUEST, "the picture must be a JPEG"));
     }
     let mut st = lock();
-    let file = st.avatar_file(&a.user);
-    store::write_file(&file, &body).map_err(internal)?;
-    let d = st.user(&a.user);
+    let file = st.avatar_file(user);
+    store::write_file(&file, body).map_err(internal)?;
+    let d = st.user(user);
     d.avatar = ((now().unix_timestamp_nanos() / 1_000_000) as u64).max(d.avatar + 1);
     let version = d.avatar;
-    st.save_user(&a.user);
-    profile_changed(&mut st, &a.user);
+    st.save_user(user);
+    profile_changed(&mut st, user);
     ok(json!({"avatar": version}))
 }
 
 async fn del_avatar(headers: HeaderMap) -> ApiResult {
     let a = auth(&headers)?;
+    remove_avatar(&a.user)
+}
+
+fn remove_avatar(user: &str) -> ApiResult {
     let mut st = lock();
-    let _ = std::fs::remove_file(st.avatar_file(&a.user));
-    if st.user(&a.user).avatar != 0 {
-        st.user(&a.user).avatar = 0;
-        st.save_user(&a.user);
-        profile_changed(&mut st, &a.user);
+    let _ = std::fs::remove_file(st.avatar_file(user));
+    if st.user(user).avatar != 0 {
+        st.user(user).avatar = 0;
+        st.save_user(user);
+        profile_changed(&mut st, user);
     }
     no_content()
 }
@@ -521,29 +567,40 @@ async fn contacts(headers: HeaderMap) -> ApiResult {
 
 async fn add_contact(headers: HeaderMap, UrlPath(name): UrlPath<String>) -> ApiResult {
     let a = auth(&headers)?;
-    if name == a.user {
+    add_contact_of(&a.user, &name)
+}
+
+/// Also for the back office; the user's devices get a `contacts` event to fetch them again.
+fn add_contact_of(user: &str, name: &str) -> ApiResult {
+    if name == user {
         return Err(err(StatusCode::BAD_REQUEST, "that's you"));
     }
-    if !valid_username(&name) || account(&settings().group, &name).is_none() {
+    if !valid_username(name) || account(&settings().group, name).is_none() {
         return Err(err(StatusCode::NOT_FOUND, "no such user"));
     }
     let mut st = lock();
-    let d = st.user(&a.user);
-    if !d.contacts.contains(&name) {
-        d.contacts.push(name);
-        st.save_user(&a.user);
+    let d = st.user(user);
+    if !d.contacts.iter().any(|c| c == name) {
+        d.contacts.push(name.to_owned());
+        st.save_user(user);
+        st.emit(user, &json!({"type": "contacts"}));
     }
     no_content()
 }
 
 async fn del_contact(headers: HeaderMap, UrlPath(name): UrlPath<String>) -> ApiResult {
     let a = auth(&headers)?;
+    del_contact_of(&a.user, &name)
+}
+
+fn del_contact_of(user: &str, name: &str) -> ApiResult {
     let mut st = lock();
-    let d = st.user(&a.user);
+    let d = st.user(user);
     let n = d.contacts.len();
-    d.contacts.retain(|c| *c != name);
+    d.contacts.retain(|c| c != name);
     if d.contacts.len() != n {
-        st.save_user(&a.user);
+        st.save_user(user);
+        st.emit(user, &json!({"type": "contacts"}));
     }
     no_content()
 }

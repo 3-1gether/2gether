@@ -123,6 +123,10 @@ async function tab(name, { app = false } = {}) {
       const { data } = await page.call('Page.captureScreenshot', { format: 'png' });
       writeFileSync(join(SHOTS, `${file}.png`), Buffer.from(data, 'base64'));
     },
+    async files(sel, paths) {
+      const { result } = await page.call('Runtime.evaluate', { expression: `document.querySelector(${JSON.stringify(sel)})` });
+      await page.call('DOM.setFileInputFiles', { files: paths, objectId: result.objectId });
+    },
     phone: () => page.call('Emulation.setDeviceMetricsOverride', { width: 390, height: 800, deviceScaleFactor: 2, mobile: true }),
   };
   tabs.push(t);
@@ -310,6 +314,70 @@ try {
         && [...r.cells[5].querySelectorAll('.quality')].filter((q) => /^(pat|kim)-\\w+: [\\d.]+% lost \\(worst [\\d.]+%\\), RTT \\d+ ms, .*sends .+, gets .+ \\(AV1, Opus \\+ RED\\)/.test(q.textContent)).length === 2; })()`,
       "the past call, with both sides' quality", 12000);
     await boss.shot('past-calls');
+  });
+
+  await step("setting up someone's phone: contacts, simple mode, photo and language, live on it", async () => {
+    const p = tabs.find((t) => t.name === 'pat');
+    await p.phone();
+    const simple = `document.getElementById('home').classList.contains('simple')`;
+    await manage(boss, PAT);
+    // Contacts: kim (pat added them), then boss; kim removed.
+    await boss.click('#account-contacts');
+    await boss.waitFor(`${visible('#contacts-dialog')} && document.querySelectorAll('#contact-list .row').length === 1`, 'their one contact');
+    await boss.fill('#contact-pick', BOSS);
+    await boss.submit('#contacts-form');
+    await boss.waitFor(`document.querySelectorAll('#contact-list .row').length === 2 && ![...document.getElementById('contact-pick').options].some((o) => o.value === ${JSON.stringify(BOSS)})`, 'two contacts');
+    await p.waitFor(`!!${contactRow(BOSS)}`, "boss on pat's phone");
+    await boss.shot('their-contacts');
+    await boss.ev(`document.querySelector('#contact-list .row button').click(); true`);
+    await p.waitFor(`!${contactRow(KIM)} && !!${contactRow(BOSS)}`, "kim gone from pat's phone");
+    await boss.click('#contacts-dialog [data-close]');
+    await boss.waitFor(`${text('#account-contacts-count')} === '1'`, 'the count');
+    await boss.shot('their-app');
+
+    // Simple mode: big photos, no Recent or adding; one tap calls with video.
+    await boss.click('#account-simple');
+    await p.waitFor(`${simple} && !${visible('#tab-history')} && !${visible('#add-open')}
+      && document.querySelector('#contacts .big-contact button')?.getAttribute('aria-label') === ${JSON.stringify(`Video call ${BOSS}`)}`, 'pat in simple mode');
+    await p.shot('simple-mode');
+    // A tap on the settings button only says how; holding it opens them.
+    const button = `document.getElementById('settings-button')`;
+    await p.ev(`${button}.dispatchEvent(new MouseEvent('click', {bubbles: true, detail: 1})); true`);
+    await p.waitFor(`${text('#toast')} === 'Touch and hold to open the settings.' && !${visible('#settings')}`, 'a tap only hints');
+    await p.ev(`${button}.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true})); true`);
+    await p.waitFor(`${visible('#settings')} && document.getElementById('simple-toggle').checked`, 'held: the settings, simple mode on');
+    await p.ev(`${button}.dispatchEvent(new PointerEvent('pointerup', {bubbles: true})); ${button}.dispatchEvent(new MouseEvent('click', {bubbles: true, detail: 1})); history.back(); true`);
+    await p.waitFor(`${visible('#home')} && ${simple}`, 'home again');
+    await p.ev(`document.querySelector('#contacts .big-contact button').click(); true`);
+    await p.waitFor(`${visible('#call')} && document.getElementById('call-name').textContent === ${JSON.stringify(BOSS)}`, 'one tap calls');
+    await p.click('#hangup');
+    await p.waitFor(`${visible('#home')}`, 'call over', 10000);
+    // Pat turns it off in the app's settings; the back office sees it.
+    await p.ev(`${button}.dispatchEvent(new KeyboardEvent('keydown')); ${button}.click(); true`);
+    await p.waitFor(visible('#settings'), 'the keyboard opens the settings');
+    await p.click('#simple-toggle');
+    await p.ev(`history.back(); true`);
+    await p.waitFor(`${visible('#home')} && !${simple} && ${visible('#tab-history')} && !!${contactRow(BOSS)}`, 'the usual home');
+    await boss.waitFor(`!document.getElementById('account-simple').checked`, 'the back office shows it off', 12000);
+
+    // Their photo, from here.
+    const jpeg = await boss.ev(`(() => { const c = document.createElement('canvas'); c.width = c.height = 300;
+      const x = c.getContext('2d'); x.fillStyle = '#e91e63'; x.fillRect(0, 0, 300, 300); return c.toDataURL('image/jpeg').split(',')[1]; })()`);
+    const photo = join(profile, 'photo.jpg');
+    writeFileSync(photo, Buffer.from(jpeg, 'base64'));
+    await boss.files('#account-photo-input', [photo]);
+    await boss.waitFor(`${text('#toast')} === 'Photo changed' && ${visible('#account-photo-remove')} && !!document.querySelector('#account-avatar img')`, 'photo changed');
+    await p.waitFor(`!!document.querySelector('#me-avatar img')`, 'pat has it');
+    await boss.click('#account-photo-remove');
+    await boss.waitFor(`!${visible('#account-photo-remove')}`, 'photo removed');
+    await p.waitFor(`!document.querySelector('#me-avatar img')`, 'gone on pat\'s phone too');
+
+    // The language: pat's app restarts in it.
+    await boss.ev(`(() => { const s = document.getElementById('account-lang'); s.value = 'fa'; s.dispatchEvent(new Event('change')); return true; })()`);
+    await p.waitFor(`document.documentElement.lang === 'fa' && document.documentElement.dir === 'rtl' && ${visible('#home')}`, 'pat in Persian', 20000);
+    if ((await call('PUT', `admin/settings/${PAT}`, { lang: 'en' })).status !== 204) throw new Error('back to English');
+    await p.waitFor(`document.documentElement.lang === 'en' && ${visible('#home')}`, 'pat in English', 20000);
+    await boss.click('#account-dialog [type=submit]');
   });
 
   await step('delete an account: confirmed, then gone', async () => {

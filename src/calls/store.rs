@@ -81,6 +81,11 @@ pub struct UserData {
     pub push: Vec<PushToken>,
     /// When the user was last online (their last event socket closed), in ms since the epoch; 0 if never.
     pub seen: u64,
+    /// Simple mode: the home screen is big photos of the contacts, one tap a video call.
+    pub simple: bool,
+    /// The app's language ("system", "en" or "fa"); empty until chosen in the app or the back
+    /// office, and then each device keeps its own.
+    pub lang: String,
 }
 
 pub struct Call {
