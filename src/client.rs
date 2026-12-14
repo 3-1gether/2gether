@@ -284,9 +284,10 @@ impl Session {
     fn pc_config(&self) -> crate::media::PcConfig {
         let group = self.client.group();
         let mut codecs = group.as_ref().map(|g| g.description().codecs.clone()).unwrap_or_default();
-        // One-to-one calls (docs/calls-api.md): audio redundancy by default, for lossy links.
+        // Calls (docs/calls-api.md): better video codecs and audio redundancy (for lossy links).
+        // The web app offers them best first; the answer keeps the offer's order.
         if codecs.is_empty() && group.is_some_and(|g| crate::calls::is_call_group(&g.name)) {
-            codecs = ["vp8", "red", "opus"].map(String::from).to_vec();
+            codecs = ["av1", "vp9", "vp8", "red", "opus"].map(String::from).to_vec();
         }
         crate::server().pc_config(codecs)
     }

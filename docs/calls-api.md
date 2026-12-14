@@ -25,7 +25,10 @@ feature; nothing here changes Galène's protocol, files or API, so Galène clien
 - **A call** is the auto-subgroup `calls/<id>` (`id`: 22 random base64url characters). Each
   participant joins it with a Galène stateful token the server issues for that subgroup, their
   username and permissions `present`, `message`; it expires 12 hours after issue and is
-  revoked when the call ends.
+  revoked when the call ends. Unless the calls group lists its own `codecs`, a call offers
+  video as AV1, then VP9, then VP8 (each phone sends the first it can encode; the server
+  forwards it without re-encoding, so the others must be able to decode it), and audio as
+  RED (Opus with each packet also carrying the previous one), then Opus.
 - **Sessions**: login returns a random bearer token (32 bytes, base64url), valid 180 days,
   stored hashed (SHA-256) in `data/var/call-sessions.json`. Changing the password (through
   `POST password`, which keeps the session that made the change, or by the admin) or deleting

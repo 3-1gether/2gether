@@ -1432,6 +1432,24 @@ function publish(conn) {
         let tr = up.pc.addTransceiver(t, {direction: 'sendonly', streams: [localStream]});
         if(t.kind === 'audio')
             preferRed(tr);
+        else
+            preferBestVideo(tr);
+    }
+}
+
+/** Video in the best codec this phone can send: AV1, then VP9, then VP8. The server answers
+ *  in the offer's order, and keeps only those it takes. */
+function preferBestVideo(transceiver) {
+    try {
+        let canSend = RTCRtpSender.getCapabilities('video').codecs.map(c => c.mimeType.toLowerCase());
+        let rank = c => {
+            let i = ['video/av1', 'video/vp9', 'video/vp8'].indexOf(c.mimeType.toLowerCase());
+            return i < 0 || !canSend.includes(c.mimeType.toLowerCase()) ? 3 : i;
+        };
+        let codecs = RTCRtpReceiver.getCapabilities('video').codecs;
+        transceiver.setCodecPreferences([...codecs].sort((a, b) => rank(a) - rank(b)));
+    } catch(e) {
+        console.warn(e);
     }
 }
 

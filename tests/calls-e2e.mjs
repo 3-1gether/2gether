@@ -362,6 +362,9 @@ try {
     // (Chrome's stats name the Opus inside; the sender's first negotiated codec is what it sends.)
     const sent = await bob.ev(`Object.values(sc.up)[0].pc.getSenders().find((x) => x.track && x.track.kind === 'audio').getParameters().codecs[0].mimeType`);
     if (sent !== 'audio/red') throw new Error(`call audio sent as ${sent}, not audio/red`);
+    // Video in the best codec both browsers have: AV1, then VP9, then VP8.
+    const video = await alice.ev(`(async () => { const s = await Object.values(sc.down)[0].pc.getStats(); let id; s.forEach((r) => { if (r.type === 'inbound-rtp' && r.kind === 'video' && r.framesDecoded > 0) id = r.codecId; }); return id && s.get(id).mimeType; })()`);
+    if (video !== 'video/AV1') throw new Error(`call video received as ${video}, not video/AV1`);
     await alice.waitFor(`(async () => { for (const d of Object.values(sc.down)) { const s = await d.pc.getStats(); let ok = false; s.forEach((r) => { if (r.type === 'inbound-rtp' && r.kind === 'audio' && r.totalSamplesReceived > 48000 && r.concealedSamples < r.totalSamplesReceived / 4) ok = true; }); if (ok) return true; } return false; })()`, 'RED audio decoded');
     await bob.waitFor(`document.getElementById('call').classList.contains('remote-video') && ${visible('#call-timer')} && /^\\d+:\\d\\d$/.test(${text('#call-timer')})`, 'remote video and a running timer');
     // Remote video full screen, self view in a corner, controls on screen.
