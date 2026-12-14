@@ -239,5 +239,5 @@ mod tests {
 }
 
 #[cfg(test)]
-#[path = "../tests/galene/rtpconn/webclient_test.rs"]
+#[path = "../../../tests/galene/rtpconn/webclient_test.rs"]
 mod galene_webclient_test;

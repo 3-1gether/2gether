@@ -1397,5 +1397,5 @@ mod tests {
 }
 
 #[cfg(test)]
-#[path = "../tests/galene/rtpconn/rtpconn_test.rs"]
+#[path = "../../../tests/galene/rtpconn/rtpconn_test.rs"]
 mod galene_rtpconn_test;

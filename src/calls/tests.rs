@@ -11,7 +11,7 @@ use serde_json::Map;
 use tokio::sync::mpsc::UnboundedReceiver;
 use tower::ServiceExt;
 
-use crate::group::Client;
+use galene::group::Client;
 
 use super::*;
 
@@ -25,7 +25,8 @@ struct Env {
 
 /// A clean server: accounts alice, bob and carol in the calls group.
 fn setup(registration: bool) -> Env {
-    crate::init_test_server(true, &std::env::temp_dir());
+    galene::set_app(crate::app()); // its routes in galene::web::router()
+    galene::init_test_server(true, &std::env::temp_dir());
     let (groups, data) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let config = r#"{"writableGroups": true, "users": {"root": {"password": "root-pw", "permissions": "admin"}}}"#;
     std::fs::write(data.path().join("config.json"), config).unwrap();
@@ -33,7 +34,7 @@ fn setup(registration: bool) -> Env {
     let users = r#"{"auto-subgroups": true, "users": {
         "alice": {"password": "alice-pw"}, "bob": {"password": "bob-pw-1"}, "carol": {"password": "carol-pw"}}}"#;
     std::fs::write(groups.path().join("calls.json"), users).unwrap();
-    crate::config::init(groups.path(), data.path());
+    galene::config::init(groups.path(), data.path());
     init(data.path(), groups.path());
     Env { _groups: groups, data }
 }
@@ -49,7 +50,7 @@ async fn api_via(host: &str, method: &str, path: &str, session: &str, body: Valu
         r = r.header("Authorization", format!("Bearer {session}"));
     }
     let body = if body.is_null() { Body::empty() } else { Body::from(body.to_string()) };
-    let res = crate::web::router().oneshot(r.body(body).unwrap()).await.unwrap();
+    let res = galene::web::router().oneshot(r.body(body).unwrap()).await.unwrap();
     let code = res.status();
     let bytes = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
     (code, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
@@ -115,7 +116,7 @@ fn session_hash(token: &str) -> String {
 
 #[tokio::test]
 async fn sessions() {
-    let _serial = crate::SERIAL.lock().await;
+    let _serial = galene::SERIAL.lock().await;
     let env = setup(false);
 
     let t0 = Instant::now();
@@ -180,7 +181,7 @@ async fn sessions() {
 
 #[tokio::test]
 async fn registration() {
-    let _serial = crate::SERIAL.lock().await;
+    let _serial = galene::SERIAL.lock().await;
     let env = setup(false);
     let reg = |u: &str, p: &str| json!({"username": u, "password": p});
 
@@ -219,7 +220,7 @@ async fn registration() {
 
 #[tokio::test]
 async fn contacts_and_presence() {
-    let _serial = crate::SERIAL.lock().await;
+    let _serial = galene::SERIAL.lock().await;
     let _env = setup(false);
     let a = login("alice", "alice-pw").await;
     let b = login("bob", "bob-pw-1").await;
@@ -269,14 +270,14 @@ fn creds(token: &str) -> ClientCredentials {
     ClientCredentials { token: token.into(), ..Default::default() }
 }
 
-fn permission(group: &str, token: &str) -> Result<(String, Vec<String>), crate::group::JoinError> {
+fn permission(group: &str, token: &str) -> Result<(String, Vec<String>), galene::group::JoinError> {
     let desc = config::read_desc(group)?;
     config::get_permission(&desc, group, &creds(token))
 }
 
 #[tokio::test]
 async fn call_accept_end() {
-    let _serial = crate::SERIAL.lock().await;
+    let _serial = galene::SERIAL.lock().await;
     let _env = setup(false);
     let (a, b1, b2, c) =
         (login("alice", "alice-pw").await, login("bob", "bob-pw-1").await, login("bob", "bob-pw-1").await, login("carol", "carol-pw").await);
@@ -359,7 +360,7 @@ async fn call_accept_end() {
 
 #[tokio::test]
 async fn decline_cancel_missed() {
-    let _serial = crate::SERIAL.lock().await;
+    let _serial = galene::SERIAL.lock().await;
     let _env = setup(false);
     let (a, b) = (login("alice", "alice-pw").await, login("bob", "bob-pw-1").await);
     let (mut ea, mut eb) = (listen(&a), listen(&b));
@@ -403,7 +404,7 @@ async fn decline_cancel_missed() {
 
 #[tokio::test]
 async fn incoming_replayed_on_connect() {
-    let _serial = crate::SERIAL.lock().await;
+    let _serial = galene::SERIAL.lock().await;
     let _env = setup(false);
     let (a, b) = (login("alice", "alice-pw").await, login("bob", "bob-pw-1").await);
     let (_, call) = api("POST", "calls", &a, json!({"to": "bob", "video": true})).await;
@@ -419,7 +420,7 @@ struct Dummy {
     name: StdMutex<String>,
 }
 
-impl crate::group::Client for Dummy {
+impl galene::group::Client for Dummy {
     fn id(&self) -> String {
         self.id.clone()
     }
@@ -436,21 +437,21 @@ impl crate::group::Client for Dummy {
         *self.name.lock().unwrap() = username;
     }
     fn push_client(&self, _: &str, _: &str, _: &str, _: &str, _: &[String], _: &Map<String, Value>) {}
-    fn push_conn(&self, _: &Arc<crate::group::Group>, _: &str, _: Option<Arc<crate::media::UpConn>>, _: Vec<Arc<crate::media::UpTrack>>, _: &str) {}
-    fn request_conns(&self, _: Arc<dyn crate::group::Client>, _: &Arc<crate::group::Group>, _: &str) {}
+    fn push_conn(&self, _: &Arc<galene::group::Group>, _: &str, _: Option<Arc<galene::media::UpConn>>, _: Vec<Arc<galene::media::UpTrack>>, _: &str) {}
+    fn request_conns(&self, _: Arc<dyn galene::group::Client>, _: &Arc<galene::group::Group>, _: &str) {}
     fn joined(&self, _: &str, _: &str) {}
     fn kick(&self, _: &str, _: Option<&str>, _: &str) {}
 }
 
-fn join(group: &str, token: &str) -> Result<(Arc<crate::group::Group>, Arc<Dummy>), crate::group::JoinError> {
+fn join(group: &str, token: &str) -> Result<(Arc<galene::group::Group>, Arc<Dummy>), galene::group::JoinError> {
     let d = Arc::new(Dummy { id: random(8), name: StdMutex::new(String::new()) });
-    let g = crate::group::add_client(group, d.clone(), Some(creds(token)))?;
+    let g = galene::group::add_client(group, d.clone(), Some(creds(token)))?;
     Ok((g, d))
 }
 
 #[tokio::test]
 async fn ends_when_both_leave() {
-    let _serial = crate::SERIAL.lock().await;
+    let _serial = galene::SERIAL.lock().await;
     let _env = setup(false);
     lock().grace = Duration::from_millis(1500);
     let (a, b, c) = (login("alice", "alice-pw").await, login("bob", "bob-pw-1").await, login("carol", "carol-pw").await);
@@ -470,12 +471,12 @@ async fn ends_when_both_leave() {
     assert_eq!((da.username(), db.username(), g.client_count()), ("alice".into(), "bob".into(), 2));
 
     // One leaving (or both, for less than the grace period) doesn't end it.
-    crate::group::del_client(&g, da.as_ref());
+    galene::group::del_client(&g, da.as_ref());
     tokio::time::sleep(Duration::from_millis(2000)).await;
     assert!(lock().calls.contains_key(id));
     let (_, da) = join(group, call["token"].as_str().unwrap()).unwrap();
-    crate::group::del_client(&g, da.as_ref());
-    crate::group::del_client(&g, db.as_ref());
+    galene::group::del_client(&g, da.as_ref());
+    galene::group::del_client(&g, db.as_ref());
     let t0 = Instant::now();
     assert_eq!(ea.wait("ended").await, json!({"type": "ended", "id": id}));
     assert!(t0.elapsed() >= Duration::from_millis(1000));
@@ -485,7 +486,7 @@ async fn ends_when_both_leave() {
 
 #[tokio::test]
 async fn history_order_cap_and_restart() {
-    let _serial = crate::SERIAL.lock().await;
+    let _serial = galene::SERIAL.lock().await;
     let env = setup(false);
     let (a, b) = (login("alice", "alice-pw").await, login("bob", "bob-pw-1").await);
     let (_, first) = api("POST", "calls", &a, json!({"to": "bob"})).await;
@@ -512,7 +513,7 @@ async fn history_order_cap_and_restart() {
 
 #[tokio::test]
 async fn names() {
-    let _serial = crate::SERIAL.lock().await;
+    let _serial = galene::SERIAL.lock().await;
     let env = setup(false);
     let (a, a2, b) = (login("alice", "alice-pw").await, login("alice", "alice-pw").await, login("bob", "bob-pw-1").await);
     api("PUT", "contacts/alice", &b, Value::Null).await;
@@ -549,7 +550,7 @@ async fn names() {
 
 #[tokio::test]
 async fn admin_names() {
-    let _serial = crate::SERIAL.lock().await;
+    let _serial = galene::SERIAL.lock().await;
     let env = setup(false);
     let b = login("bob", "bob-pw-1").await;
     api("PUT", "contacts/alice", &b, Value::Null).await;
@@ -563,7 +564,7 @@ async fn admin_names() {
             .body(Body::from(body.to_owned()))
             .unwrap();
         async move {
-            let res = crate::web::router().oneshot(r).await.unwrap();
+            let res = galene::web::router().oneshot(r).await.unwrap();
             let code = res.status();
             let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
             (code, serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null))
@@ -593,7 +594,7 @@ async fn admin_names() {
 
 #[tokio::test]
 async fn invite_codes() {
-    let _serial = crate::SERIAL.lock().await;
+    let _serial = galene::SERIAL.lock().await;
     let env = setup(false);
     let group = settings().group;
     // Accounts made by the admin without a password: nobody can sign in to them.
@@ -612,7 +613,7 @@ async fn invite_codes() {
             .body(Body::empty())
             .unwrap();
         async move {
-            let res = crate::web::router().oneshot(r).await.unwrap();
+            let res = galene::web::router().oneshot(r).await.unwrap();
             let code = res.status();
             let body = axum::body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
             (code, serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null))
@@ -652,7 +653,7 @@ async fn invite_codes() {
 
 #[tokio::test]
 async fn adding_people() {
-    let _serial = crate::SERIAL.lock().await;
+    let _serial = galene::SERIAL.lock().await;
     let _env = setup(false);
     let (a, b, c) = (login("alice", "alice-pw").await, login("bob", "bob-pw-1").await, login("carol", "carol-pw").await);
     let (mut ea, mut eb, mut ec) = (listen(&a), listen(&b), listen(&c));
@@ -739,7 +740,7 @@ async fn adding_people() {
 
 #[tokio::test]
 async fn full_call_and_one_to_one_end() {
-    let _serial = crate::SERIAL.lock().await;
+    let _serial = galene::SERIAL.lock().await;
     let _env = setup(false);
     let group = settings().group;
     let mut sessions = vec![];
@@ -772,7 +773,7 @@ async fn full_call_and_one_to_one_end() {
 
 #[tokio::test]
 async fn back_office() {
-    let _serial = crate::SERIAL.lock().await;
+    let _serial = galene::SERIAL.lock().await;
     let env = setup(false);
     let group = settings().group;
     let b = login("bob", "bob-pw-1").await;
@@ -845,12 +846,12 @@ async fn back_office() {
 
 #[tokio::test]
 async fn invite_links() {
-    let _serial = crate::SERIAL.lock().await;
+    let _serial = galene::SERIAL.lock().await;
     let env = setup(false);
     let go = |path: &str, ua: &str| {
         let r = HttpRequest::builder().uri(format!("http://calls.example:8443{path}")).header("User-Agent", ua).body(Body::empty()).unwrap();
         async move {
-            let res = crate::web::router().oneshot(r).await.unwrap();
+            let res = galene::web::router().oneshot(r).await.unwrap();
             (res.status(), res.headers().get("location").map(|v| v.to_str().unwrap().to_owned()).unwrap_or_default())
         }
     };
@@ -863,7 +864,7 @@ async fn invite_links() {
 
     let config = r#"{"writableGroups": true, "proxyURL": "https://calls.example:8443"}"#;
     std::fs::write(env.data.path().join("config.json"), config).unwrap();
-    crate::config::init(env._groups.path(), env.data.path());
+    galene::config::init(env._groups.path(), env.data.path());
     assert_eq!(go("/invite/bob", desktop).await.1, "https://calls.example:8443/calls/#u=bob");
     assert_eq!(go("/invite/bob", in_app).await.1, "https://calls.example:8443/calls/#u=bob", "a web view can't open apps");
     let fallback = "https%3A%2F%2Fcalls.example%3A8443%2Fcalls%2F%23u%3Dbob";
@@ -886,14 +887,14 @@ async fn raw(method: &str, path: &str, session: &str, body: Vec<u8>) -> (StatusC
     if !session.is_empty() {
         r = r.header("Authorization", format!("Bearer {session}"));
     }
-    let res = crate::web::router().oneshot(r.body(Body::from(body)).unwrap()).await.unwrap();
+    let res = galene::web::router().oneshot(r.body(Body::from(body)).unwrap()).await.unwrap();
     let (parts, body) = res.into_parts();
     (parts.status, parts.headers, axum::body::to_bytes(body, usize::MAX).await.unwrap().to_vec())
 }
 
 #[tokio::test]
 async fn avatars() {
-    let _serial = crate::SERIAL.lock().await;
+    let _serial = galene::SERIAL.lock().await;
     let env = setup(false);
     let (a, b) = (login("alice", "alice-pw").await, login("bob", "bob-pw-1").await);
     api("PUT", "contacts/alice", &b, Value::Null).await;
@@ -1010,7 +1011,7 @@ fn tokens_of(user: &str) -> Vec<String> {
 
 #[tokio::test(flavor = "multi_thread")]
 async fn push_messages() {
-    let _serial = crate::SERIAL.lock().await;
+    let _serial = galene::SERIAL.lock().await;
     let env = setup(false);
     let seen = Arc::new(StdMutex::new(Mock::default()));
     let base = mock_fcm(seen.clone()).await;

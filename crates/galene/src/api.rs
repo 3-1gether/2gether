@@ -105,7 +105,7 @@ fn credentials(headers: &HeaderMap) -> Creds {
 }
 
 /// Password hashing is slow; keep it off the async threads.
-pub(crate) async fn check_admin(headers: &HeaderMap, group: &str, user: &str) -> Result<(), Response> {
+pub async fn check_admin(headers: &HeaderMap, group: &str, user: &str) -> Result<(), Response> {
     let creds = credentials(headers);
     let (group, user) = (group.to_owned(), user.to_owned());
     let ok = tokio::task::spawn_blocking(move || is_admin_or_explicit_password(&group, &user, &creds)).await.unwrap_or(false);
@@ -518,5 +518,5 @@ mod tests {
 }
 
 #[cfg(test)]
-#[path = "../tests/galene/webserver/api_test.rs"]
+#[path = "../../../tests/galene/webserver/api_test.rs"]
 mod galene_api_test;

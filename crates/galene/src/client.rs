@@ -284,10 +284,10 @@ impl Session {
     fn pc_config(&self) -> crate::media::PcConfig {
         let group = self.client.group();
         let mut codecs = group.as_ref().map(|g| g.description().codecs.clone()).unwrap_or_default();
-        // Calls (docs/calls-api.md): better video codecs and audio redundancy (for lossy links).
-        // The web app offers them best first; the answer keeps the offer's order.
-        if codecs.is_empty() && group.is_some_and(|g| crate::calls::is_call_group(&g.name)) {
-            codecs = ["av1", "vp9", "vp8", "red", "opus"].map(String::from).to_vec();
+        if codecs.is_empty()
+            && let Some(g) = &group
+        {
+            codecs = (crate::app().codecs)(&g.name);
         }
         crate::server().pc_config(codecs)
     }
@@ -1120,5 +1120,5 @@ fn requested_tracks(req: &[String], tracks: &[Arc<UpTrack>]) -> (Vec<Arc<UpTrack
 }
 
 #[cfg(test)]
-#[path = "../tests/galene/unbounded/unbounded_test.rs"]
+#[path = "../../../tests/galene/unbounded/unbounded_test.rs"]
 mod galene_unbounded_test;

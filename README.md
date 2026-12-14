@@ -43,7 +43,8 @@ API, as Galène's does: `cargo run -p galenectl -- -help`.
 
 | Path | What |
 |---|---|
-| `src/` | The server: WebSocket clients, groups, media forwarding (webrtc-rs), HTTP routes, admin API, WHIP, recorder, single-port UDP mux, one-to-one calls (`src/calls/`) |
+| `src/` | The `twogether` binary: Galène plus one-to-one calls (`src/calls/`) and the built-in web UI (`web/`), through `galene::App` |
+| `crates/galene` | The Galène server as a library: WebSocket clients, groups, media forwarding (webrtc-rs), HTTP routes, admin API, WHIP, recorder, single-port UDP mux |
 | `crates/config` | Group/user/config files, passwords, stateful and JWT tokens |
 | `crates/ice` | ICE server configuration and the built-in TURN server |
 | `crates/rtputil` | Codec parsing, packet map, jitter/rate estimators (Galène's RTP helpers) |

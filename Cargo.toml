@@ -1,36 +1,26 @@
 [workspace]
-members = ["crates/config", "crates/diskwriter", "crates/galenectl", "crates/ice", "crates/rtputil"]
+members = ["crates/config", "crates/diskwriter", "crates/galene", "crates/galenectl", "crates/ice", "crates/rtputil"]
 
+# 2gether's server: Galène (crates/galene) plus one-to-one calls and the web UI.
 [package]
 name = "twogether"
 version = "0.1.0"
 edition = "2024"
 
 [dependencies]
-aes = "0.8"
-async-trait = "0.1"
 axum = { version = "0.8", features = ["ws"] }
-axum-server = { version = "0.9.2", features = ["tls-rustls-ring"] }
 base64 = "0.22"
-chrono = { version = "0.4", default-features = false, features = ["clock", "std"] }
 bytes = "1"
-futures-util = { version = "0.3", features = ["sink"] }
+galene = { path = "crates/galene" }
 galene-config = { path = "crates/config" }
-galene-diskwriter = { path = "crates/diskwriter" }
-galene-ice = { path = "crates/ice" }
-galene-rtputil = { path = "crates/rtputil" }
 # APNs (iOS VoIP pushes): HTTP/2 over TLS, ES256 provider tokens; all already in the tree
 h2 = "0.4"
 http = "1"
-libc = "0.2"
 log = "0.4"
-mime_guess = "2"
 rand = "0.9"
-rcgen = "0.14"
 ring = "0.17"
 # FCM: RS256 service-account JWTs (already built for galene-config, plus PKCS#8 decoding)
 rsa = { version = "0.10.0", default-features = false, features = ["std", "pkcs1v15", "encoding"] }
-rtc = "0.21.3"
 rust-embed = { version = "8", features = ["mime-guess"] }
 rustls = { version = "0.23", default-features = false, features = ["ring", "std", "tls12"] }
 serde = { version = "1", features = ["derive"] }
@@ -39,15 +29,14 @@ sha2 = "0.11.3"
 time = { version = "0.3", features = ["formatting", "parsing", "serde"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 tokio = { version = "1", features = ["fs", "macros", "rt-multi-thread", "net", "signal", "sync", "time"] }
-tower = { version = "0.5", features = ["util"] }
-tower-http = { version = "0.6", features = ["fs"] }
 ureq = "3.6.0"
 url = "2"
-webrtc = "0.21.3"
 webpki-roots = "1"
 
 [dev-dependencies]
+galene = { path = "crates/galene", features = ["test-support"] }
 tempfile = "3"
+tower = { version = "0.5", features = ["util"] }
 
 [profile.release]
 # Whole-program optimisation: inlines across crates (webrtc-rs, tokio) on the per-packet path.

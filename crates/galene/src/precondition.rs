@@ -85,5 +85,5 @@ mod tests {
 }
 
 #[cfg(test)]
-#[path = "../tests/galene/webserver/precondition_test.rs"]
+#[path = "../../../tests/galene/webserver/precondition_test.rs"]
 mod galene_precondition_test;

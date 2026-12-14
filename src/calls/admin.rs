@@ -22,9 +22,9 @@ fn is_admin(desc: &galene_config::Description, user: &UserDescription) -> bool {
 /// The administrator's username for a calls session, `None` for the admin API's credentials.
 async fn check(headers: &HeaderMap) -> Result<Option<String>, Response> {
     let group = settings().group;
-    let token = crate::web::bearer(headers);
+    let token = galene::web::bearer(headers);
     if token.is_empty() {
-        return crate::api::check_admin(headers, &group, "").await.map(|_| None);
+        return galene::api::check_admin(headers, &group, "").await.map(|_| None);
     }
     let a = session_auth(&token).map_err(fail)?;
     let admin = config::store()
@@ -264,7 +264,7 @@ pub(super) async fn calls(headers: HeaderMap) -> AdminResult {
     let mut out = vec![];
     for (id, group, caller, callee, video, answered, added) in list {
         let mut people = vec![];
-        for c in crate::group::get(&group).map(|g| g.get_clients(None)).unwrap_or_default() {
+        for c in galene::group::get(&group).map(|g| g.get_clients(None)).unwrap_or_default() {
             let Some(rx) = c.stats() else { continue };
             let Ok(Ok(v)) = tokio::time::timeout(Duration::from_secs(2), rx).await else { continue };
             people.push(json!({"username": c.username(), "up": summary(v.get("up")), "down": summary(v.get("down"))}));

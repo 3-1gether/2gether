@@ -982,6 +982,40 @@ dependencies = [
 ]
 
 [[package]]
+name = "galene"
+version = "0.1.0"
+dependencies = [
+ "aes",
+ "async-trait",
+ "axum",
+ "axum-server",
+ "base64 0.22.1",
+ "chrono",
+ "futures-util",
+ "galene-config",
+ "galene-diskwriter",
+ "galene-ice",
+ "galene-rtputil",
+ "libc",
+ "log",
+ "mime_guess",
+ "rand 0.9.5",
+ "rcgen",
+ "rtc",
+ "rust-embed",
+ "rustls",
+ "serde",
+ "serde_json",
+ "tempfile",
+ "time",
+ "tokio",
+ "tower",
+ "tower-http",
+ "url",
+ "webrtc",
+]
+
+[[package]]
 name = "galene-config"
 version = "0.1.0"
 dependencies = [
@@ -3282,28 +3316,17 @@ dependencies = [
 name = "twogether"
 version = "0.1.0"
 dependencies = [
- "aes",
- "async-trait",
  "axum",
- "axum-server",
  "base64 0.22.1",
  "bytes",
- "chrono",
- "futures-util",
+ "galene",
  "galene-config",
- "galene-diskwriter",
- "galene-ice",
- "galene-rtputil",
  "h2",
  "http",
- "libc",
  "log",
- "mime_guess",
  "rand 0.9.5",
- "rcgen",
  "ring",
  "rsa",
- "rtc",
  "rust-embed",
  "rustls",
  "serde",
@@ -3314,11 +3337,9 @@ dependencies = [
  "tokio",
  "tokio-rustls",
  "tower",
- "tower-http",
  "ureq",
  "url",
  "webpki-roots",
- "webrtc",
 ]
 
 [[package]]

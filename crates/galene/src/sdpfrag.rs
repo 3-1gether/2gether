@@ -210,5 +210,5 @@ pub fn from_sdp(s: &SessionDescription) -> SdpFrag {
 }
 
 #[cfg(test)]
-#[path = "../tests/galene/sdpfrag/sdpfrag_test.rs"]
+#[path = "../../../tests/galene/sdpfrag/sdpfrag_test.rs"]
 mod galene_sdpfrag_test;

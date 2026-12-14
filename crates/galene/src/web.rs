@@ -10,17 +10,12 @@ use axum::extract::ws::WebSocketUpgrade;
 use axum::extract::{ConnectInfo, FromRequest, Request};
 use axum::http::{HeaderMap, HeaderValue, Method, StatusCode, header};
 use axum::response::{IntoResponse, Redirect, Response};
-use rust_embed::RustEmbed;
 use tower::ServiceExt;
 use tower_http::services::ServeFile;
 
 use crate::config;
 use crate::group::{self, JoinError};
-use crate::server;
-
-#[derive(RustEmbed)]
-#[folder = "web/"]
-struct Assets;
+use crate::{app, server};
 
 pub fn router() -> Router {
     Router::new()
@@ -32,10 +27,7 @@ pub fn router() -> Router {
         .route("/group/", axum::routing::any(group_page))
         .route("/group/{*rest}", axum::routing::any(group_page))
         .route("/galene-api/{*rest}", axum::routing::any(crate::api::handle))
-        .nest("/calls-api/v1", crate::calls::router())
-        .route("/calls", axum::routing::get(|| async { Redirect::permanent("/calls/") }))
-        .route("/calls/", axum::routing::get(calls_page))
-        .route("/invite/{username}", axum::routing::get(crate::calls::invite))
+        .merge((app().routes)())
         .fallback(static_files)
         .layer(axum::middleware::map_request(host_from_authority))
 }
@@ -43,7 +35,7 @@ pub fn router() -> Router {
 pub async fn serve(addr: &str) -> std::io::Result<()> {
     let make = router().into_make_service_with_connect_info::<SocketAddr>();
     let addr = resolve(addr).await?;
-    log::info!("2gether listening on {}://{addr}", if server().insecure { "http" } else { "https" });
+    log::info!("{} listening on {}://{addr}", app().name, if server().insecure { "http" } else { "https" });
     if server().insecure {
         let listener = tokio::net::TcpListener::bind(addr).await?;
         axum::serve(listener, make).await
@@ -106,7 +98,7 @@ async fn tls_config() -> std::io::Result<axum_server::tls_rustls::RustlsConfig> 
 // ---------- helpers ----------
 
 /// Content-Security-Policy and friends, as Galène sends them.
-fn csp(headers: &mut HeaderMap, connect: &str) {
+pub fn csp(headers: &mut HeaderMap, connect: &str) {
     let connect = if connect.is_empty() { String::new() } else { format!("{connect} ") };
     let value = format!(
         "connect-src {connect}ws: wss: 'self'; img-src 'self' data: blob:; media-src blob: 'self'; \
@@ -129,7 +121,7 @@ fn host(headers: &HeaderMap) -> String {
 }
 
 /// Redirects to the canonical host name if one is configured.
-fn canonical_redirect(headers: &HeaderMap, path: &str) -> Option<Response> {
+pub fn canonical_redirect(headers: &HeaderMap, path: &str) -> Option<Response> {
     let canonical = config::conf().canonical_host;
     if canonical.is_empty() || host(headers).eq_ignore_ascii_case(&canonical) {
         return None;
@@ -191,7 +183,7 @@ pub fn base_url(tls: bool, host: &str) -> Option<BaseUrl> {
 }
 
 /// base_url for a request to this server.
-pub(crate) fn request_base_url(headers: &HeaderMap) -> Option<BaseUrl> {
+pub fn request_base_url(headers: &HeaderMap) -> Option<BaseUrl> {
     base_url(!server().insecure, &host(headers))
 }
 
@@ -240,14 +232,14 @@ fn asset(path: &str) -> Option<(Vec<u8>, String)> {
         let mime = mime_guess::from_path(&p).first_or_octet_stream().to_string();
         return Some((data, mime));
     }
-    let file = Assets::get(path.trim_start_matches('/'))?;
+    let file = (app().asset)(path.trim_start_matches('/'))?;
     Some((file.data.into_owned(), file.metadata.mimetype().to_owned()))
 }
 
 /// Serves a UI file.  Galène caches them for 30 minutes; ours change together on an upgrade
 /// and a page must not mix old and new files (the Android app keeps its cache), so they are
 /// revalidated every time, which the ETag (or, with -static, Last-Modified) makes a 304.
-async fn serve_asset(path: &str, req: Request) -> Response {
+pub async fn serve_asset(path: &str, req: Request) -> Response {
     let cache = if path.starts_with("third-party/") { "max-age=86400" } else { "no-cache" };
     if let Some(dir) = &server().static_dir {
         let Some(p) = safe_join(dir, path) else { return not_found() };
@@ -258,7 +250,7 @@ async fn serve_asset(path: &str, req: Request) -> Response {
         res.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static(cache));
         return res;
     }
-    let Some(file) = Assets::get(path) else { return not_found() };
+    let Some(file) = (app().asset)(path) else { return not_found() };
     let etag = format!("\"{}\"", file.metadata.sha256_hash().iter().take(12).map(|b| format!("{b:02x}")).collect::<String>());
     if req.headers().get(header::IF_NONE_MATCH).and_then(|v| v.to_str().ok()) == Some(etag.as_str()) {
         return (StatusCode::NOT_MODIFIED, [(header::ETAG, etag)]).into_response();
@@ -286,7 +278,7 @@ async fn static_files(req: Request) -> Response {
         || rel.ends_with('/')
         || match &server().static_dir {
             Some(dir) => safe_join(dir, &rel).is_some_and(|p| p.is_dir()),
-            None => Assets::get(&format!("{rel}/index.html")).is_some(),
+            None => (app().asset)(&format!("{rel}/index.html")).is_some(),
         };
     if is_dir {
         if !rel.is_empty() && !rel.ends_with('/') {
@@ -294,9 +286,8 @@ async fn static_files(req: Request) -> Response {
         }
         rel.push_str("index.html");
         if asset(&rel).is_none() {
-            if rel == "index.html" {
-                // 2gether has no start page: the site is the calls app.
-                return Redirect::to("/calls/").into_response();
+            if let Some(home) = app().home.filter(|_| rel == "index.html") {
+                return Redirect::to(home).into_response();
             }
             return (StatusCode::FORBIDDEN, "Forbidden").into_response();
         }
@@ -380,16 +371,6 @@ async fn group_page(req: Request) -> Response {
     let auth_server = g.description().auth_server.clone();
     let mut res = serve_asset("galene.html", req).await;
     csp(res.headers_mut(), &auth_server);
-    res
-}
-
-/// The one-to-one calls app (twogether only).
-async fn calls_page(req: Request) -> Response {
-    if let Some(r) = canonical_redirect(req.headers(), req.uri().path()) {
-        return r;
-    }
-    let mut res = serve_asset("calls.html", req).await;
-    csp(res.headers_mut(), "");
     res
 }
 
@@ -577,9 +558,9 @@ mod tests {
 }
 
 #[cfg(test)]
-#[path = "../tests/galene/webserver/webserver_test.rs"]
+#[path = "../../../tests/galene/webserver/webserver_test.rs"]
 mod galene_webserver_test;
 
 #[cfg(test)]
-#[path = "../tests/galene/webserver/util_test.rs"]
+#[path = "../../../tests/galene/webserver/util_test.rs"]
 mod galene_util_test;

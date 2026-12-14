@@ -483,5 +483,5 @@ mod tests {
 }
 
 #[cfg(test)]
-#[path = "../tests/galene/group/group_test.rs"]
+#[path = "../../../tests/galene/group/group_test.rs"]
 mod galene_group_test;

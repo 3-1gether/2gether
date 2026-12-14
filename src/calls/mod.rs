@@ -30,7 +30,7 @@ use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
 
-use crate::config;
+use galene::config;
 use store::{Added, Call, Conn, Entry, PushToken, Session, State};
 
 const SESSION_DAYS: i64 = 180;
@@ -96,7 +96,7 @@ pub fn init(data_dir: &Path, groups_dir: &Path) {
     match config::store().get_description(&group) {
         Ok(d) if !d.auto_subgroups => log::info!("Calls: group {group} needs \"auto-subgroups\": true"),
         Ok(_) => {}
-        Err(_) if crate::group::valid_group_name(&group) => {
+        Err(_) if galene::group::valid_group_name(&group) => {
             let file = groups_dir.join(format!("{group}.json"));
             let r = file
                 .parent()
@@ -217,7 +217,7 @@ fn session_auth(token: &str) -> Result<Auth, ApiError> {
 }
 
 fn auth(headers: &HeaderMap) -> Result<Auth, ApiError> {
-    session_auth(&crate::web::bearer(headers))
+    session_auth(&galene::web::bearer(headers))
 }
 
 fn new_session(user: &str, pw: &Password) -> String {
@@ -665,7 +665,7 @@ fn revoke_token(token: &str) {
 }
 
 fn server_url(headers: &HeaderMap) -> String {
-    crate::web::request_base_url(headers).map(|b| b.to_string().trim_end_matches('/').to_owned()).unwrap_or_default()
+    galene::web::request_base_url(headers).map(|b| b.to_string().trim_end_matches('/').to_owned()).unwrap_or_default()
 }
 
 /// Every byte but the unreserved ones percent-encoded, for any part of a URL.
@@ -681,7 +681,7 @@ fn url_encode(s: &str) -> String {
 /// isn't installed; anything else, including in-app web views (`; wv)`), gets the web page.
 pub async fn invite(headers: HeaderMap, UrlPath(user): UrlPath<String>, Query(q): Query<std::collections::HashMap<String, String>>) -> Response {
     if !valid_username(&user) {
-        return crate::web::not_found();
+        return galene::web::not_found();
     }
     let base = server_url(&headers);
     // An invite code (accounts without a password, `claim`) rides along.
@@ -826,7 +826,7 @@ fn finish(mut st: MutexGuard<'_, State>, id: &str, status: &str, event: &str, by
     for tok in &c.tokens {
         revoke_token(tok);
     }
-    if let Some(g) = crate::group::get(&c.group) {
+    if let Some(g) = galene::group::get(&c.group) {
         for client in g.get_clients(None) {
             client.kick("", None, "the call has ended");
         }
@@ -842,7 +842,7 @@ async fn watch(id: String, group: String, grace: Duration) {
         if !lock().calls.contains_key(&id) {
             return;
         }
-        if crate::group::get(&group).is_some_and(|g| g.client_count() > 0) {
+        if galene::group::get(&group).is_some_and(|g| g.client_count() > 0) {
             empty_since = None;
         } else if empty_since.get_or_insert_with(Instant::now).elapsed() >= grace {
             finish(lock(), &id, "completed", "ended", None);
@@ -945,7 +945,7 @@ fn leave(mut st: MutexGuard<'_, State>, id: &str, user: &str) {
     st.emit(user, &json!({"type": "ended", "id": id}));
     members(&mut st, id);
     drop(st);
-    if let Some(g) = crate::group::get(&group) {
+    if let Some(g) = galene::group::get(&group) {
         for client in g.get_clients(None).into_iter().filter(|c| c.username() == user) {
             client.kick("", None, "you left the call");
         }
@@ -1107,7 +1107,7 @@ struct EventsQuery {
 }
 
 async fn events(Query(q): Query<EventsQuery>, req: Request) -> Response {
-    if crate::web::origin_allowed(req.headers(), false).is_none() {
+    if galene::web::origin_allowed(req.headers(), false).is_none() {
         return err(StatusCode::FORBIDDEN, "origin not allowed").into_response();
     }
     // The session comes as the socket's first message, not in the URL, which servers and
