@@ -588,12 +588,16 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Android 14 lets users deny full-screen calls over the lock screen: explain it once. */
+    /** Once per start of the app: without it (Android 14+, not granted to apps from outside the
+     *  Play Store), calls don't show on the lock screen. */
+    private var askedFullScreen = false
+
+    /** Asks for full-screen calls over the lock screen until they're allowed. */
     private fun askFullScreenCalls() {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.UPSIDE_DOWN_CAKE || !Push.available(this)) return
         if (getSystemService(NotificationManager::class.java).canUseFullScreenIntent()) return
-        if (prefs.getBoolean(KEY_ASKED_FULL_SCREEN, false)) return
-        prefs.edit().putBoolean(KEY_ASKED_FULL_SCREEN, true).apply()
+        if (askedFullScreen) return
+        askedFullScreen = true
         AlertDialog.Builder(this)
             .setMessage(R.string.full_screen_calls)
             .setPositiveButton(R.string.open_settings) { _, _ ->
@@ -609,7 +613,6 @@ class MainActivity : ComponentActivity() {
         const val PREFS = "twogether"
         const val KEY_PIN = "pin:"
         private const val KEY_SERVER = "server"
-        private const val KEY_ASKED_FULL_SCREEN = "asked-full-screen"
         private const val CALLS = "calls/"
         private const val CALL_MAX_MS = 12 * 60 * 60 * 1000L // a call's token lifetime
 
