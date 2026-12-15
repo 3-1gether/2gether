@@ -3,6 +3,6 @@ build/
 local.properties
 .idea/
 *.iml
-# Firebase project config (per deployment; covers app/google-services.json too)
+# Firebase project config: not needed to build (each server serves its own, data/google-services.json)
 google-services.json
 .kotlin/

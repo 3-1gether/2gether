@@ -284,8 +284,12 @@ pub fn router() -> Router {
 
 async fn get_config() -> ApiResult {
     let registration = settings().registration && config::writable_groups();
-    let push = blocking(|| push::configured() || apns::configured()).await?;
-    ok(json!({"registration": registration, "push": push}))
+    let (push, firebase) = blocking(|| (push::configured() || apns::configured(), push::app_ids())).await?;
+    let mut config = json!({"registration": registration, "push": push});
+    if let Some(ids) = firebase {
+        config["firebase"] = ids;
+    }
+    ok(config)
 }
 
 #[derive(Deserialize)]

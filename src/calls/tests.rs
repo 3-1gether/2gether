@@ -1173,6 +1173,22 @@ async fn push_messages() {
     std::fs::write(env.data.path().join("calls.json"), r#"{"fcm": "fcm.json"}"#).unwrap();
     push::ENDPOINTS.write().unwrap().fcm = base.clone();
     assert_eq!(api("GET", "config", "", Value::Null).await.1, json!({"registration": false, "push": true}));
+    // The Firebase app's public IDs, from the console's google-services.json, for the app to set up Firebase.
+    let services = |package: &str| json!({
+        "project_info": {"project_number": "123456789012", "project_id": "test-project", "storage_bucket": "test-project.appspot.com"},
+        "client": [
+            {"client_info": {"mobilesdk_app_id": "1:123456789012:android:other", "android_client_info": {"package_name": "com.example.other"}},
+             "api_key": [{"current_key": "AIza-other"}]},
+            {"client_info": {"mobilesdk_app_id": "1:123456789012:android:abc", "android_client_info": {"package_name": package}},
+             "api_key": [{"current_key": "AIza-test"}]},
+        ],
+        "configuration_version": "1",
+    }).to_string();
+    std::fs::write(env.data.path().join("google-services.json"), services("app.twogether")).unwrap();
+    assert_eq!(api("GET", "config", "", Value::Null).await.1["firebase"],
+        json!({"projectId": "test-project", "senderId": "123456789012", "appId": "1:123456789012:android:abc", "apiKey": "AIza-test"}));
+    std::fs::write(env.data.path().join("google-services.json"), services("com.example.third")).unwrap();
+    assert_eq!(api("GET", "config", "", Value::Null).await.1, json!({"registration": false, "push": true}));
 
     let (a, b, b_phone) = (login("alice", "alice-pw").await, login("bob", "bob-pw-1").await, login("bob", "bob-pw-1").await);
     for (s, t, host) in [(&b, "bob-device", "localhost"), (&b, "dead-device", "localhost"), (&b_phone, "bob-phone", "phone.example:8443")] {

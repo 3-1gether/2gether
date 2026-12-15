@@ -22,9 +22,11 @@ import androidx.core.app.Person
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.IconCompat
 import com.google.firebase.FirebaseApp
+import com.google.firebase.FirebaseOptions
 import com.google.firebase.messaging.FirebaseMessaging
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
+import org.json.JSONObject
 import java.io.File
 import java.net.URI
 import java.security.MessageDigest
@@ -33,16 +35,33 @@ import kotlin.concurrent.thread
 /**
  * Push registration for calls (docs/calls-api.md, Push): the web app hands over its server and
  * session; this keeps them in private storage and tells the server this device's FCM token.
+ * Firebase is set up with the server's own project (its public IDs, from GET config), so one app
+ * rings for any server.
  */
 object Push {
     private const val KEY_SERVER = "calls.server"
     private const val KEY_SESSION = "calls.session"
     private const val KEY_TOKEN = "calls.token"
+    private const val KEY_FIREBASE = "calls.firebase"
 
     private fun prefs(context: Context) = context.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE)
 
-    /** False when the app was built without google-services.json: then only the open web app rings. */
+    /** False until Firebase is set up (a server without it: only the open web app rings). */
     fun available(context: Context) = runCatching { FirebaseApp.getApps(context).isNotEmpty() }.getOrDefault(false)
+
+    /** Sets up Firebase with the saved server's project, if any. At every start (TwogetherApp). */
+    fun startFirebase(context: Context) {
+        val ids = prefs(context).getString(KEY_FIREBASE, null) ?: return
+        if (available(context)) return
+        runCatching { FirebaseApp.initializeApp(context, options(JSONObject(ids))) }
+    }
+
+    private fun options(ids: JSONObject) = FirebaseOptions.Builder()
+        .setProjectId(ids.getString("projectId"))
+        .setGcmSenderId(ids.getString("senderId"))
+        .setApplicationId(ids.getString("appId"))
+        .setApiKey(ids.getString("apiKey"))
+        .build()
 
     /** The signed-in calls account, or null. */
     fun account(context: Context): CallsAccount? {
@@ -53,11 +72,23 @@ object Push {
         return CallsAccount(server, session, prefs.getString("${MainActivity.KEY_PIN}$host", null))
     }
 
-    fun register(context: Context, server: String, session: String) {
+    /** [ready] runs (on a background thread) once Firebase is set up, if it can be. */
+    fun register(context: Context, server: String, session: String, ready: () -> Unit) {
         prefs(context).edit().putString(KEY_SERVER, server).putString(KEY_SESSION, session).apply()
-        if (!available(context)) return
         val app = context.applicationContext
-        FirebaseMessaging.getInstance().token.addOnSuccessListener { token -> thread { sendToken(app, token) } }
+        thread {
+            // The server's Firebase project, as it says now (unreachable: the one saved last).
+            account(app)?.firebase()?.onSuccess { ids ->
+                prefs(app).edit().apply { if (ids == null) remove(KEY_FIREBASE) else putString(KEY_FIREBASE, ids) }.apply()
+            }
+            startFirebase(app)
+            val ids = prefs(app).getString(KEY_FIREBASE, null) ?: return@thread
+            // shortcut: another server's project only takes over at the next start (Firebase is set
+            // up once per process); restart the process here if switching servers must ring at once.
+            if (!available(app) || FirebaseApp.getInstance().options.applicationId != JSONObject(ids).optString("appId")) return@thread
+            ready()
+            FirebaseMessaging.getInstance().token.addOnSuccessListener { token -> thread { sendToken(app, token) } }
+        }
     }
 
     /** Blocking. Also called when FCM rotates the token. */

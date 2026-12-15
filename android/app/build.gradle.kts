@@ -3,10 +3,6 @@ plugins {
     id("org.jetbrains.kotlin.android")
 }
 
-// Ringing while the app is closed needs the Firebase project's config (see README); without it
-// the app still builds and rings only while open.
-if (file("google-services.json").exists()) apply(plugin = "com.google.gms.google-services")
-
 android {
     namespace = "app.twogether"
     compileSdk = 35
@@ -19,8 +15,8 @@ android {
         minSdk = 29
         targetSdk = 35
         // Raise both for every APK put on the server: phones update to a higher versionCode.
-        versionCode = 5
-        versionName = "1.4"
+        versionCode = 6
+        versionName = "1.5"
     }
 
     buildTypes {

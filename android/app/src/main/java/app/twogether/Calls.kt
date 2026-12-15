@@ -1,6 +1,7 @@
 package app.twogether
 
 import android.annotation.SuppressLint
+import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
 import java.net.URI
@@ -117,6 +118,22 @@ class CallsAccount(val server: String, val session: String, val pin: String?) {
 
     /** [report] from [ringerReport]. */
     fun ringer(id: String, report: String) = send("POST", apiUrl(server, "calls/$id/ringer"), report)
+
+    /**
+     * Blocking: the server's Firebase app IDs (GET config's "firebase", JSON), null if it has none;
+     * a failure if it couldn't be asked.
+     */
+    fun firebase(): Result<String?> = runCatching {
+        val conn = connect(apiUrl(server, "config"), pin)
+        try {
+            conn.connectTimeout = TIMEOUT_MS
+            conn.readTimeout = TIMEOUT_MS
+            if (conn.responseCode != 200) throw IOException("HTTP ${conn.responseCode}")
+            JSONObject(conn.inputStream.use { String(it.readBytes()) }).optJSONObject("firebase")?.toString()
+        } finally {
+            conn.disconnect()
+        }
+    }
 
     /** Blocking, a few seconds at most: a user's picture (a small JPEG), or null. */
     fun picture(user: String, version: Long): ByteArray? {

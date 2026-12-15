@@ -659,8 +659,7 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun registerPush(server: String, session: String) {
             if (!fromServer(server)) return
-            Push.register(this@MainActivity, server, session)
-            runOnUiThread { askFullScreenCalls() }
+            Push.register(this@MainActivity, server, session) { runOnUiThread { askFullScreenCalls() } }
         }
 
         /** Returns once the server has dropped this device's token (or couldn't be reached). */

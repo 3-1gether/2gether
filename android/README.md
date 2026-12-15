@@ -6,9 +6,13 @@ server's calls app (`/calls/`, one-to-one video and voice calls, see
 none. The web page does the call or meeting; the app adds what a browser tab lacks on a phone:
 
 - asks Android for camera and microphone when the page wants them;
-- incoming calls ring while the app is closed (Firebase Cloud Messaging, see below): a
-  full-screen call screen over the lock screen, or a call notification with Accept and
-  Decline;
+- incoming calls ring while the app is closed (Firebase Cloud Messaging, through the server's
+  own Firebase project, see below): a full-screen call screen over the lock screen, or a call
+  notification with Accept and Decline; it tells the caller how the phone rings (sound,
+  vibrate, silent, Do Not Disturb), and a contact may make it ring louder;
+- shares the screen (view only); the others can point at things by drawing on it, shown over
+  every app once the user allows "Display over other apps";
+- updates itself from the server, which offers its APK (docs/calls-api.md, Android app updates);
 - keeps the call alive in the background (foreground service with an "In a meeting" or
   "In a call" notification), keeps the screen on, and turns it off at your ear during voice
   calls;
@@ -40,20 +44,35 @@ Requires Android 10 (API 29) or newer.
 
 ### Ringing while closed (Firebase)
 
-Without Firebase the app works, but calls ring only while the calls page is open. To ring a
-closed app:
+The app has no Firebase project built in, and the build needs no `google-services.json`. Each
+server has its own project: when you sign in, the app asks the server for its project's public
+IDs (`GET config`) and sets up Firebase with them, so one APK rings for any server. Setting up
+the project is the server's side, done once: see the main [README](../README.md), Ringing
+closed apps. With a server that has none, calls ring only while the calls page is open.
 
-1. In the [Firebase console](https://console.firebase.google.com/), add an Android app with
-   package `app.twogether` to a project and download its `google-services.json` into `app/`
-   (it is git-ignored). The build picks it up automatically.
-2. In the project's settings, Service accounts, generate a private key and save it on the
-   server as `data/fcm-service-account.json` (the `fcm` setting in `data/calls.json`).
+The app sets up Firebase once per start: after switching to a server with another Firebase
+project, it rings from the app's next start on.
 
 On Android 14 or newer the app asks once, after sign-in, to allow full-screen notifications,
 which put incoming calls over the lock screen.
 
 ## Limits
 
-- **Screen sharing** doesn't work: Android's WebView has no `getDisplayMedia`.
+- **Screen sharing** is always the whole screen: on Android 14 and newer the app doesn't offer
+  sharing a single app.
+- **Play Protect** may warn when the APK is installed from outside Google Play: the app can
+  capture the screen, draw over other apps (once allowed) and install its own updates.
 - **Plain http** servers load, but WebView only grants the camera and microphone to https
   pages, so use https (a self-signed certificate is fine).
+
+## Publishing an APK
+
+The APK holds no server address and no Firebase settings, so one build serves every server.
+Sign release builds with a key of your own (`./gradlew assembleRelease`, then `apksigner sign
+--ks <keystore> app/build/outputs/apk/release/app-release-unsigned.apk`) and keep using it:
+Android only updates an app with an APK signed by the same key, so phones with an APK signed by
+another key must uninstall it first. Keystores stay out of git (`.gitignore`).
+
+A server offers its APK to the phones that use it: `data/app/android.apk` with
+`data/app/android.json` (docs/calls-api.md, Android app updates). Raise `versionCode` and
+`versionName` in `app/build.gradle.kts` for every APK put there.

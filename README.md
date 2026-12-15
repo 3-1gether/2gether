@@ -36,6 +36,27 @@ signalling message.
 One-to-one video and voice calls (accounts, contacts, ringing, push to the Android and iOS apps) are
 at `/calls/`; see [docs/calls-api.md](docs/calls-api.md).
 
+### Ringing closed apps
+
+Calls ring in open apps with nothing more. To ring phones whose app is closed or locked, the
+server needs its own push credentials, set up once:
+
+- **Android** (Firebase Cloud Messaging, free): in the
+  [Firebase console](https://console.firebase.google.com/), create a project and add an Android
+  app with package `app.twogether`.
+  1. Download its `google-services.json` into the data directory, as `data/google-services.json`.
+     It holds only public IDs: the server gives them to the app (`GET config`), which sets up
+     Firebase with them, so the same APK rings for every server, each through its own project.
+  2. In Project settings → Service accounts, generate a private key and save it as
+     `data/fcm-service-account.json`, readable by the server's user only: it's the secret that
+     lets the server send pushes, and never goes into the app. Then, in `data/calls.json`:
+     `{"fcm": "fcm-service-account.json"}`.
+- **iOS** (Apple Push Notifications): see [ios/README.md](ios/README.md), Server.
+
+The server re-reads these files when they change; no restart needed. The Android app is in
+[android/](android/README.md); a server can also offer it to its phones (docs/calls-api.md,
+Android app updates).
+
 `galenectl` (in `crates/galenectl`) manages groups, users and tokens through the admin
 API, as Galène's does: `cargo run -p galenectl -- -help`.
 

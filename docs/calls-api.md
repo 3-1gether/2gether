@@ -26,6 +26,12 @@ feature; nothing here changes Galène's protocol, files or API, so Galène clien
   the APNs key file (Apple Developer → Keys, with Apple Push Notifications service) relative to the
   data directory, its key id, the team id, and `topic` (default `app.twogether.voip`: the app's
   bundle id + `.voip`); absent → no push to iPhones. Re-read on change.
+- **The Firebase app** is `data/google-services.json` (a fixed name, not a setting): the file
+  the Firebase console gives for the Android app `app.twogether` in the same project as the
+  `fcm` key. Its public IDs go to the apps in `GET config`; the Android app has no Firebase
+  project of its own and sets up Firebase with them, so its tokens are for this server's
+  project. Absent → the app can't set up Firebase (calls ring only in open apps). Re-read on
+  every request.
 - **A call** is the auto-subgroup `calls/<id>` (`id`: 22 random base64url characters). Each
   participant joins it with a Galène stateful token the server issues for that subgroup, their
   username and permissions `present`, `message`; it expires 12 hours after issue and is
@@ -68,7 +74,7 @@ Failed logins are delayed 200 ms, as Galène does for passwords.
 
 | Method and path | Body → response |
 |---|---|
-| `GET config` (no auth) | → `{"registration": bool, "push": bool}` |
+| `GET config` (no auth) | → `{"registration": bool, "push": bool, "firebase"?: {"projectId", "senderId", "appId", "apiKey"}}`; `firebase`: the Firebase app's public IDs from `data/google-services.json` (`project_info.project_id`, `project_info.project_number`, and the client whose `package_name` is `app.twogether`: `mobilesdk_app_id`, `api_key[0].current_key`), absent without that file or that client |
 | `POST register` (no auth) | `{"username", "password"}` → 201 `{"session", "username"}`. Usernames: 1–64 chars, no `/`, `\` or control characters, not starting with `.`; password ≥ 8 chars, ≤ 72 bytes (bcrypt). |
 | `POST claim` (no auth) | `{"username", "code", "password"}` → `{"session", "username", "name", "avatar"}`: the holder of an invite code chooses the password of an account that has none, and is signed in. The code then stops working. 410 if the code is wrong, expired or used, or the account has a password; 400 for a bad password (the code still works). |
 | `POST login` (no auth) | `{"username", "password"}` → `{"session", "username", "name", "avatar"}` |
@@ -197,7 +203,9 @@ Galène user messages in the call's group (the web app; no server state):
 
 ## Push (Firebase Cloud Messaging, APNs)
 
-Sent with the FCM HTTP v1 API (OAuth 2 token from the service-account key, RS256 JWT).
+Sent with the FCM HTTP v1 API (OAuth 2 token from the service-account key, RS256 JWT), to
+tokens of the server's own Firebase project (the Android app sets up Firebase with the IDs in
+`GET config`).
 Data-only messages, `android.priority = "high"`; incoming calls use `ttl = "45s"`.
 All values are strings:
 
@@ -306,8 +314,11 @@ message to the app (`webkit.messageHandlers.twogether`) and returns at once, so 
 `unregisterPush` doesn't wait for `DELETE push` (`POST logout` drops the session's tokens anyway):
 
 - `TwogetherNative.registerPush(server, session)`: called by the web app after sign-in, with
-  `server` = `location.origin`. The app gets its FCM token, keeps `server` and `session`
-  (private storage), and calls `POST push` itself; it repeats this when FCM rotates the token.
+  `server` = `location.origin`. The app keeps `server` and `session` (private storage), sets up
+  Firebase with the server's IDs from `GET config` (Android; saved for later starts, also those
+  a push starts; a different project takes over at the next start, and a server that can't be
+  reached keeps the IDs saved last), gets its FCM token, and calls `POST push` itself; it
+  repeats this when FCM rotates the token.
 - `TwogetherNative.unregisterPush()`: on sign-out, before `POST logout`; it returns once the app's
   `DELETE push` is done.
 - `TwogetherNative.signedOut()`: after the user signs out (the Sign out button, once `POST logout`

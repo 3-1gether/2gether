@@ -36,7 +36,10 @@ readable by the server's user only). Then in `data/calls.json`:
 ```
 
 Apps run from Xcode register as `ios-sandbox` and get Apple's sandbox server; TestFlight and App
-Store builds as `ios`. See docs/calls-api.md (Push, App bridge).
+Store builds as `ios`.
+
+Unlike Android, where each server brings its own Firebase project, Apple ties pushes to whoever
+publishes the app: a published iOS app rings only for servers that have its publisher's key. See docs/calls-api.md (Push, App bridge).
 
 ## Differences from Android
 

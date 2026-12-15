@@ -79,6 +79,27 @@ fn with_key<T>(f: impl FnOnce(&mut Key) -> T) -> Result<T, String> {
     Ok(f(key.as_mut().expect("set above")))
 }
 
+/// The Firebase app's public IDs for the Android app (package `app.twogether`), from the
+/// `google-services.json` the Firebase console gives for it, in the data directory. The app sets
+/// up Firebase with them, so one published app rings through each server's own project.
+pub fn app_ids() -> Option<Value> {
+    let file = super::data_dir().join("google-services.json");
+    let data = std::fs::read(&file).ok()?;
+    let ids = serde_json::from_slice::<Value>(&data).ok().and_then(|v| {
+        let app = v["client"].as_array()?.iter().find(|c| c["client_info"]["android_client_info"]["package_name"] == "app.twogether")?;
+        Some(json!({
+            "projectId": v["project_info"]["project_id"].as_str()?,
+            "senderId": v["project_info"]["project_number"].as_str()?,
+            "appId": app["client_info"]["mobilesdk_app_id"].as_str()?,
+            "apiKey": app["api_key"][0]["current_key"].as_str()?,
+        }))
+    });
+    if ids.is_none() {
+        log::info!("{}: no Android app app.twogether in it", file.display());
+    }
+    ids
+}
+
 /// Whether a usable key is configured.
 pub fn configured() -> bool {
     with_key(|_| ()).inspect_err(|e| if key_path().is_some() { log::info!("FCM: {e}") }).is_ok()
