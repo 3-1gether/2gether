@@ -1,0 +1,73 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<meta name="theme-color" content="#0b0d12">
+<script src="/theme.js"></script>
+<title>Privacy policy · 2gether</title>
+<link rel="stylesheet" href="/common.css">
+<link rel="icon" href="/favicon.svg" type="image/svg+xml">
+<style>
+  .policy { max-width: 720px; margin: 0 auto; padding: 32px 16px 64px; line-height: 1.6; }
+  .policy h1 { margin: 0 0 4px; }
+  .policy h2 { font-size: 18px; margin: 28px 0 6px; }
+  .policy ul { padding-inline-start: 22px; }
+</style>
+</head>
+<body>
+<main class="policy">
+  <h1>Privacy policy</h1>
+  <p class="muted">2gether, the app and the server · Last updated 15 December 2026</p>
+
+  <p>2gether is for private video and voice calls with your own people. The app has no service of
+  its own: it connects only to the 2gether server you sign in to, which is run by the person or
+  organisation that invited you (the server's operator). That server keeps the data below; the
+  app doesn't send it anywhere else, except call notifications (see Notifications).</p>
+
+  <h2>What the server keeps</h2>
+  <ul>
+    <li>Your account: username, display name, profile photo if you add one, and your password
+      as a one-way hash (bcrypt), never the password itself.</li>
+    <li>Your contacts in 2gether (the usernames you add), your settings (language, simple mode,
+      whether a tap on a photo starts a voice or video call) and your last 200 calls: who called whom, when, for how long, voice or video, and
+      whether the call was answered.</li>
+    <li>For each phone signed in: its notification token and app version, so calls can ring it.</li>
+  </ul>
+
+  <h2>During calls</h2>
+  <ul>
+    <li>The camera, microphone and screen are used only in a call you start or answer: the
+      screen only after you agree to share it. Sound, video and shared screens pass through
+      the server to the others in the call. They are not recorded or stored.</li>
+    <li>While a call rings, the app tells the caller how your phone rings (sound, vibrate,
+      silent, Do Not Disturb). During a call, the others see when your connection is weak or
+      your battery is low.</li>
+    <li>If you allow "Display over other apps", what the person watching your shared screen
+      draws appears over your screen for a few seconds. Nothing of it is stored.</li>
+  </ul>
+
+  <h2>Notifications</h2>
+  <p>Incoming calls reach Android phones through Google's Firebase Cloud Messaging, and iPhones
+  through Apple's push service. The notification carries the caller's username and name, the
+  call's id, whether it's a video call, and the server's address. Google and Apple process it
+  only to deliver it (<a href="https://firebase.google.com/support/privacy">Firebase privacy</a>,
+  <a href="https://www.apple.com/legal/privacy/">Apple privacy</a>).</p>
+
+  <h2>What 2gether doesn't do</h2>
+  <p>No ads, no analytics, no tracking. Your data isn't sold or shared with anyone else.
+  Connections to the server are encrypted (HTTPS).</p>
+
+  <h2>Deleting your data</h2>
+  <p>The server's operator can delete your account, with its contacts, calls and photo, at any
+  time: ask them. Signing out removes the phone's notification token from the server.</p>
+
+  <h2>Children</h2>
+  <p>2gether isn't directed at children under 13.</p>
+
+  <h2>Contact</h2>
+  <p>For your data on a server, contact the person who runs it (who invited you). For the app,
+  contact its developer through the app's Google Play listing.</p>
+</main>
+</body>
+</html>

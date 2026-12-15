@@ -76,3 +76,28 @@ another key must uninstall it first. Keystores stay out of git (`.gitignore`).
 A server offers its APK to the phones that use it: `data/app/android.apk` with
 `data/app/android.json` (docs/calls-api.md, Android app updates). Raise `versionCode` and
 `versionName` in `app/build.gradle.kts` for every APK put there.
+
+## Google Play
+
+`./gradlew bundlePlay` builds `app/build/outputs/bundle/play/app-play.aab` for Play Console:
+the same app without its self-update (Play updates it instead; Play doesn't allow an app to
+update itself), so without the `REQUEST_INSTALL_PACKAGES` permission and the update download's
+file provider (`app/src/play/AndroidManifest.xml`). It's signed with your upload key, set in
+`keystore.properties` next to this README (git-ignored):
+
+```properties
+storeFile=/home/you/.android/2gether-upload.jks
+storePassword=…
+keyAlias=upload
+keyPassword=…
+```
+
+Make the key once with `keytool -genkeypair -keystore ~/.android/2gether-upload.jks -storetype
+PKCS12 -alias upload -keyalg RSA -keysize 4096 -validity 10000`, and back up the file and its
+password. Play signs the app with its own key (Play App Signing) and accepts uploads signed with
+this one; if it's lost, Play support can register a new one.
+
+An app installed from Play and one installed from a server's APK are signed with different keys,
+so a phone moving to Play uninstalls the APK first. Play asks for a privacy policy: each server
+has one at `/privacy.html`.
+

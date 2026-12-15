@@ -414,6 +414,7 @@ class MainActivity : ComponentActivity() {
 
     /** Once per start: whether the server offers a newer version of the app. */
     private fun checkForUpdate() {
+        if (!BuildConfig.SELF_UPDATE) return
         Updater.file(this).delete() // the last update's download, installed by now
         val server = prefs.getString(KEY_SERVER, null) ?: return
         val pin = prefs.getString("$KEY_PIN${runCatching { URI(server).authority }.getOrNull()}", null)

@@ -1,6 +1,13 @@
+import java.util.Properties
+
 plugins {
     id("com.android.application")
     id("org.jetbrains.kotlin.android")
+}
+
+// The Google Play build's upload key (README, Google Play): keystore.properties, kept out of git.
+val upload = Properties().apply {
+    rootProject.file("keystore.properties").takeIf { it.exists() }?.inputStream()?.use { load(it) }
 }
 
 android {
@@ -17,11 +24,31 @@ android {
         // Raise both for every APK put on the server: phones update to a higher versionCode.
         versionCode = 6
         versionName = "1.5"
+        // Updates from the server (Updater); the Play build gets them from Play instead.
+        buildConfigField("boolean", "SELF_UPDATE", "true")
+    }
+    buildFeatures {
+        buildConfig = true
+    }
+
+    signingConfigs {
+        if (!upload.isEmpty) create("upload") {
+            storeFile = file(upload.getProperty("storeFile"))
+            storePassword = upload.getProperty("storePassword")
+            keyAlias = upload.getProperty("keyAlias")
+            keyPassword = upload.getProperty("keyPassword")
+        }
     }
 
     buildTypes {
         release {
             isMinifyEnabled = false
+        }
+        // For Google Play (./gradlew bundlePlay): Play doesn't allow an app to update itself.
+        create("play") {
+            initWith(getByName("release"))
+            buildConfigField("boolean", "SELF_UPDATE", "false")
+            signingConfig = signingConfigs.findByName("upload")
         }
     }
     compileOptions {

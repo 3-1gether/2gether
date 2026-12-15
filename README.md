@@ -5,8 +5,9 @@ is a videoconference server written in Rust that is a drop-in replacement for
 [Galène](https://galene.org): same WebSocket protocol, same `groups/*.json` and
 `data/` files, same command-line flags, HTTP routes, admin API and recordings. Galène's
 own web client (with `-static`), `galenectl`, and WHIP tools such as OBS work with it
-unchanged. Its own web UI is the calls app (`/calls/`, where `/` leads) and the back office
-for administrators (`/admin/`); there are also Android and iOS apps in `android/` and `ios/`.
+unchanged. Its own web UI is the calls app (`/calls/`, where `/` leads), the back office
+for administrators (`/admin/`) and the apps' privacy policy (`/privacy.html`); there are also
+Android and iOS apps in `android/` and `ios/`.
 
 ## Run
 
