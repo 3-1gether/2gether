@@ -16,7 +16,8 @@ feature; nothing here changes Galène's protocol, files or API, so Galène clien
       "group": "calls",
       "registration": false,
       "fcm": "fcm-service-account.json",
-      "apns": {"key": "AuthKey_ABC123DEFG.p8", "keyId": "ABC123DEFG", "teamId": "TEAM123456"}
+      "apns": {"key": "AuthKey_ABC123DEFG.p8", "keyId": "ABC123DEFG", "teamId": "TEAM123456"},
+      "backups": {"dir": "backups", "keep": 10}
   }
   ```
 
@@ -25,7 +26,14 @@ feature; nothing here changes Galène's protocol, files or API, so Galène clien
   directory; absent → no push to Android (calls ring only in open apps). `apns`: for the iOS app,
   the APNs key file (Apple Developer → Keys, with Apple Push Notifications service) relative to the
   data directory, its key id, the team id, and `topic` (default `app.twogether.voip`: the app's
-  bundle id + `.voip`); absent → no push to iPhones. Re-read on change.
+  bundle id + `.voip`); absent → no push to iPhones. `backups` (on by default, as above): once a
+  day (UTC), from ten minutes after the start and then hourly, the server makes
+  `2gether-<date>.tar.gz` in `dir` (relative to the data directory, or absolute; created
+  owner-only, as are the files: they hold password hashes and keys) with the system's `tar`:
+  the data directory without `app/` (the app on offer, rebuilt from the source) and the backups
+  themselves, and the groups directory. It keeps the newest `keep` (`0` turns backups off).
+  Restore: stop the server, unpack one next to where the two directories are
+  (`tar -xzf 2gether-<date>.tar.gz -C <their parent>`), start it. Re-read on change.
 - **The Firebase app** is `data/google-services.json` (a fixed name, not a setting): the file
   the Firebase console gives for the Android app `app.twogether` in the same project as the
   `fcm` key. Its public IDs go to the apps in `GET config`; the Android app has no Firebase

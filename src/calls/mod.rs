@@ -4,6 +4,7 @@
 
 mod admin;
 mod apns;
+mod backup;
 mod push;
 mod store;
 #[cfg(test)]
@@ -46,11 +47,12 @@ pub struct Settings {
     pub registration: bool,
     pub fcm: Option<String>,
     pub apns: Option<apns::Settings>,
+    pub backups: backup::Settings,
 }
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { group: "calls".into(), registration: false, fcm: None, apns: None }
+        Settings { group: "calls".into(), registration: false, fcm: None, apns: None, backups: backup::Settings::default() }
     }
 }
 
@@ -92,6 +94,7 @@ pub fn init(data_dir: &Path, groups_dir: &Path) {
     *DATA_DIR.write().unwrap() = data_dir.to_owned();
     *lock() = State::new(data_dir);
     push::init();
+    backup::start(groups_dir);
     let group = settings().group;
     match config::store().get_description(&group) {
         Ok(d) if !d.auto_subgroups => log::info!("Calls: group {group} needs \"auto-subgroups\": true"),
