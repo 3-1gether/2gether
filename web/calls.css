@@ -218,7 +218,7 @@ label.settings-row, .settings-row label { cursor: pointer; color: var(--text); f
 .call-info, .call-controls, .call-top { transition: opacity .2s, visibility .2s; }
 .call.remote-video.bare .call-info, .call.remote-video.bare .call-controls, .call.remote-video.bare .call-top { opacity: 0; visibility: hidden; }
 
-/* Adding someone and sharing the screen: small buttons at the top, as in WhatsApp. */
+/* The ⋮ button (audio output, adding someone, the screen): small, at the top, as in WhatsApp. */
 .call-top { position: absolute; z-index: 4; top: calc(env(safe-area-inset-top) + 12px); inset-inline-end: 12px; display: flex; gap: 10px; }
 .round.small { width: 44px; height: 44px; }
 .round.small svg { width: 20px; height: 20px; }

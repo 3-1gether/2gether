@@ -173,6 +173,15 @@ const contactButton = (name, cls) => `${contactRow(name)}.querySelector('.${cls}
 const inCall = `(typeof current !== 'undefined' && current && current.state === 'active' && ${visible('#call')})`;
 const idle = `(!current && document.getElementById('call').hidden && document.getElementById('incoming').hidden)`;
 const ringingFrom = (name) => `(${visible('#incoming')} && ${text('#incoming-name')} === ${JSON.stringify(name)})`;
+// Offered in the call's ⋮ menu (the ⋮ button shown, the choice in it).
+const inMenu = (sel) => `(!document.getElementById('call-menu-button').hidden && !document.querySelector(${JSON.stringify(sel)}).hidden)`;
+// Opens the ⋮ menu, takes a choice; the menu closes.
+async function fromMenu(t, sel) {
+  await t.click('#call-menu-button');
+  await t.waitFor(`document.getElementById('call-menu').open && ${visible(sel)}`, `${sel} in the menu`);
+  await t.click(sel);
+  await t.waitFor(`!document.getElementById('call-menu').open`, 'the menu closed');
+}
 const toast = (s) => `(${visible('#toast')} && ${text('#toast')}.includes(${JSON.stringify(s)}))`;
 // What the peer connections have received: {audio: {bytes}, video: {bytes, frames}}.
 const received = `(async () => {
@@ -526,15 +535,15 @@ try {
     await carol.phone();
     await alice.ev(`${contactButton(BOB, 'call-video')}.click(); true`, true);
     await bob.waitFor(ringingFrom(ALICE), 'bob rings');
-    if (await alice.ev(visible('#add-person'))) throw new Error('can add before the call is answered');
+    if (await alice.ev(inMenu('#add-person'))) throw new Error('can add before the call is answered');
     await bob.click('#accept-video');
-    await alice.waitFor(`${inCall} && ${visible('#add-person')}`, 'alice in the call, can add someone');
-    // At the top, as in WhatsApp; the self view below it.
-    const place = await alice.ev(`(() => { const a = document.getElementById('add-person').getBoundingClientRect(), v = document.getElementById('local-video').getBoundingClientRect();
-      return { top: document.getElementById('add-person').parentElement.classList.contains('call-top') && a.bottom < 120, clear: a.bottom <= v.top || a.right <= v.left }; })()`);
-    if (!place.top || !place.clear) throw new Error(`add button: ${JSON.stringify(place)}`);
+    await alice.waitFor(`${inCall} && ${inMenu('#add-person')}`, 'alice in the call, can add someone');
+    // The ⋮ button at the top, as in WhatsApp; the self view below it.
+    const place = await alice.ev(`(() => { const a = document.getElementById('call-menu-button').getBoundingClientRect(), v = document.getElementById('local-video').getBoundingClientRect();
+      return { top: a.bottom < 120, clear: a.bottom <= v.top || a.right <= v.left }; })()`);
+    if (!place.top || !place.clear) throw new Error(`menu button: ${JSON.stringify(place)}`);
     groupCallId = await alice.ev('current.id');
-    await alice.click('#add-person');
+    await fromMenu(alice, '#add-person');
     await alice.waitFor(`${visible('#add-person-dialog')} && [...document.querySelectorAll('#add-person-list .pick')].map((b) => b.dataset.username).join() === ${JSON.stringify(CAROL)}`, 'only carol offered');
     await alice.ev(`document.querySelector('#add-person-list .pick').click(); true`, true);
     await carol.waitFor(`${ringingFrom(ALICE)} && ${text('#incoming-kind')} === 'Group video call' && ${text('#incoming-with')} === ${JSON.stringify(`with ${BOB}`)}`, 'carol rings, bob named');
@@ -557,7 +566,7 @@ try {
     await carol.waitFor(idle, 'carol out');
     for (const t of [alice, bob])
       await t.waitFor(`${inCall} && !document.getElementById('call').classList.contains('group') && document.getElementById('call').classList.contains('remote-video')`, `${t.name} back to two`, 15000);
-    await alice.click('#add-person');
+    await fromMenu(alice, '#add-person');
     await alice.waitFor(visible('#add-person-dialog'), 'picker');
     await alice.ev(`document.querySelector('#add-person-list .pick').click(); true`, true);
     await carol.waitFor(visible('#incoming'), 'carol rings again');
@@ -600,21 +609,22 @@ try {
         audioRoutes: () => { bridgeCalls.push(['audioRoutes']); nativeAudio(routeState); },
         setAudioRoute: (id) => { bridgeCalls.push(['setAudioRoute', id]); routeState.current = id; nativeAudio(routeState); },
       }); true`);
-    const pressed = (id) => `document.getElementById(${JSON.stringify(id)}).getAttribute('aria-pressed')`;
+    const routes = `[...document.querySelectorAll('#audio-list .pick')].map((b) => b.textContent + ':' + b.getAttribute('aria-checked')).join()`;
     await bob.ev(`${contactButton(ALICE, 'call-voice')}.click(); true`, true);
     await alice.waitFor(ringingFrom(BOB), 'alice rings');
     await alice.click('#accept-voice');
-    await bob.waitFor(`${inCall} && ${visible('#audio-route')} && ${pressed('audio-route')} === 'false'`, 'speaker button, off');
-    if (await alice.ev(visible('#audio-route'))) throw new Error('a browser without the app has a speaker button');
-    await bob.click('#audio-route');
-    await bob.waitFor(`bridgeCalls.at(-1).join() === 'setAudioRoute,s' && ${pressed('audio-route')} === 'true'`, 'speaker on');
+    await bob.waitFor(`${inCall} && ${inMenu('#audio-route')} && ${text('#audio-route')} === 'Audio output: Phone'`, 'audio output in the menu: the phone');
+    if (await alice.ev(`!document.getElementById('audio-route').hidden`)) throw new Error('a browser without the app has an audio output choice');
+    await fromMenu(bob, '#audio-route');
+    await bob.waitFor(`${visible('#audio-dialog')} && ${routes} === 'Phone:true,Speaker:false'`, 'phone or speaker');
+    await bob.ev(`document.querySelectorAll('#audio-list .pick')[1].click(); true`, true);
+    await bob.waitFor(`!document.getElementById('audio-dialog').open && bridgeCalls.at(-1).join() === 'setAudioRoute,s' && ${text('#audio-route')} === 'Audio output: Speaker'`, 'speaker on');
     // A Bluetooth headset connects: a choice of three.
     await bob.ev(`routeState.routes.push({ id: 'b', type: 'bluetooth', name: 'Buds' }); nativeAudio(routeState); true`);
-    await bob.waitFor(`document.getElementById('audio-route').getAttribute('aria-haspopup') === 'dialog'`, 'a choice');
-    await bob.click('#audio-route');
-    await bob.waitFor(`${visible('#audio-dialog')} && [...document.querySelectorAll('#audio-list .pick')].map((b) => b.textContent + ':' + b.getAttribute('aria-checked')).join() === 'Phone:false,Speaker:true,Buds:false'`, 'three routes, the speaker chosen');
+    await fromMenu(bob, '#audio-route');
+    await bob.waitFor(`${visible('#audio-dialog')} && ${routes} === 'Phone:false,Speaker:true,Buds:false'`, 'three routes, the speaker chosen');
     await bob.ev(`document.querySelectorAll('#audio-list .pick')[2].click(); true`, true);
-    await bob.waitFor(`!document.getElementById('audio-dialog').open && bridgeCalls.at(-1).join() === 'setAudioRoute,b' && document.getElementById('audio-route').getAttribute('aria-label') === 'Audio output: Buds'`, 'Bluetooth chosen');
+    await bob.waitFor(`!document.getElementById('audio-dialog').open && bridgeCalls.at(-1).join() === 'setAudioRoute,b' && ${text('#audio-route')} === 'Audio output: Buds'`, 'Bluetooth chosen');
   });
 
   await step('sharing the screen from the app (view only); a desktop browser can share too', async () => {
@@ -645,12 +655,18 @@ try {
         allowDrawOnScreen: () => bridgeCalls.push(['allowDrawOnScreen']),
         drawOnScreen: (p, start) => { if (!window.drawAllowed) return false; drawn.push([JSON.parse(p), start]); return true; },
       }); updateControls(); true`);
-    const pressed = `document.getElementById('share-screen').getAttribute('aria-pressed')`;
-    await bob.waitFor(visible('#share-screen'), 'share button in the app');
-    if (!(await alice.ev(visible('#share-screen')))) throw new Error('a desktop browser cannot share');
+    const pressed = `(${text('#share-screen')} === 'Stop sharing your screen').toString()`;
+    await bob.waitFor(inMenu('#share-screen'), 'share button in the app');
+    if (!(await alice.ev(inMenu('#share-screen')))) throw new Error('a desktop browser cannot share');
+    // Bob's ⋮ menu, everything in it.
+    await bob.click('#call-menu-button');
+    await bob.waitFor(`[...document.querySelectorAll('#call-menu .pick')].filter((b) => !b.hidden).map((b) => b.textContent).join() === 'Audio output: Buds,Add someone to the call,Share your screen,Ask to see their screen'`, "bob's menu");
+    await bob.shot('call-menu-phone');
+    await bob.click('#call-menu [value=cancel]');
+    await bob.waitFor(`!document.getElementById('call-menu').open`, 'menu closed');
     // "Can I see your screen?": alice asks, bob says yes (Android then asks him once more).
-    await alice.waitFor(visible('#ask-screen'), "alice can ask for bob's screen");
-    await alice.click('#ask-screen');
+    await alice.waitFor(inMenu('#ask-screen'), "alice can ask for bob's screen");
+    await fromMenu(alice, '#ask-screen');
     const confirmTitle = (s) => `(document.getElementById('confirm-dialog').open && ${text('#confirm-title')} === ${JSON.stringify(s)})`;
     await bob.waitFor(confirmTitle(`${ALICE} wants to see your screen`), 'bob is asked');
     await bob.shot('screen-asked-phone');
@@ -664,7 +680,7 @@ try {
       && ${text('#grid .tile.screen .tile-name')} === ${JSON.stringify(`${BOB}'s screen`)})`;
     await alice.waitFor(sees, "alice sees bob's screen (and his voice tile), in a voice call", 20000);
     if (await bob.ev(pressed) !== 'true') throw new Error('share button not pressed');
-    if (await alice.ev(visible('#ask-screen'))) throw new Error('"Can I see your screen?" while it is shown');
+    if (await alice.ev(inMenu('#ask-screen'))) throw new Error('"Can I see your screen?" while it is shown');
     await mediaFlows(alice, ['audio']);
     await alice.shot('screen-share');
     // Alice draws on it: told bob's phone must allow it first; then it reaches his phone.
@@ -681,18 +697,18 @@ try {
     await bob.waitFor(`drawn.length > 0 && drawn[0][1] === true && drawn.slice(1).every((d) => !d[1])
       && drawn.flatMap((d) => d[0]).every((v) => v >= 0 && v <= 1) && drawn.flatMap((d) => d[0]).length >= 40`, "bob's phone draws it, as screen fractions");
     await alice.shot('draw-on-screen');
-    await bob.click('#share-screen');
+    await fromMenu(bob, '#share-screen');
     await bob.waitFor(`bridgeCalls.at(-1)[0] === 'stopScreenShare' && ${pressed} === 'false'`, 'bob stopped');
     if (await bob.ev(`bridgeCalls.some((c) => c[0] === 'allowDrawOnScreen')`)) throw new Error("Android's switch opened though bob said not now");
     // Asked again, bob says not now.
-    await alice.waitFor(visible('#ask-screen'), 'alice can ask again');
-    await alice.click('#ask-screen');
+    await alice.waitFor(inMenu('#ask-screen'), 'alice can ask again');
+    await fromMenu(alice, '#ask-screen');
     await bob.waitFor(confirmTitle(`${ALICE} wants to see your screen`), 'bob is asked again');
     await bob.click('#confirm-cancel');
     await alice.waitFor(toast(`${BOB} said not now`), 'alice told not now');
     await alice.waitFor(`!document.getElementById('call').classList.contains('has-screen') && !document.querySelector('#grid .tile')`, 'the screen is gone for alice');
     // Stopped from Android's own controls: 'end' on the port.
-    await bob.click('#share-screen');
+    await fromMenu(bob, '#share-screen');
     await alice.waitFor(sees, 'shared again', 20000);
     await bob.ev(`screenPort.postMessage('end'); true`);
     await bob.waitFor(`${pressed} === 'false'`, 'bob stopped by Android');
@@ -711,7 +727,7 @@ try {
     await alice.waitFor(`document.getElementById('call-alerts').hidden`, 'fine again');
     await bob.click('#hangup');
     for (const t of [alice, bob]) await t.waitFor(idle, `${t.name} idle`);
-    if (await bob.ev(visible('#audio-route'))) throw new Error('speaker button after the call');
+    if (await bob.ev(`!document.getElementById('audio-route').hidden || ${visible('#call-menu-button')}`)) throw new Error('audio output after the call');
   });
 
   await step("ring status: how the callee's phone rings, and Ring louder (only for their contacts)", async () => {

@@ -126,9 +126,7 @@
   <div id="grid" class="grid" aria-label="People in the call"></div>
   <video id="local-video" autoplay playsinline muted aria-label="Your camera"></video>
   <div class="call-top">
-    <button id="share-screen" class="round small" type="button" aria-pressed="false" aria-label="Share your screen" hidden><svg data-icon="screen-share"></svg></button>
-    <button id="add-person" class="round small" type="button" aria-label="Add someone to the call" hidden><svg data-icon="user-plus"></svg></button>
-    <button id="ask-screen" class="round small" type="button" aria-label="Ask to see their screen" title="Ask to see their screen" hidden><svg data-icon="eye"></svg></button>
+    <button id="call-menu-button" class="round small" type="button" aria-haspopup="dialog" aria-label="More options" title="More options" hidden><svg data-icon="more-vertical"></svg></button>
   </div>
   <div class="call-info">
     <div id="call-avatar" class="avatar huge" aria-hidden="true"></div>
@@ -147,7 +145,6 @@
     <button id="waiting-answer" class="round small ok" type="button" aria-label="End this call and answer"><svg data-icon="phone"></svg></button>
   </div>
   <div class="call-controls">
-    <button id="audio-route" class="round" type="button" aria-pressed="false" aria-label="Speaker" hidden><svg data-icon="volume-2"></svg></button>
     <button id="mute" class="round" type="button" aria-pressed="false" aria-label="Mute microphone"><svg data-icon="mic"></svg></button>
     <button id="camera" class="round" type="button" aria-pressed="false" aria-label="Turn camera off"><svg data-icon="video"></svg></button>
     <button id="flip" class="round" type="button" aria-label="Switch between front and back camera"><svg data-icon="switch-camera"></svg></button>
@@ -228,6 +225,18 @@
       <button class="btn ghost" value="cancel">Later</button>
       <button id="update-download" class="btn primary" value="ok">Download</button>
     </div>
+  </form>
+</dialog>
+
+<dialog id="call-menu" class="dialog" aria-label="More options">
+  <form method="dialog" class="dialog-form">
+    <ul class="list picks">
+      <li><button id="audio-route" class="pick" type="button" aria-haspopup="dialog" hidden><span class="route"><svg data-icon="volume-2"></svg><bdi>Audio output</bdi></span></button></li>
+      <li><button id="add-person" class="pick" type="button" aria-haspopup="dialog" hidden><span class="route"><svg data-icon="user-plus"></svg><bdi>Add someone to the call</bdi></span></button></li>
+      <li><button id="share-screen" class="pick" type="button" hidden><span class="route"><svg data-icon="screen-share"></svg><bdi>Share your screen</bdi></span></button></li>
+      <li><button id="ask-screen" class="pick" type="button" hidden><span class="route"><svg data-icon="eye"></svg><bdi>Ask to see their screen</bdi></span></button></li>
+    </ul>
+    <div class="dialog-actions"><button class="btn ghost" value="cancel">Cancel</button></div>
   </form>
 </dialog>
 

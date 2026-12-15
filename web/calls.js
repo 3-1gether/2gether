@@ -21,6 +21,7 @@ const TITLE = document.title;
 /* ---------- icons (Lucide, ISC licence) ---------- */
 
 const ICONS = {
+    'more-vertical': '<circle cx="12" cy="12" r="1"/><circle cx="12" cy="5" r="1"/><circle cx="12" cy="19" r="1"/>',
     video: '<path d="m16 13 5.22 3.48a.5.5 0 0 0 .78-.42V7.87a.5.5 0 0 0-.75-.43L16 10.5"/><rect x="2" y="6" width="14" height="12" rx="2"/>',
     'video-off': '<path d="M10.66 6H14a2 2 0 0 1 2 2v2.5l5.25-3.06a.5.5 0 0 1 .75.43v8.2"/><path d="M16 16a2 2 0 0 1-2 2H4a2 2 0 0 1-2-2V8a2 2 0 0 1 2-2h2"/><path d="m2 2 20 20"/>',
     mic: '<path d="M12 2a3 3 0 0 0-3 3v7a3 3 0 0 0 6 0V5a3 3 0 0 0-3-3Z"/><path d="M19 10v2a7 7 0 0 1-14 0v-2"/><path d="M12 19v3"/>',
@@ -1468,10 +1469,9 @@ function updateControls() {
     $('add-person').hidden = c.state !== 'active' || !c.id;
     let share = $('share-screen');
     share.hidden = c.state !== 'active' || !canShareScreen();
-    share.setAttribute('aria-pressed', !!c.screen);
     let theirScreen = [...(c.remotes || new Map()).values()].some(s => s.label === 'screenshare');
     $('ask-screen').hidden = !screenPeer(c) || !!c.screen || theirScreen;
-    share.setAttribute('aria-label', t(c.screen ? 'Stop sharing your screen' : 'Share your screen'));
+    share.querySelector('bdi').textContent = t(c.screen ? 'Stop sharing your screen' : 'Share your screen');
     setIcon(share.querySelector('svg'), c.screen ? 'screen-share-off' : 'screen-share');
     updateAudioButton();
     $('camera').setAttribute('aria-pressed', cameraOff);
@@ -2010,9 +2010,11 @@ function endCall(reason) {
     $('remote-video').srcObject = null;
     $('local-video').srcObject = null;
     clearGrid();
+    $('call-menu').close();
     $('add-person-dialog').close();
     $('audio-dialog').close();
     audioRoutes = null;
+    updateAudioButton();
     $('waiting').hidden = true;
     $('call-alerts').hidden = true;
     $('call').hidden = true;
@@ -2183,7 +2185,7 @@ function nativeAudio(state) {
     audioRoutes = current && state && Array.isArray(state.routes) ? state : null;
     updateAudioButton();
     if($('audio-dialog').open) {
-        if(audioRoutes && audioRoutes.routes.length > 2)
+        if(audioRoutes && audioRoutes.routes.length > 1)
             fillAudioDialog();
         else
             $('audio-dialog').close();
@@ -2194,25 +2196,29 @@ function routeName(r) {
     return {earpiece: t('Phone'), speaker: t('Speaker'), wired: t('Headphones')}[r.type] || r.name || t('Bluetooth');
 }
 
-/** As in WhatsApp: a speaker on/off button; with headphones or Bluetooth too, a choice. */
+/** In the ⋮ menu: the sound's way out now; it opens a choice (phone, speaker, headphones, Bluetooth). */
 function updateAudioButton() {
     let b = $('audio-route'), s = audioRoutes;
     b.hidden = !current || !s || s.routes.length < 2;
-    if(b.hidden)
-        return;
-    let cur = s.routes.find(r => r.id === s.current) || s.routes[0];
-    if(s.routes.length > 2) {
-        b.removeAttribute('aria-pressed');
-        b.setAttribute('aria-haspopup', 'dialog');
-        b.setAttribute('aria-label', t('Audio output: {name}', {name: routeName(cur)}));
+    if(!b.hidden) {
+        let cur = s.routes.find(r => r.id === s.current) || s.routes[0];
+        b.querySelector('bdi').textContent = t('Audio output: {name}', {name: routeName(cur)});
         setIcon(b.querySelector('svg'), ROUTE_ICONS[cur.type] || 'volume-2');
-    } else {
-        b.removeAttribute('aria-haspopup');
-        b.setAttribute('aria-pressed', cur.type === 'speaker');
-        b.setAttribute('aria-label', t('Speaker'));
-        setIcon(b.querySelector('svg'), 'volume-2');
     }
+    updateMenu();
 }
+
+/** The ⋮ button at the top: there when its menu has something in it. */
+function updateMenu() {
+    let empty = [...$('call-menu').querySelectorAll('.pick')].every(b => b.hidden);
+    $('call-menu-button').hidden = empty;
+    if(empty && $('call-menu').open)
+        $('call-menu').close();
+}
+
+$('call-menu-button').onclick = () => $('call-menu').showModal();
+// Closed before the choice runs, so a dialog it opens keeps the focus.
+$('call-menu').addEventListener('click', e => e.target.closest('.pick') && $('call-menu').close(), true);
 
 function fillAudioDialog() {
     let ul = $('audio-list');
@@ -2240,13 +2246,8 @@ function fillAudioDialog() {
 }
 
 $('audio-route').onclick = () => {
-    let s = audioRoutes;
-    if(!s || s.routes.length < 2)
+    if(!audioRoutes || audioRoutes.routes.length < 2)
         return;
-    if(s.routes.length === 2) {
-        native('setAudioRoute', (s.routes.find(r => r.id !== s.current) || s.routes[0]).id);
-        return;
-    }
     fillAudioDialog();
     $('audio-dialog').showModal();
 };

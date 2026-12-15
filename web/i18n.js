@@ -181,6 +181,7 @@ const FA = {
     'Headphones': 'هدفون',
     'Bluetooth': 'بلوتوث',
     'Audio output': 'خروجی صدا',
+    'More options': 'گزینه‌های بیشتر',
     'Audio output: {name}': 'خروجی صدا: {name}',
     'None of your contacts can be added.': 'هیچ‌کدام از مخاطبین شما را نمی‌توان افزود.',
     'Ringing {name}…': 'در حال زنگ زدن به {name}…',
