@@ -716,6 +716,7 @@ try {
 
   await step("ring status: how the callee's phone rings, and Ring louder (only for their contacts)", async () => {
     setRegistration(true);
+    await alice.phone();
     const DAVE = `dave-${RUN}`;
     const reg = await fetch(`${BASE}/calls-api/v1/register`, { method: 'POST', body: JSON.stringify({ username: DAVE, password: PASSWORD }) });
     const { session } = await reg.json();
@@ -728,7 +729,7 @@ try {
     // Dave's phone (the app) says it's on silent, with Do Not Disturb.
     if ((await asDave('POST', `calls/${id}/ringer`, { ringer: 'silent', volume: 0, dnd: true })).status !== 204) throw new Error('ringer report');
     const alerts = text('#call-alerts');
-    await alice.waitFor(`${alerts}.includes(${JSON.stringify(`${DAVE}'s phone is on silent`)}) && ${alerts}.includes('Do Not Disturb') && ${visible('#ring-louder')}`, "alice sees dave's phone is silent");
+    await alice.waitFor(`${alerts}.includes(${JSON.stringify(`${DAVE}'s phone is on silent`)}) && ${alerts}.includes('Do Not Disturb') && ${visible('#ring-louder')} && !${visible('#toast')}`, "alice sees dave's phone is silent");
     await alice.shot('ring-status-phone');
     await alice.click('#ring-louder');
     await alice.waitFor(`${toast(`Only people in ${DAVE}'s contacts can do that`)} && ${visible('#ring-louder')}`, "alice isn't in dave's contacts");
@@ -740,6 +741,7 @@ try {
     await alice.shot('ring-louder-phone');
     await alice.click('#hangup');
     await alice.waitFor(idle, 'alice idle');
+    await alice.page.call('Emulation.clearDeviceMetricsOverride');
   });
 
   await step('call waiting: carol calls alice during a call; declined, then answered', async () => {
