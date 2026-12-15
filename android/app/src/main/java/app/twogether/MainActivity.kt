@@ -23,6 +23,7 @@ import android.os.Bundle
 import android.os.Environment
 import android.os.LocaleList
 import android.os.PowerManager
+import android.os.SystemClock
 import android.provider.MediaStore
 import android.provider.Settings
 import android.util.Base64
@@ -163,7 +164,6 @@ class MainActivity : ComponentActivity() {
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
             askPermissions.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
         }
-        if (savedInstanceState == null) checkForUpdate()
     }
 
     override fun onNewIntent(intent: Intent) {
@@ -193,6 +193,7 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         showing(if (web.visibility == View.VISIBLE) pageUrl else null)
+        checkForUpdate()
     }
 
     override fun onPause() {
@@ -414,16 +415,21 @@ class MainActivity : ComponentActivity() {
         MeetingService.stopProjection(this)
     }
 
-    /** Once per start: whether the server offers a newer version of the app. */
+    /** Whether the server offers a newer version of the app: when the app comes to the front, at
+     *  most once an hour (it may stay open for days); one put off with "Later" waits a day. */
     private fun checkForUpdate() {
         if (!BuildConfig.SELF_UPDATE) return
-        Updater.file(this).delete() // the last update's download, installed by now
         val server = prefs.getString(KEY_SERVER, null) ?: return
+        val now = SystemClock.elapsedRealtime()
+        if (lastUpdateCheck != 0L && now - lastUpdateCheck < UPDATE_CHECK_MS) return
+        if (lastUpdateCheck == 0L) Updater.file(this).delete() // the last update's download, installed by now
+        lastUpdateCheck = now
         val pin = prefs.getString("$KEY_PIN${runCatching { URI(server).authority }.getOrNull()}", null)
         val current = packageManager.getPackageInfo(packageName, 0).longVersionCode
         thread {
             val offer = Updater.check(server, pin, current) ?: return@thread
             runOnUiThread {
+                if (offer.code == putOff && SystemClock.elapsedRealtime() - putOffAt < PUT_OFF_MS) return@runOnUiThread
                 update = offer
                 offerUpdate()
             }
@@ -439,7 +445,10 @@ class MainActivity : ComponentActivity() {
             .setTitle(R.string.update_title)
             .setMessage(getString(R.string.update_text, offer.name, mine))
             .setPositiveButton(R.string.update_now) { _, _ -> downloadUpdate() }
-            .setNegativeButton(R.string.update_later, null)
+            .setNegativeButton(R.string.update_later) { _, _ ->
+                putOff = offer.code
+                putOffAt = SystemClock.elapsedRealtime()
+            }
             .show()
     }
 
@@ -796,6 +805,14 @@ class MainActivity : ComponentActivity() {
         private const val KEY_SERVER = "server"
         private const val CALLS = "calls/"
         private const val CALL_MAX_MS = 12 * 60 * 60 * 1000L // a call's token lifetime
+
+        private const val UPDATE_CHECK_MS = 60 * 60 * 1000L
+        private const val PUT_OFF_MS = 24 * 60 * 60 * 1000L
+        /** For the whole process, not this activity (recreated on rotation): the last update check,
+         *  and the version put off with "Later" and when. */
+        private var lastUpdateCheck = 0L
+        private var putOff = 0L
+        private var putOffAt = 0L
 
         /** The page shown while this activity is resumed, so the messaging service knows the page rings. */
         @Volatile var resumedUrl: String? = null
