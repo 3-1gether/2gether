@@ -353,6 +353,10 @@ message to the app (`webkit.messageHandlers.twogether`) and returns at once, so 
   (Android, 1.4+): whether others' drawing can show over every app (Android's "Display over
   other apps"), that switch in Android's settings, and a `draw` batch (`points` a JSON array of
   x, y fractions of the whole screen); `drawOnScreen` returns false without the permission.
+- `TwogetherNative.onScreen()` (Android, 1.6+): whether the app is on screen. While it isn't,
+  the page doesn't ring for an incoming call (it would at the media volume, even on silent): the
+  phone rings, from the push. When the app comes to the front during the ringing, it stops that
+  and calls the page's `appShown()`, which rings and reports `open`.
 - `TwogetherNative.watchBattery()` (iOS only; WebKit has no `navigator.getBattery`): during the
   call the app calls the page's `nativeBattery({level, charging})` now and on every change.
 

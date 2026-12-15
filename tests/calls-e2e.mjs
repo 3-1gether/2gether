@@ -902,13 +902,18 @@ try {
     writeFileSync(file, Buffer.from(data, 'base64'));
     const img = (sel) => `!!document.querySelector(${JSON.stringify(sel)})?.querySelector('img')?.naturalWidth`;
     await alice.click('#settings-button');
-    await alice.waitFor(visible('#settings') + ` && !${img('#settings-avatar')} && document.getElementById('photo-remove').hidden`, 'no photo yet');
+    await alice.waitFor(visible('#settings') + ` && !${img('#settings-avatar')}`, 'no photo yet');
+    // No Photo row: the photo is changed in the profile dialog, from the name row.
+    await alice.waitFor(`![...document.querySelectorAll('#settings .settings-row')].some(r => r.contains(document.getElementById('photo-choose')))`, 'no photo row');
+    await alice.click('#name-button');
+    await alice.waitFor(visible('#name-dialog') + ` && ${visible('#photo-choose')} && document.getElementById('photo-remove').hidden`, 'profile dialog, nothing to remove');
     const { result } = await alice.page.call('Runtime.evaluate', { expression: `document.getElementById('photo-input')` });
     await alice.page.call('DOM.setFileInputFiles', { files: [file], objectId: result.objectId });
-    await alice.waitFor(img('#settings-avatar') + ` && ${img('#me-avatar')} && ${toast('photo was changed')} && !document.getElementById('photo-remove').hidden`, 'photo set, also on the settings button');
+    await alice.waitFor(img('#settings-avatar') + ` && ${img('#me-avatar')} && ${img('#profile-avatar')} && ${toast('photo was changed')} && ${visible('#photo-remove')}`, 'photo set, in the dialog and on the settings button');
     const size = await alice.ev(`document.querySelector('#settings-avatar img').naturalWidth + 'x' + document.querySelector('#settings-avatar img').naturalHeight`);
     if (size !== '200x200') throw new Error(`photo is ${size}`); // the middle square, not enlarged
     await alice.shot('photo-settings');
+    await alice.click('#name-cancel');
     await alice.click('#settings-back');
     // Bob has alice as a contact: her row updates at once; her call shows it while ringing.
     await bob.waitFor(`!!${contactRow(ALICE)}.querySelector('.avatar img')?.naturalWidth`, 'bob sees the photo');
@@ -918,8 +923,11 @@ try {
     await alice.click('#hangup');
     await bob.waitFor(idle, 'bob idle');
     await alice.click('#settings-button');
+    await alice.click('#name-button');
+    await alice.waitFor(visible('#photo-remove'), 'remove offered');
     await alice.click('#photo-remove');
-    await alice.waitFor(`!${img('#settings-avatar')} && !${img('#me-avatar')} && document.getElementById('me-avatar').textContent === document.getElementById('settings-name').textContent[0] && ${toast('photo was removed')}`, 'photo removed: the initial on the settings button');
+    await alice.waitFor(`!${img('#settings-avatar')} && !${img('#me-avatar')} && document.getElementById('me-avatar').textContent === document.getElementById('settings-name').textContent[0] && ${toast('photo was removed')} && document.getElementById('photo-remove').hidden`, 'photo removed: the initial on the settings button');
+    await alice.click('#name-cancel');
     await alice.click('#settings-back');
     await bob.waitFor(`!${contactRow(ALICE)}.querySelector('.avatar img') && ${contactRow(ALICE)}.querySelector('.avatar').textContent === ${JSON.stringify(ALICE[0])}`, 'bob sees the initial again');
   });

@@ -76,13 +76,6 @@
         </span>
         <svg data-icon="pencil" class="chevron"></svg>
       </button>
-      <div class="settings-row">
-        <svg data-icon="image"></svg><span>Photo</span>
-        <span class="spacer"></span>
-        <button id="photo-remove" class="btn ghost small" type="button" hidden>Remove</button>
-        <button id="photo-choose" class="btn small" type="button">Choose…</button>
-        <input id="photo-input" type="file" accept="image/*" hidden>
-      </div>
       <button id="password-button" class="settings-row" type="button"><svg data-icon="key"></svg><span>Change password</span><svg data-icon="chevron-right" class="chevron"></svg></button>
     </div>
   </section>
@@ -167,7 +160,15 @@
 
 <dialog id="name-dialog" class="dialog">
   <form id="name-form" class="dialog-form" method="dialog">
-    <h2>Your name</h2>
+    <h2>Your profile</h2>
+    <div class="profile-photo">
+      <span id="profile-avatar" class="avatar huge" aria-hidden="true"></span>
+      <div>
+        <button id="photo-choose" class="btn small" type="button">Change photo</button>
+        <button id="photo-remove" class="btn ghost small" type="button" hidden>Remove photo</button>
+      </div>
+      <input id="photo-input" type="file" accept="image/*" hidden>
+    </div>
     <div class="field"><label for="name-input">Name</label><input id="name-input" maxlength="64" autocomplete="name" aria-describedby="name-hint"><span id="name-hint" class="hint muted"></span></div>
     <p id="name-error" class="error" role="alert"></p>
     <div class="dialog-actions">

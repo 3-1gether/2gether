@@ -331,7 +331,9 @@ class MainActivity : ComponentActivity() {
         // The calls page rings by itself (the server re-sends ringing calls when it connects),
         // and the server doesn't tell this device's push token when the page answers.
         val server = Push.account(this)?.server ?: return
-        if (isCallsPage(url, server)) Ringer.stopAll(this)
+        if (!isCallsPage(url, server)) return
+        Ringer.stopAll(this)
+        web.evaluateJavascript("typeof appShown === 'function' && appShown()", null) // the page rings now
     }
 
     /**
@@ -706,6 +708,10 @@ class MainActivity : ComponentActivity() {
         fun stopScreenShare() {
             if (fromServer()) runOnUiThread { screen?.stop() }
         }
+
+        /** Whether the app is on screen: while it isn't, the phone rings for calls, not the page. */
+        @JavascriptInterface
+        fun onScreen() = resumedUrl != null
 
         /** Whether the others' drawing can show over every app ("Display over other apps"). */
         @JavascriptInterface

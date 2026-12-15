@@ -408,7 +408,8 @@ function setMyProfile(name, avatar) {
     $('settings-username').textContent = me;
     setAvatar($('settings-avatar'), shown(name, me), me, avatar);
     setAvatar($('me-avatar'), shown(name, me), me, avatar);
-    $('name-button').setAttribute('aria-label', t('Your name: {name}. Change it', {name: shown(name, me)}));
+    setAvatar($('profile-avatar'), shown(name, me), me, avatar);
+    $('name-button').setAttribute('aria-label', t('Your profile: {name}. Change your name or photo', {name: shown(name, me)}));
     $('photo-remove').hidden = !avatar;
 }
 
@@ -1262,13 +1263,34 @@ function showIncoming(call) {
     $('accept-voice-label').textContent = t(call.video ? 'Voice' : 'Accept');
     $('incoming').hidden = false;
     // The caller sees it's ringing in front of us (the Android app says how it rings otherwise).
-    if(document.visibilityState === 'visible')
+    let here = !appHidden();
+    if(here && document.visibilityState === 'visible')
         api('POST', `calls/${call.id}/ringer`, {ringer: 'open'}).catch(() => {});
     document.title = t('{name} is calling…', {name: label});
     announce(t(call.video ? 'Incoming video call from {name}' : 'Incoming voice call from {name}', {name: label}));
-    tone('ring');
+    if(here)
+        tone('ring');
     (call.video ? $('accept-video') : $('accept-voice')).focus();
     incomingNotification = notify(t('{name} is calling', {name: label}), t(call.video ? 'Video call' : 'Voice call'), call.id);
+}
+
+/** In the Android app while it's in the background: the phone rings instead (on silent, it doesn't;
+ *  Ring louder), as the page would ring at the media volume. */
+function appHidden() {
+    let n = window.TwogetherNative;
+    try {
+        return !!n && typeof n.onScreen === 'function' && !n.onScreen();
+    } catch(e) {
+        return false;
+    }
+}
+
+/** Called by the Android app when it comes to the front: the phone stopped ringing, so the page rings. */
+function appShown() {
+    if(!shownIncoming || current)
+        return;
+    tone('ring');
+    api('POST', `calls/${shownIncoming}/ringer`, {ringer: 'open'}).catch(() => {});
 }
 
 function dismissIncoming(id) {
