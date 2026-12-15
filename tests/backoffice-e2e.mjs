@@ -227,6 +227,8 @@ try {
     writeFileSync(join(DATA, 'app', 'android.apk'), Buffer.alloc(2_500_000, 7));
     writeFileSync(join(DATA, 'app', 'android.json'), JSON.stringify({ versionCode: 5, versionName: '1.4' }));
     await boss.waitFor(`${text('#app-offer')} === 'Android app on offer: 1.4 (5), 2.5 MB' && ${rowText(PAT)}.includes('Android 1.3 (4), outdated')`, 'outdated', 12000);
+    // The version is the APK's link, to send to someone.
+    await boss.waitFor(`${text('#app-offer a')} === '1.4 (5)' && document.querySelector('#app-offer a').href === ${JSON.stringify(`${API}app/android.apk`)}`, 'the version links to the APK');
     await boss.shot('outdated');
     const apk = await fetch(`${API}app/android.apk`);
     const disposition = apk.headers.get('content-disposition'), size = (await apk.arrayBuffer()).byteLength;

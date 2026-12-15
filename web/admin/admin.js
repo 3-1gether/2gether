@@ -289,9 +289,14 @@ function renderPast(calls) {
 
 function renderOffer() {
     $('app-offer').hidden = !offer;
-    if(offer)
-        $('app-offer').textContent = t('Android app on offer: {name} ({code}), {size} MB', {name: offer.versionName,
-            code: digits(offer.versionCode), size: (offer.size / 1e6).toLocaleString(LOCALE, {maximumFractionDigits: 1})});
+    if(!offer)
+        return;
+    // The version links to the APK, to send to someone (the same link for every version).
+    let link = el('a', '', `${offer.versionName} (${digits(offer.versionCode)})`);
+    link.href = API + 'app/android.apk';
+    let [before, after] = t('Android app on offer: {version}, {size} MB',
+        {size: (offer.size / 1e6).toLocaleString(LOCALE, {maximumFractionDigits: 1})}).split('{version}');
+    $('app-offer').replaceChildren(before, link, after);
 }
 
 async function refresh() {
