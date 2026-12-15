@@ -104,6 +104,10 @@ const FA = {
     'Set password and sign in': 'تعیین رمز و ورود',
     'This invite link has expired or was already used. Sign in, or ask for a new link.':
         'این پیوند دعوت منقضی شده یا پیش‌تر استفاده شده است. وارد شوید یا پیوند تازه‌ای بخواهید.',
+    'This sign-in link has expired or was already used. Sign in with your password, or ask for a new link.':
+        'این پیوند ورود منقضی شده یا پیش‌تر استفاده شده است. با رمز عبورتان وارد شوید یا پیوند تازه‌ای بخواهید.',
+    'You are already signed in. To use this sign-in link, sign out first.':
+        'شما وارد شده‌اید. برای استفاده از این پیوند ورود، اول از حساب خارج شوید.',
     'Wrong username or password.': 'نام کاربری یا رمز عبور نادرست است.',
     'Your password was changed.': 'رمز عبورتان تغییر کرد.',
     'Your name: {name}. Change it': 'نام شما: {name}. تغییر دادن',

@@ -263,6 +263,7 @@ pub fn router() -> Router {
         .route("/admin/accounts", get(admin::accounts).post(admin::create))
         .route("/admin/accounts/{username}", delete(admin::delete_account))
         .route("/admin/invites/{username}", post(admin::invite))
+        .route("/admin/sign-ins/{username}", post(admin::sign_in_link))
         .route("/admin/names/{username}", put(admin::set_name))
         .route("/admin/roles/{username}", put(admin::set_role))
         .route("/admin/settings/{username}", put(admin::set_settings))
@@ -271,6 +272,7 @@ pub fn router() -> Router {
         .route("/admin/calls", get(admin::calls))
         .route("/admin/history", get(admin::past_calls))
         .route("/claim", post(claim))
+        .route("/sign-in", post(sign_in))
         .route("/avatar", put(set_avatar).delete(del_avatar))
         .route("/avatars/{username}", get(get_avatar))
         .route("/password", post(change_password))
@@ -455,6 +457,37 @@ async fn claim(body: Bytes) -> ApiResult {
     let (g, u, p) = (group.clone(), c.username.clone(), pw.clone());
     blocking(move || config::store().set_user_password(&g, &u, false, p)).await?.map_err(internal)?;
     log::info!("Calls: {} chose a password", c.username);
+    let session = new_session(&c.username, &pw);
+    let (name, avatar) = lock().profile(&c.username);
+    ok(json!({"session": session, "username": c.username, "name": name, "avatar": avatar}))
+}
+
+#[derive(Deserialize)]
+struct SignIn {
+    username: String,
+    code: String,
+}
+
+/// A sign-in link's holder is signed in, once, without the password (the back office makes the link).
+async fn sign_in(body: Bytes) -> ApiResult {
+    let c: SignIn = parse(&body)?;
+    let group = settings().group;
+    let pw = {
+        let mut st = lock();
+        let pw = account(&group, &c.username)
+            .map(|a| a.password)
+            .filter(|p| !p.kind.is_empty() && st.invites.get(&c.username).is_some_and(|i| i.code == c.code && i.expires > now()));
+        if pw.is_some() {
+            st.invites.remove(&c.username);
+            st.save_invites();
+        }
+        pw
+    };
+    let Some(pw) = pw else {
+        tokio::time::sleep(Duration::from_millis(200)).await;
+        return Err(err(StatusCode::GONE, "this sign-in link has expired or was already used"));
+    };
+    log::info!("Calls: {} signed in with a link", c.username);
     let session = new_session(&c.username, &pw);
     let (name, avatar) = lock().profile(&c.username);
     ok(json!({"session": session, "username": c.username, "name": name, "avatar": avatar}))
@@ -819,9 +852,13 @@ pub async fn invite(headers: HeaderMap, UrlPath(user): UrlPath<String>, Query(q)
         return galene::web::not_found();
     }
     let base = server_url(&headers);
-    // An invite code (accounts without a password, `claim`) rides along.
-    let code = q.get("code").filter(|c| (1..=64).contains(&c.len()) && c.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b)));
-    let u = url_encode(&user) + &code.map(|c| format!("&code={c}")).unwrap_or_default();
+    // An invite code (accounts without a password, `claim`) or a sign-in code (`sign-in`) rides along.
+    let mut u = url_encode(&user);
+    for k in ["code", "signin"] {
+        if let Some(c) = q.get(k).filter(|c| (1..=64).contains(&c.len()) && c.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))) {
+            u += &format!("&{k}={c}");
+        }
+    }
     let page = format!("{base}/calls/#u={u}");
     let ua = headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok()).unwrap_or_default();
     let target = match base.strip_prefix("https://") {

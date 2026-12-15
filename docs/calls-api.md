@@ -85,6 +85,7 @@ Failed logins are delayed 200 ms, as Galène does for passwords.
 |---|---|
 | `GET config` (no auth) | → `{"registration": bool, "push": bool, "firebase"?: {"projectId", "senderId", "appId", "apiKey"}}`; `firebase`: the Firebase app's public IDs from `data/google-services.json` (`project_info.project_id`, `project_info.project_number`, and the client whose `package_name` is `app.twogether`: `mobilesdk_app_id`, `api_key[0].current_key`), absent without that file or that client |
 | `POST register` (no auth) | `{"username", "password"}` → 201 `{"session", "username"}`. Usernames: 1–64 chars, no `/`, `\` or control characters, not starting with `.`; password ≥ 8 chars, ≤ 72 bytes (bcrypt). |
+| `POST sign-in` (no auth) | `{"username", "code"}` → `{"session", "username", "name", "avatar"}`: the holder of a sign-in link's code (`POST admin/sign-ins/<username>`) is signed in without the password, which stays, as do the account's other sessions. The code then stops working. 410 if the code is wrong, expired or used, or the account has no password. |
 | `POST claim` (no auth) | `{"username", "code", "password"}` → `{"session", "username", "name", "avatar"}`: the holder of an invite code chooses the password of an account that has none, and is signed in. The code then stops working. 410 if the code is wrong, expired or used, or the account has a password; 400 for a bad password (the code still works). |
 | `POST login` (no auth) | `{"username", "password"}` → `{"session", "username", "name", "avatar"}` |
 | `POST logout` | → 204 (this session only) |
@@ -122,6 +123,7 @@ API's credentials (HTTP Basic: a global admin, or a calls account with the `admi
 |---|---|
 | `GET admin/accounts` | → `[{"username", "name", "avatar", "admin": bool, "password": bool, "invite", "online": bool, "seen", "lastCall", "devices", "contacts": [username, …], "settings"}, …]`: `contacts` in the order added, `settings` as in `GET me`; `password` false for an account that hasn't chosen one (then `invite` is its pending invite's expiry, or null if it expired); `seen` as in `GET contacts`; `lastCall` the start of the latest call in its history (or null); `devices` the phones that get its calls (push tokens), `[{"platform": "android"\|"ios"\|"ios-sandbox", "version": "1.3 (4)" ("" if the app didn't say), "registered": ms since the epoch (0 if unknown)}]` |
 | `POST admin/accounts` | `{"username", "name"?}` → 201 `{"code", "expires"}`: a new account without a password, and its invite. 400 bad username or name, 409 taken. A deleted account's leftovers never reach a new one with the same name. |
+| `POST admin/sign-ins/<username>` | → `{"code", "expires"}`: a sign-in link's code for an account with a password (`POST sign-in`), valid once for 24 hours; it replaces an earlier one. Kept with the invites, which only accounts without a password have. 409 if the account has no password (send an invite), 404 if no such account. |
 | `POST admin/invites/<username>` | → `{"code", "expires"}` for an account without a password: its current invite code, or a new one valid for 7 days (`data/var/call-invites.json`). 409 if it has a password, unless the body is `{"reset": true}`: then the password goes, the account is signed out everywhere, and a new code is made. 404 if no such account. |
 | `PUT admin/names/<username>` | `{"name"}` → 204, with the rules of `PUT name`; 404 if no such account. Sends a `profile` event. |
 | `PUT admin/settings/<username>` | as `PUT settings`, for that account (setting up someone's phone from the back office) |
@@ -312,6 +314,11 @@ An account made without a password (the back office makes them that way) can't
 sign in until its owner chooses one: its invite link carries a one-time code,
 `/invite/<username>?code=<code>`, passed on as `&code=<code>` (in `#u=…` or `?u=…`), and the page
 then asks for a new password and sends `POST claim`.
+
+A sign-in link, `/invite/<username>?signin=<code>` (passed on as `&signin=<code>`), signs an
+account with a password in without it: the page hides the password field and sends `POST sign-in`,
+at once in the app and on a computer; in a phone's browser it waits for a tap, so the person can
+open the app instead. A device that is already signed in ignores it and says so.
 
 `/calls/#u=<username>` fills in the username on the sign-in form (unless someone is signed in
 on that device) and is then removed from the address; being a fragment, it never reaches the

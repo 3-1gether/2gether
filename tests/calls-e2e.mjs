@@ -307,10 +307,19 @@ try {
     const href = await carol.ev(`document.getElementById('open-app').getAttribute('href')`);
     const want = `twogether://${new URL(BASE).host}/calls/#u=${encodeURIComponent(CAROL)}`;
     if (href !== want) throw new Error(`app link ${href}, wanted ${want}`);
+    // A sign-in link in a phone's browser: no password, the app offered, the link not used yet.
+    await carol.goto(`${APP}#u=${encodeURIComponent(CAROL)}&signin=nope`);
+    await carol.waitFor(`${visible('#open-app')} && !${visible('#auth-password')} && document.activeElement.id === 'auth-submit'`, 'sign-in link on a phone');
+    if (!(await carol.ev(`document.getElementById('open-app').getAttribute('href')`)).endsWith('&signin=nope')) throw new Error('app link without the sign-in code');
+    await sleep(500);
+    if (await carol.ev(text('#auth-error'))) throw new Error('used in the browser');
     await carol.page.call('Emulation.setUserAgentOverride', { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.1 Mobile/15E148 Safari/604.1' });
     await carol.goto(`${APP}#u=${encodeURIComponent(CAROL)}`);
     await carol.waitFor(visible('#open-app'), 'app offered on an iPhone');
     await carol.page.call('Emulation.setUserAgentOverride', { userAgent: ua });
+    // On a computer it's used at once; a used or expired one says so and asks for the password.
+    await carol.goto(`${APP}#u=${encodeURIComponent(CAROL)}&signin=nope`);
+    await carol.waitFor(`${text('#auth-error')}.startsWith('This sign-in link has expired') && ${visible('#auth-password')}`, 'used sign-in link');
   });
 
   await step('sign out, sign in again; the session survives a reload', async () => {

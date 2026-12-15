@@ -260,7 +260,22 @@ try {
     await boss.waitFor(`${rowText(NEWBIE)}.includes('Never seen')`, 'joined', 12000);
   });
 
-  await step('rename, roles (never your own), a new sign-in link that signs them out', async () => {
+  await step('a sign-in link: signs them in without the password, once; their other sessions stay', async () => {
+    await manage(boss, NEWBIE);
+    await boss.click('#account-signin');
+    await boss.waitFor(`${visible('#link-dialog')} && ${text('#link-title')} === 'Sign-in link' && ${text('#link-text')}.includes('without their password')`, 'sign-in link');
+    await boss.shot('sign-in-link');
+    const url = new URL(await boss.ev(`document.getElementById('link-url').value`));
+    if (url.origin + url.pathname !== `${BASE}/invite/${NEWBIE}` || !url.searchParams.get('signin')) throw new Error(`link: ${url}`);
+    await boss.click('#link-dialog [type=submit]');
+    const n = await tab('newbie');
+    await n.goto(url.href);
+    await n.waitFor(`${visible('#home')} && location.hash === ''`, 'signed in by the link');
+    if ((await call('POST', 'sign-in', { username: NEWBIE, code: url.searchParams.get('signin') }, '')).status !== 410) throw new Error('the link worked twice');
+    if ((await call('GET', 'me', undefined, `Bearer ${newbieSession}`)).status !== 200) throw new Error('signed out elsewhere');
+  });
+
+  await step('rename, roles (never your own), a password reset link that signs them out', async () => {
     await manage(boss, BOSS);
     if (await boss.ev(`${visible('#account-role')} || ${visible('#account-delete')}`)) throw new Error('can change their own role or delete themselves');
     await boss.click('#account-dialog [type=submit]');
@@ -277,11 +292,11 @@ try {
     await boss.click('#account-role');
     await boss.waitFor(`!${row(NEWBIE)}.querySelector('.tag')`, 'not admin');
     await manage(boss, NEWBIE);
-    if (await boss.ev(text('#account-invite')) !== 'New sign-in link') throw new Error('invite button');
+    if (await boss.ev(text('#account-invite')) !== 'Reset password') throw new Error('reset button');
     await boss.click('#account-invite');
     await boss.waitFor(`${visible('#confirm-dialog')} && ${text('#confirm-text')}.includes('signed out')`, 'confirm');
     await boss.click('#confirm-ok');
-    await boss.waitFor(`${visible('#link-dialog')} && ${text('#link-title')} === 'New sign-in link'`, 'new link');
+    await boss.waitFor(`${visible('#link-dialog')} && ${text('#link-title')} === 'Password reset link'`, 'new link');
     await boss.click('#link-dialog [type=submit]');
     if ((await call('GET', 'me', undefined, `Bearer ${newbieSession}`)).status !== 401) throw new Error('still signed in');
     await boss.waitFor(`${rowText(NEWBIE)}.includes('Invited, not joined yet')`, 'invited again');

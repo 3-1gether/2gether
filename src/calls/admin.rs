@@ -156,6 +156,26 @@ pub(super) async fn invite(headers: HeaderMap, UrlPath(user): UrlPath<String>, b
     Ok(invite_reply(StatusCode::OK, &i))
 }
 
+const SIGN_IN_HOURS: i64 = 24;
+
+/// A link that signs an account with a password in once, without it (`POST sign-in`): kept with
+/// the invites, which only accounts without a password have. Replaces an earlier link.
+pub(super) async fn sign_in_link(headers: HeaderMap, UrlPath(user): UrlPath<String>) -> AdminResult {
+    let by = check(&headers).await?;
+    let Some(account) = account(&settings().group, &user) else {
+        return Err(fail(err(StatusCode::NOT_FOUND, "no such user")));
+    };
+    if account.password.kind.is_empty() {
+        return Err(fail(err(StatusCode::CONFLICT, "this account has no password yet: send an invite")));
+    }
+    let i = store::Invite { code: random(16), expires: now() + time::Duration::hours(SIGN_IN_HOURS) };
+    let mut st = lock();
+    st.invites.insert(user.clone(), i.clone());
+    st.save_invites();
+    log::info!("Calls: {} made a sign-in link for {user}", by.as_deref().unwrap_or("the admin"));
+    Ok(invite_reply(StatusCode::OK, &i))
+}
+
 /// Sets an account's name, as the user can (`PUT name`).
 pub(super) async fn set_name(headers: HeaderMap, UrlPath(user): UrlPath<String>, body: Bytes) -> AdminResult {
     existing(&headers, &user).await?;

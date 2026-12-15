@@ -267,7 +267,8 @@ function showScreen(name) {
     $('settings').hidden = name !== 'settings';
 }
 
-/** An invite code for an account without a password ({user, code}): the form chooses it. */
+/** An invite code for an account without a password ({user, code}): the form chooses it. With
+ * `direct`, a sign-in link's code: no password at all. */
 let claiming = null;
 
 function setRegistering(r) {
@@ -277,6 +278,8 @@ function setRegistering(r) {
     $('auth-title').textContent = t(registering ? 'Create an account' : 'Sign in');
     $('auth-submit').textContent = t(registering ? 'Create account' : 'Sign in');
     $('auth-password').autocomplete = registering ? 'new-password' : 'current-password';
+    $('auth-password').closest('.field').hidden = false;
+    $('auth-password').required = true;
     $('auth-hint').hidden = !registering;
     $('auth-switch').hidden = !config.registration;
     $('auth-switch-text').textContent = t(registering ? 'Already have an account?' : 'New here?');
@@ -284,9 +287,17 @@ function setRegistering(r) {
     $('auth-error').textContent = '';
 }
 
-function setClaiming(user, code) {
+function setClaiming(user, code, direct = false) {
     setRegistering(false);
-    claiming = {user, code};
+    claiming = {user, code, direct};
+    if(direct) {
+        $('auth-username').value = user;
+        $('auth-username').readOnly = true;
+        $('auth-password').closest('.field').hidden = true;
+        $('auth-password').required = false;
+        $('auth-switch').hidden = true;
+        return;
+    }
     $('auth-title').textContent = t('Choose your password');
     $('auth-submit').textContent = t('Set password and sign in');
     $('auth-username').value = user;
@@ -310,17 +321,19 @@ $('auth-form').onsubmit = async e => {
     $('auth-submit').disabled = true;
     $('auth-error').textContent = '';
     try {
-        let r = claiming ?
-            await api('POST', 'claim', {username, code: claiming.code, password}) :
-            await api('POST', registering ? 'register' : 'login', {username, password});
+        let r = !claiming ? await api('POST', registering ? 'register' : 'login', {username, password}) :
+            claiming.direct ? await api('POST', 'sign-in', {username, code: claiming.code}) :
+            await api('POST', 'claim', {username, code: claiming.code, password});
         $('auth-password').value = '';
         if(claiming)
             setRegistering(false);
         signedIn(r.session, r.username, r.name, r.avatar);
     } catch(err) {
         if(claiming && err.status === 410) {
+            let direct = claiming.direct;
             setRegistering(false); // back to signing in, in case they already chose one
-            $('auth-error').textContent =
+            $('auth-error').textContent = direct ?
+                t('This sign-in link has expired or was already used. Sign in with your password, or ask for a new link.') :
                 t('This invite link has expired or was already used. Sign in, or ask for a new link.');
             return;
         }
@@ -1358,25 +1371,37 @@ function readInvite() {
         return;
     let user = (link.get('u') || '').trim();
     let code = link.get('code') || '';
-    params.delete('u');
-    params.delete('code');
+    let signin = link.get('signin') || '';
+    for(let k of ['u', 'code', 'signin'])
+        params.delete(k);
     history.replaceState(null, '', location.pathname + (params.size ? '?' + params : ''));
-    if(session || !user)
-        return; // already signed in, maybe as someone else: keep that
-    if(code) {
+    if(session || !user) {
+        // already signed in, maybe as someone else: keep that
+        if(session && signin)
+            toast(t('You are already signed in. To use this sign-in link, sign out first.'));
+        return;
+    }
+    if(signin) {
+        setClaiming(user, signin, true);
+    } else if(code) {
         setClaiming(user, code);
     } else {
         setRegistering(false);
         $('auth-username').value = user;
     }
-    $('auth-password').focus();
+    (signin ? $('auth-submit') : $('auth-password')).focus();
     // In a phone's browser, offer the app; the app opens the same page.
     // shortcut: assumes the server is on https (the app always opens https), true but for local tests.
     let inApp = new URLSearchParams({u: user});
     if(code)
         inApp.set('code', code);
+    if(signin)
+        inApp.set('signin', signin);
     $('open-app').href = `twogether://${location.host}${location.pathname}#${inApp}`;
     $('open-app').hidden = !!window.TwogetherNative || !/Android|iPhone|iPad/i.test(navigator.userAgent);
+    // In the app or on a computer a sign-in link signs in at once; a phone's browser may open the app instead.
+    if(signin && $('open-app').hidden)
+        $('auth-form').requestSubmit();
     return true;
 }
 
@@ -2853,14 +2878,15 @@ async function start() {
     readLink();
     let invited = !session && (location.hash.startsWith('#u=') || new URLSearchParams(location.search).has('u'));
     if(session) {
-        readInvite(); // dropped: already signed in
         try {
             let r = await api('GET', 'me');
+            readInvite(); // dropped: already signed in
             signedIn(session, r.username, r.name, r.avatar);
             return;
         } catch(e) {
-            // offline: carry on with what we know, the event socket will retry
+            // offline: carry on with what we know, the event socket will retry; signed out: the link may sign in
             if(session) {
+                readInvite();
                 signedIn(session, me, myName, myAvatar);
                 return;
             }

@@ -1,5 +1,5 @@
 //! The calls state: sessions (`data/var/call-sessions.json`), invites for accounts without a
-//! password (`data/var/call-invites.json`), per-user name, contacts,
+//! password and sign-in links for accounts with one (`data/var/call-invites.json`), per-user name, contacts,
 //! history and push tokens (`data/var/calls/<username>.json`) and picture
 //! (`data/var/calls/avatars/<username>.jpg`), the back office's log of finished calls
 //! (`data/var/call-log.json`), ringing and active calls, and open event sockets.  Everything sits behind one lock; files are small and rewritten whole.

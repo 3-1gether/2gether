@@ -378,15 +378,20 @@ function confirmAction(text, action) {
     });
 }
 
-function showLink(a, invite) {
-    let url = `${location.origin}/invite/${encodeURIComponent(a.username)}?code=${encodeURIComponent(invite.code)}`;
-    let date = new Date(invite.expires).toLocaleDateString(LOCALE, {day: 'numeric', month: 'short'});
-    $('link-title').textContent = a.password ? t('New sign-in link') : t('Invite link');
-    $('link-text').textContent = t('Send this link to {name}. It works once, until {date}.', {name: shown(a), date});
+/** An invite, a password reset (an invite for an account with a password) or, with `signin`, a sign-in link. */
+function showLink(a, invite, signin = false) {
+    let url = `${location.origin}/invite/${encodeURIComponent(a.username)}?${signin ? 'signin' : 'code'}=${encodeURIComponent(invite.code)}`;
+    let date = new Date(invite.expires).toLocaleString(LOCALE,
+        signin ? {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'} : {day: 'numeric', month: 'short'});
+    $('link-title').textContent = signin ? t('Sign-in link') : a.password ? t('Password reset link') : t('Invite link');
+    $('link-text').textContent = signin ?
+        t('Send this link to {name}. It signs them in without their password, once, until {date}.', {name: shown(a), date}) :
+        t('Send this link to {name}. It works once, until {date}.', {name: shown(a), date});
     $('link-url').value = url;
     $('link-copy').onclick = () => navigator.clipboard.writeText(url).then(() => toast(t('Copied')), () => $('link-url').select());
     $('link-share').hidden = !navigator.share;
-    $('link-share').onclick = () => navigator.share({title: '2gether', text: t('Join me on 2gether'), url}).catch(() => {});
+    let text = signin ? t('Your sign-in link for 2gether') : t('Join me on 2gether');
+    $('link-share').onclick = () => navigator.share({title: '2gether', text, url}).catch(() => {});
     $('link-dialog').showModal();
     $('link-url').select();
 }
@@ -424,7 +429,8 @@ function fillAccount(username) {
     avatar($('account-avatar'), a);
     $('account-name').textContent = shown(a);
     $('account-status').textContent = (a.name ? a.username + ' · ' : '') + status(a, true);
-    $('account-invite').textContent = a.password ? t('New sign-in link') : t('Invite link');
+    $('account-signin').hidden = !a.password;
+    $('account-invite').textContent = a.password ? t('Reset password') : t('Invite link');
     $('account-role').textContent = a.admin ? t('Remove admin role') : t('Make admin');
     $('account-role').hidden = a.admin && a.username === me;
     $('account-delete').hidden = a.username === me;
@@ -517,6 +523,13 @@ async function act(f) {
     }
     await refresh();
 }
+
+$('account-signin').onclick = () => act(async () => {
+    let a = current;
+    let link = await api('POST', `admin/sign-ins/${encodeURIComponent(a.username)}`);
+    $('account-dialog').close();
+    showLink(a, link, true);
+});
 
 $('account-invite').onclick = () => act(async () => {
     let a = current;

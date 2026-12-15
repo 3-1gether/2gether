@@ -916,6 +916,25 @@ async fn back_office() {
     assert_eq!(api("POST", "login", "", json!({"username": "dave", "password": "dave-password"})).await.0, StatusCode::UNAUTHORIZED);
     assert_eq!(claim(inv2["code"].as_str().unwrap(), "dave-password-2").await.0, StatusCode::OK);
 
+    // A sign-in link: once, without the password; the password and the other sessions stay. Only for an
+    // account with a password, made by an admin.
+    let d2 = login("dave", "dave-password-2").await;
+    assert_eq!(api("POST", "admin/sign-ins/dave", &b, Value::Null).await.0, StatusCode::FORBIDDEN);
+    assert_eq!(api("POST", "admin/sign-ins/nobody", &a, Value::Null).await.0, StatusCode::NOT_FOUND);
+    api("POST", "admin/accounts", &a, json!({"username": "erin"})).await;
+    assert_eq!(api("POST", "admin/sign-ins/erin", &a, Value::Null).await.0, StatusCode::CONFLICT, "no password: an invite");
+    let (code, link) = api("POST", "admin/sign-ins/dave", &a, Value::Null).await;
+    assert_eq!(code, StatusCode::OK);
+    let sign_in = |code: &Value| api("POST", "sign-in", "", json!({"username": "dave", "code": code}));
+    assert_eq!(sign_in(&json!("wrong")).await.0, StatusCode::GONE);
+    assert_eq!(claim(link["code"].as_str().unwrap(), "dave-password-3").await.0, StatusCode::GONE, "not an invite");
+    let (code, r) = sign_in(&link["code"]).await;
+    assert_eq!((code, &r["username"]), (StatusCode::OK, &json!("dave")));
+    assert_eq!(api("GET", "me", r["session"].as_str().unwrap(), Value::Null).await.0, StatusCode::OK);
+    assert_eq!(sign_in(&link["code"]).await.0, StatusCode::GONE, "used");
+    assert_eq!(api("GET", "me", &d2, Value::Null).await.0, StatusCode::OK, "still signed in on the other phone");
+    login("dave", "dave-password-2").await;
+
     // Roles: given and taken; never your own.
     assert_eq!(api("PUT", "admin/roles/bob", &a, json!({"admin": true})).await.0, StatusCode::NO_CONTENT);
     assert_eq!(api("GET", "admin/accounts", &b, Value::Null).await.0, StatusCode::OK, "bob is an admin now");
@@ -1037,6 +1056,7 @@ async fn invite_links() {
     assert!(with_code.contains("%23u%3Dbob%26code%3DAb1_-x;end"), "{with_code}");
     assert_eq!(go("/invite/bob?code=Ab1_-x", desktop).await.1, "https://calls.example:8443/calls/#u=bob&code=Ab1_-x");
     assert_eq!(go("/invite/bob?code=a%23b", desktop).await.1, "https://calls.example:8443/calls/#u=bob", "not a code");
+    assert_eq!(go("/invite/bob?signin=Zz9", desktop).await.1, "https://calls.example:8443/calls/#u=bob&signin=Zz9");
 }
 
 /// A raw request (the picture endpoints don't take JSON): status, headers and body.
