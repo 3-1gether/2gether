@@ -103,6 +103,13 @@ class MainActivity : ComponentActivity() {
 
     /** A newer APK offered by the server, until the user is asked (not during a call). */
     private var update: Updater.Offer? = null
+    /** Looks for an update now and then every hour while the app is on screen. */
+    private val updateTimer = object : Runnable {
+        override fun run() {
+            checkForUpdate()
+            web.postDelayed(this, UPDATE_CHECK_MS)
+        }
+    }
 
     /** Set when /calls/ is missing (a Galène server): its front page is shown instead. */
     private var noCallsApp = false
@@ -193,11 +200,13 @@ class MainActivity : ComponentActivity() {
     override fun onResume() {
         super.onResume()
         showing(if (web.visibility == View.VISIBLE) pageUrl else null)
-        checkForUpdate()
+        web.removeCallbacks(updateTimer)
+        updateTimer.run()
     }
 
     override fun onPause() {
         resumedUrl = null
+        web.removeCallbacks(updateTimer)
         super.onPause()
     }
 
@@ -415,8 +424,9 @@ class MainActivity : ComponentActivity() {
         MeetingService.stopProjection(this)
     }
 
-    /** Whether the server offers a newer version of the app: when the app comes to the front, at
-     *  most once an hour (it may stay open for days); one put off with "Later" waits a day. */
+    /** Whether the server offers a newer version of the app: when the app comes to the front and
+     *  hourly while it's on screen, at most once an hour (it may stay open for days); one put off
+     *  with "Later" waits a day. */
     private fun checkForUpdate() {
         if (!BuildConfig.SELF_UPDATE) return
         val server = prefs.getString(KEY_SERVER, null) ?: return
