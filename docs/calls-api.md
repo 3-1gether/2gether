@@ -68,7 +68,8 @@ feature; nothing here changes Galène's protocol, files or API, so Galène clien
   clients fetch `avatars/<username>?v=<version>` and cache it for good.
 - **Name**, **contacts** (per user, by exact username), **call history** (last 200 calls per user) and
   **push tokens** (each with the session and the server URL it was registered with, the app's
-  version and when it last registered; a token belongs to the last account that registered it)
+  version, its device ID and when it last registered; a token or device belongs to the last
+  account that registered it, and a device keeps only its latest token)
   are stored in `data/var/calls/<username>.json`.
 - **Past calls** for the back office (the last 1000, with each person's connection quality) are
   stored in `data/var/call-log.json`.
@@ -106,7 +107,7 @@ Failed logins are delayed 200 ms, as Galène does for passwords.
 | `POST calls/<id>/louder` | → 204 (the caller, while it rings): the callee's Android devices ring again at full volume, even on silent or vibrate (see Ring status). 403 unless the caller is in the callee's contacts. |
 | `POST calls/<id>/end` | → 204 (anyone in it, after answer). Two people: the call ends for both. A group call (anyone was added): they leave, and it goes on while two people are in it, or one with someone ringing; otherwise it ends. |
 | `GET calls` | → history, newest first: `[{"id", "peer", "name", "avatar" (the peer's current ones), "direction": "in"\|"out", "video", "started", "answered", "ended", "status": "ringing"\|"active"\|"completed"\|"missed"\|"declined"\|"cancelled"\|"busy", "with"?}]` (times RFC 3339, `null` until set). In a group call `peer` is whom you called or who added you, and `with` the others who were in it, `[{"username", "name"}]`. |
-| `POST push` | `{"token": "<FCM registration token>", "platform": "android", "version"?: "1.3 (4)"}`, or the iOS app's VoIP push token (hex) with `"platform": "ios"` (`"ios-sandbox"` when run from Xcode) → 204; another platform, an iOS token that isn't hex, or a `version` over 32 characters or with control characters → 400. The apps register on every start, which keeps the version and registration time up to date. |
+| `POST push` | `{"token": "<FCM registration token>", "platform": "android", "version"?: "1.3 (4)", "device"?: "<ANDROID_ID>"}`, or the iOS app's VoIP push token (hex) with `"platform": "ios"` (`"ios-sandbox"` when run from Xcode) → 204; another platform, an iOS token that isn't hex, a `version` over 32 characters or with control characters, or a `device` over 64 characters or with anything but letters, digits and `-` → 400. The apps register on every start, which keeps the version and registration time up to date. `device` (Android 1.8+) stays the same after a reinstall: the device's older entries, under any account, are dropped. An Android app with a `version` also drops the account's Android entries without one: Android 1.0 left them behind when it was reinstalled. |
 | `DELETE push/<token>` | → 204 |
 
 ### Back office

@@ -133,14 +133,14 @@ class CallsTest {
         server.use {
             val account = CallsAccount("http://127.0.0.1:${server.localPort}/", "s3cret", null)
             assertEquals(204, account.decline("id1"))
-            assertEquals(204, account.addPushToken("tok:en\"1", "1.1 (2)"))
+            assertEquals(204, account.addPushToken("tok:en\"1", "1.1 (2)", "a1b2"))
             assertEquals(204, account.removePushToken("tok:en/1"))
             serving.join()
         }
         assertEquals(
             listOf(
                 "POST /calls-api/v1/calls/id1/decline Bearer s3cret  ",
-                """POST /calls-api/v1/push Bearer s3cret application/json {"token":"tok:en\"1","platform":"android","version":"1.1 (2)"}""",
+                """POST /calls-api/v1/push Bearer s3cret application/json {"token":"tok:en\"1","platform":"android","version":"1.1 (2)","device":"a1b2"}""",
                 "DELETE /calls-api/v1/push/tok%3Aen%2F1 Bearer s3cret  ",
             ),
             seen,

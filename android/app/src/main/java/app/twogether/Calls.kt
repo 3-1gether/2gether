@@ -109,8 +109,8 @@ fun apiUrl(server: String, path: String) = "${server.trimEnd('/')}/calls-api/v1/
 /** The calls API as the signed-in user; [pin] is the certificate fingerprint the user trusted for the server. */
 class CallsAccount(val server: String, val session: String, val pin: String?) {
     /** [version] is this app's, as the back office shows it: "1.1 (2)". */
-    fun addPushToken(token: String, version: String) =
-        send("POST", apiUrl(server, "push"), """{"token":${json(token)},"platform":"android","version":${json(version)}}""")
+    fun addPushToken(token: String, version: String, device: String) =
+        send("POST", apiUrl(server, "push"), """{"token":${json(token)},"platform":"android","version":${json(version)},"device":${json(device)}}""")
 
     fun removePushToken(token: String) = send("DELETE", apiUrl(server, "push/" + URLEncoder.encode(token, "UTF-8")))
 

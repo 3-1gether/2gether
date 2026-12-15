@@ -645,6 +645,9 @@ struct PushRegistration {
     /// The app's version, shown in the back office.
     #[serde(default)]
     version: String,
+    /// Stays the same when the app is reinstalled (Android's ANDROID_ID): the device's older entry goes.
+    #[serde(default)]
+    device: String,
 }
 
 async fn add_push(headers: HeaderMap, body: Bytes) -> ApiResult {
@@ -654,13 +657,16 @@ async fn add_push(headers: HeaderMap, body: Bytes) -> ApiResult {
         return Err(err(StatusCode::BAD_REQUEST, "bad token"));
     }
     let version = clean_name(&p.version).filter(|v| v.chars().count() <= 32).ok_or_else(|| err(StatusCode::BAD_REQUEST, "bad version"))?;
+    if p.device.len() > 64 || !p.device.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+        return Err(err(StatusCode::BAD_REQUEST, "bad device"));
+    }
     let mut st = lock();
-    // A device belongs to one account: the last one that registered it.
+    // A device belongs to one account: the last one that registered it, with its latest token.
     // shortcut: reads every account's file, fine for a family-sized server; index tokens if that grows.
     for u in st.known_users() {
         let d = st.user(&u);
         let n = d.push.len();
-        d.push.retain(|t| t.token != p.token);
+        d.push.retain(|t| t.token != p.token && (p.device.is_empty() || t.device != p.device));
         if d.push.len() != n {
             st.save_user(&u);
         }
@@ -672,7 +678,14 @@ async fn add_push(headers: HeaderMap, body: Bytes) -> ApiResult {
         return Err(err(StatusCode::BAD_REQUEST, "bad token"));
     }
     let registered = (now().unix_timestamp_nanos() / 1_000_000) as u64;
-    st.user(&a.user).push.push(PushToken { token: p.token, platform, session: a.session, server: server_url(&headers), version, registered });
+    let d = st.user(&a.user);
+    // Android 1.0 sent no version and can't update itself, so it was reinstalled by hand: once a newer app
+    // registers, the user's version-less entries are leftovers that would never check in again.
+    // shortcut: a second phone still on 1.0 stops ringing until it's opened again; it needs reinstalling anyway.
+    if platform == "android" && !version.is_empty() {
+        d.push.retain(|t| t.platform != "android" || !t.version.is_empty());
+    }
+    d.push.push(PushToken { token: p.token, platform, session: a.session, server: server_url(&headers), version, device: p.device, registered });
     st.save_user(&a.user);
     no_content()
 }

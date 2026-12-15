@@ -1,6 +1,7 @@
 package app.twogether
 
 import android.Manifest
+import android.annotation.SuppressLint
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -20,6 +21,7 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
 import androidx.core.content.ContextCompat
@@ -97,8 +99,12 @@ object Push {
     /** Blocking. Also called when FCM rotates the token. */
     fun sendToken(context: Context, token: String) {
         val account = account(context) ?: return
-        if (account.addPushToken(token, appVersion(context)) in 200..299) prefs(context).edit().putString(KEY_TOKEN, token).apply()
+        if (account.addPushToken(token, appVersion(context), deviceId(context)) in 200..299) prefs(context).edit().putString(KEY_TOKEN, token).apply()
     }
+
+    /** The same after a reinstall (ANDROID_ID is per signing key, user and phone), so the server keeps one entry per phone. */
+    @SuppressLint("HardwareIds") // only sent to the signed-in server, to replace this phone's older entry
+    fun deviceId(context: Context): String = Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID).orEmpty()
 
     /** "1.1 (2)": the version name and code, as the back office shows them. */
     fun appVersion(context: Context): String {

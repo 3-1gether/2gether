@@ -871,6 +871,8 @@ async fn back_office() {
     for bad in ["x".repeat(33).as_str(), "1.3\n(4)", "\u{202e}4.1"] {
         assert_eq!(push(bad).await.0, StatusCode::BAD_REQUEST, "{bad:?}");
     }
+    // A leftover of Android 1.0 (no version), from before a reinstall: dropped once a newer app registers.
+    api("POST", "push", &a, json!({"token": "alice-old-phone"})).await;
     let before = (now().unix_timestamp_nanos() / 1_000_000) as u64;
     assert_eq!(push("1.3 (4)").await.0, StatusCode::NO_CONTENT);
     assert_eq!(push("1.4 (5)").await.0, StatusCode::NO_CONTENT);
@@ -878,6 +880,15 @@ async fn back_office() {
     let registered = devices[0]["registered"].as_u64().unwrap();
     assert!(registered >= before, "{devices}");
     assert_eq!(devices, json!([{"platform": "android", "version": "1.4 (5)", "registered": registered}]));
+    // Reinstalled: a new token from the same device replaces its entry.
+    let on = |token: &str, device: &str| {
+        api("POST", "push", &a, json!({"token": token, "platform": "android", "version": "1.8 (9)", "device": device}))
+    };
+    assert_eq!(on("alice-phone", "a1b2c3").await.0, StatusCode::NO_CONTENT);
+    assert_eq!(on("alice-reinstalled", "a1b2c3").await.0, StatusCode::NO_CONTENT);
+    assert_eq!(on("alice-other", "a1/b2").await.0, StatusCode::BAD_REQUEST);
+    let devices = row(&api("GET", "admin/accounts", &a, Value::Null).await.1, "alice").unwrap()["devices"].clone();
+    assert_eq!((devices.as_array().unwrap().len(), &devices[0]["version"]), (1, &json!("1.8 (9)")), "{devices}");
     // An app from before versions: none.
     api("POST", "push", &a, json!({"token": "abcd", "platform": "ios"})).await;
     let devices = row(&api("GET", "admin/accounts", &a, Value::Null).await.1, "alice").unwrap()["devices"].clone();

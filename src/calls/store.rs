@@ -64,6 +64,9 @@ pub struct PushToken {
     /// The app's version as it reports it, e.g. "1.3 (4)"; empty if it didn't.
     #[serde(default)]
     pub version: String,
+    /// The device's ID, the same after a reinstall; empty from apps before 1.8.
+    #[serde(default)]
+    pub device: String,
     /// When the app last registered it (it does on every start), in ms since the epoch; 0 if unknown.
     #[serde(default)]
     pub registered: u64,
