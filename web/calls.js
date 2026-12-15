@@ -421,7 +421,10 @@ $('photo-input').onchange = async () => {
     if(!file)
         return;
     try {
-        let r = await api('PUT', 'avatar', await squarePhoto(file));
+        let photo = await choosePhoto(file);
+        if(!photo)
+            return;
+        let r = await api('PUT', 'avatar', photo);
         setMyProfile(myName, r.avatar);
         toast(t('Your photo was changed.'));
     } catch(err) {

@@ -384,7 +384,15 @@ try {
       const x = c.getContext('2d'); x.fillStyle = '#e91e63'; x.fillRect(0, 0, 300, 300); return c.toDataURL('image/jpeg').split(',')[1]; })()`);
     const photo = join(profile, 'photo.jpg');
     writeFileSync(photo, Buffer.from(jpeg, 'base64'));
+    // A square to crop first: cancelled, nothing changes; then used.
+    const crop = `!!document.querySelector('.crop-dialog')?.open`;
     await boss.files('#account-photo-input', [photo]);
+    await boss.waitFor(crop, 'crop dialog');
+    await boss.click('.crop-dialog button[value=cancel]');
+    await boss.waitFor(`!${crop} && !document.querySelector('#account-avatar img') && !${visible('#account-photo-remove')}`, 'cancelled: no photo');
+    await boss.files('#account-photo-input', [photo]);
+    await boss.waitFor(crop, 'crop dialog again');
+    await boss.click('.crop-dialog button[value=ok]');
     await boss.waitFor(`${text('#toast')} === 'Photo changed' && ${visible('#account-photo-remove')} && !!document.querySelector('#account-avatar img')`, 'photo changed');
     await p.waitFor(`!!document.querySelector('#me-avatar img')`, 'pat has it');
     await boss.click('#account-photo-remove');

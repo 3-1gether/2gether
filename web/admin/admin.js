@@ -449,10 +449,12 @@ $('account-photo-input').onchange = () => act(async () => {
         return;
     let photo;
     try {
-        photo = await squarePhoto(file);
+        photo = await choosePhoto(file);
     } catch(e) {
         throw new Error(t("Couldn't read that picture."));
     }
+    if(!photo)
+        return;
     await api('PUT', `admin/avatars/${user()}`, photo);
     toast(t('Photo changed'));
 });

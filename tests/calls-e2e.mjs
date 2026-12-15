@@ -919,9 +919,21 @@ try {
     await alice.waitFor(visible('#name-dialog') + ` && ${visible('#photo-choose')} && document.getElementById('photo-remove').hidden`, 'profile dialog, nothing to remove');
     const { result } = await alice.page.call('Runtime.evaluate', { expression: `document.getElementById('photo-input')` });
     await alice.page.call('DOM.setFileInputFiles', { files: [file], objectId: result.objectId });
+    // The middle square first; dragging its corner up-left by 40 px (a real mouse) makes it smaller.
+    await alice.waitFor(`!!document.querySelector('.crop-dialog')?.open && document.querySelector('.crop-box').offsetWidth > 0`, 'crop dialog');
+    const scale = await alice.ev(`document.querySelector('.crop-stage img').clientWidth / 300`);
+    const [hx, hy] = JSON.parse(await alice.ev(`(() => { const r = document.querySelector('.crop-handle').getBoundingClientRect(); return JSON.stringify([r.x + r.width / 2, r.y + r.height / 2]); })()`));
+    const mouse = (type, x, y) => alice.page.call('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 });
+    await mouse('mousePressed', hx, hy);
+    await mouse('mouseMoved', hx - 20, hy - 20);
+    await mouse('mouseMoved', hx - 40, hy - 40);
+    await mouse('mouseReleased', hx - 40, hy - 40);
+    await alice.shot('photo-crop');
+    await alice.click('.crop-dialog button[value=ok]');
     await alice.waitFor(img('#settings-avatar') + ` && ${img('#me-avatar')} && ${img('#profile-avatar')} && ${toast('photo was changed')} && ${visible('#photo-remove')}`, 'photo set, in the dialog and on the settings button');
     const size = await alice.ev(`document.querySelector('#settings-avatar img').naturalWidth + 'x' + document.querySelector('#settings-avatar img').naturalHeight`);
-    if (size !== '200x200') throw new Error(`photo is ${size}`); // the middle square, not enlarged
+    const side = Math.round(200 - 40 / scale);
+    if (size !== `${side}x${side}`) throw new Error(`photo is ${size}, not ${side}x${side}`); // the square chosen, not enlarged
     await alice.shot('photo-settings');
     await alice.click('#name-cancel');
     await alice.click('#settings-back');
