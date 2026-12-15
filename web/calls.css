@@ -158,19 +158,19 @@ label.settings-row, .settings-row label { cursor: pointer; color: var(--text); f
 .call { position: fixed; inset: 0; z-index: 20; background: radial-gradient(900px 600px at 50% 10%, #1a2140 0%, transparent 70%), #05060a; overflow: hidden; }
 #remote-video { position: absolute; inset: 0; width: 100%; height: 100%; object-fit: cover; background: #000; }
 .call:not(.remote-video) #remote-video { opacity: 0; pointer-events: none; }
-#local-video {
+#local-video, .tile.float {
   position: absolute; z-index: 2;
   top: calc(env(safe-area-inset-top) + 68px); inset-inline-end: 16px; /* top right (under the top buttons), top left in Persian */
   width: min(28vw, 150px); aspect-ratio: 3 / 4; object-fit: cover;
   border-radius: 14px; background: #111; box-shadow: 0 10px 30px -8px rgb(0 0 0 / .7);
 }
 #local-video.mirror { transform: scaleX(-1); }
-#local-video { touch-action: none; cursor: grab; transition: translate .2s ease-out, bottom .2s; }
-#local-video[data-corner^="b"] { top: auto; bottom: calc(env(safe-area-inset-bottom) + 140px); }
-.call.remote-video.bare #local-video[data-corner^="b"] { bottom: calc(env(safe-area-inset-bottom) + 16px); }
+#local-video, .tile.float { touch-action: none; cursor: grab; transition: translate .2s ease-out, bottom .2s; }
+:is(#local-video, .tile.float)[data-corner^="b"] { top: auto; bottom: calc(env(safe-area-inset-bottom) + 140px); }
+.call:is(.remote-video, .group).bare :is(#local-video, .tile.float)[data-corner^="b"] { bottom: calc(env(safe-area-inset-bottom) + 16px); }
 /* Where it was dragged (data-corner is on the screen, not in reading order). */
-#local-video[data-corner$="l"] { right: auto; left: 16px; }
-#local-video[data-corner$="r"] { left: auto; right: 16px; }
+:is(#local-video, .tile.float)[data-corner$="l"] { right: auto; left: 16px; }
+:is(#local-video, .tile.float)[data-corner$="r"] { left: auto; right: 16px; }
 /* Keep the name clear of a self view dragged to the top corner where the name starts. */
 :root:not([dir=rtl]) .call.remote-video:has(#local-video[data-corner="tl"]) .call-info,
 :root[dir=rtl] .call.remote-video:has(#local-video[data-corner="tr"]) .call-info { padding-inline: calc(min(28vw, 150px) + 28px) 20px; text-align: end; }
@@ -190,7 +190,7 @@ label.settings-row, .settings-row label { cursor: pointer; color: var(--text); f
 .call-info .call-details p { font-size: 13px; font-variant-numeric: tabular-nums; }
 .call-details bdi { white-space: nowrap; }
 /* Picture-in-picture (the Android app sets html.pip): only the others' video or picture. */
-.pip .call-controls, .pip .call-info > :not(#call-avatar), .pip #local-video, .pip .tile-name, .pip .toast { display: none !important; }
+.pip .call-controls, .pip .call-info > :not(#call-avatar), .pip #local-video, .pip .tile.float, .pip .tile-name, .pip .toast { display: none !important; }
 .pip .call-info { top: 50%; transform: translateY(-50%); padding: 0; }
 .pip #call-avatar { width: 38vmin; height: 38vmin; font-size: 16vmin; }
 .call.remote-video .call-info, .call.preview .call-info {
@@ -286,6 +286,8 @@ label.settings-row, .settings-row label { cursor: pointer; color: var(--text); f
 .tile.screen { order: -1; grid-column: 1 / -1; }
 .tile.screen video { object-fit: contain; background: #000; }
 .call.has-screen .tile:not(.screen) .tile-avatar { width: auto; height: min(64px, 70%); font-size: 26px; }
+/* The screen needs the room: no self view; the one other person's camera floats where it was. */
+.call.has-screen #local-video, .tile.float .tile-name { display: none; }
 
 /* Call waiting: someone else calls. */
 .waiting {

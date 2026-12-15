@@ -1801,6 +1801,7 @@ function renderStage() {
             let pic = el('span', 'avatar tile-avatar');
             pic.setAttribute('aria-hidden', 'true');
             tile.append(video, pic, el('span', 'tile-name'));
+            draggable(tile, () => tile.classList.contains('float')); // a screen's tile draws instead: drawOn
             grid.append(tile);
         }
         let label = shown(m.name, m.username), pic = tile.querySelector('.tile-avatar');
@@ -1848,6 +1849,9 @@ function renderStage() {
     // A shared screen as large as it gets; the people in a row under it.
     let screens = grid.querySelectorAll('.tile.screen').length;
     $('call').classList.toggle('has-screen', screens > 0);
+    // One other person: the screen takes it all, their camera small in the corner instead of the self view.
+    for(let tile of grid.children)
+        tile.classList.toggle('float', screens > 0 && n - screens === 1 && !tile.classList.contains('screen'));
     grid.style.setProperty('--others', Math.max(1, n - screens));
     grid.style.setProperty('--cols', n <= 2 ? 1 : 2);
     grid.style.setProperty('--cols-wide', n <= 1 ? 1 : n <= 4 ? 2 : 3);
@@ -2077,11 +2081,12 @@ $('add-person').onclick = () => {
     $('add-person-dialog').showModal();
 };
 
-// The self view can be dragged; it settles in the nearest corner.
-{
-    let v = $('local-video'), start = null;
+// The self view (and the other's camera over a shared screen) can be dragged; it settles in the nearest corner.
+function draggable(v, can) {
+    let start = null;
+    v.onclick = e => can() && e.stopPropagation(); // not a tap on the call (that hides the buttons)
     v.onpointerdown = e => {
-        if($('call').classList.contains('preview'))
+        if(!can())
             return;
         start = {x: e.clientX, y: e.clientY};
         v.setPointerCapture(e.pointerId);
@@ -2107,6 +2112,7 @@ $('add-person').onclick = () => {
         v.style.translate = '';
     };
 }
+draggable($('local-video'), () => !$('call').classList.contains('preview'));
 
 $('mute').onclick = () => {
     let t = localStream && localStream.getAudioTracks()[0];

@@ -443,6 +443,31 @@ try {
     await mediaFlows(bob, ['video']);
   });
 
+  await step("a shared screen in a video call: big, the sharer's camera small instead of the self view", async () => {
+    const call = (cls) => `document.getElementById('call').classList.contains('${cls}')`;
+    const mouse = (type, [x, y]) => bob.page.call('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 });
+    // Alice shares her screen: on bob's phone it takes the stage, her camera small where his self view was.
+    await alice.ev(`(() => { const c = document.createElement('canvas'), x = c.getContext('2d'); [c.width, c.height] = [640, 360];
+      window.fakeScreen = setInterval(() => { x.fillStyle = '#2b5797'; x.fillRect(0, 0, 640, 360); x.fillStyle = '#fff'; x.font = 'bold 44px sans-serif'; x.fillText('Holiday photos ' + new Date().getSeconds(), 32, 190); }, 100);
+      shareScreen(current, c.captureStream(10)); return true; })()`);
+    const floating = (corner) => `(() => { const s = document.querySelector('#grid .tile.screen'), f = document.querySelector('#grid .tile.float');
+      if (!s || !f || document.querySelectorAll('#grid .tile').length !== 2 || ${visible('#local-video')} || ${call('bare')}) return false;
+      const a = s.getBoundingClientRect(), b = f.getBoundingClientRect(), h = document.getElementById('hangup').getBoundingClientRect();
+      const at = ${JSON.stringify(corner)} === 'tr' ? b.top < 100 && b.left > innerWidth / 2 : f.dataset.corner === 'bl' && Math.abs(b.left - 16) < 1 && b.bottom < h.top;
+      return at && a.height > innerHeight / 2 && b.width < innerWidth * .4 && s.querySelector('video').videoWidth === 640 && f.querySelector('video').videoWidth > 0 && !f.classList.contains('no-video')
+        && !${visible('#grid .tile.float .tile-name')} && getComputedStyle(f).translate === 'none'; })()`;
+    await bob.waitFor(floating('tr'), "alice's screen fills bob's phone, her camera small in the corner, no self view", 20000);
+    await bob.shot('screen-share-video-phone');
+    // Her camera can be moved off what she shows, like the self view (and the drag doesn't hide the buttons).
+    const fromF = await bob.ev(`(() => { const r = document.querySelector('#grid .tile.float').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+    await mouse('mousePressed', fromF);
+    for (const p of [[200, 400], [80, 560], [60, 600]]) await mouse('mouseMoved', p);
+    await mouse('mouseReleased', [60, 600]);
+    await bob.waitFor(floating('bl'), 'her camera in the bottom left corner');
+    await alice.ev(`stopScreenShare(); clearInterval(fakeScreen); true`);
+    await bob.waitFor(`!${call('has-screen')} && !${call('group')} && ${call('remote-video')} && ${visible('#local-video')}`, 'her camera full screen again, the self view back');
+  });
+
   await step('end: both sides leave, history says completed', async () => {
     await alice.click('#hangup');
     await alice.waitFor(idle, 'alice idle');
