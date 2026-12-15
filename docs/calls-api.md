@@ -178,14 +178,18 @@ the call on screen (`open`). `ringer` is, from the least to the most likely to b
 `blocked` (2gether's notifications or its ringing channel are off: nothing shows or rings),
 `silent`, `vibrate`, `sound` (with `volume`, the ring volume in percent), `open` and `loud`;
 `dnd` is Do Not Disturb. Of several devices the server keeps, and sends the caller as
-`ringer`, the most audible so far.
+`ringer`, the most audible so far. The web app shows the caller the ring volume with `sound`
+("Ringing on Bob's phone (volume 60%)"), as "Ringing quietly" under 30 %.
 
 On silent, on vibrate, quiet (under 30 %) or with Do Not Disturb, the web app offers the caller
-**Ring louder** (`POST calls/<id>/louder`), for someone in the callee's contacts: the server
-sends the callee's Android devices the `incoming` push again with `"loud": "1"`, and the app
-rings on the alarm stream (its "loud" notification channel) at full alarm volume, which plays
-on silent and vibrate and through Do Not Disturb unless that silences alarms too; the alarm
-volume goes back when the ringing stops. It then reports `loud`.
+**Ring louder** (`POST calls/<id>/louder`), for someone in the callee's contacts; once asked,
+the button makes way for "Asked Bob's phone to ring louder" until the phone reports `loud`. The
+server sends the callee's Android devices the `incoming` push again with `"loud": "1"`, and the
+app plays the phone's ringtone itself on the alarm stream at full alarm volume, which plays on
+silent and vibrate and through Do Not Disturb unless that silences alarms too; its notification
+moves to a silent "ringing-louder" channel (1.6+; before, the channel's own alarm sound, which
+some phones kept quiet on silent). The alarm volume goes back when the ringing stops. It then
+reports `loud`.
 
 ### Seeing and drawing on a shared screen
 

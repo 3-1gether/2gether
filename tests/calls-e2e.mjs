@@ -742,18 +742,28 @@ try {
     await alice.ev(`${contactButton(DAVE, 'call-video')}.click(); true`, true);
     await alice.waitFor(`!!current && !!current.id && current.state === 'ringing'`, 'alice calls dave');
     const id = await alice.ev('current.id');
+    const alerts = text('#call-alerts');
+    // A real tap reaches it (the text around it lets taps through to the video).
+    const tappable = (sel) => `(() => { const e = document.querySelector(${JSON.stringify(sel)}), r = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); })()`;
     // Dave's phone (the app) says it's on silent, with Do Not Disturb.
     if ((await asDave('POST', `calls/${id}/ringer`, { ringer: 'silent', volume: 0, dnd: true })).status !== 204) throw new Error('ringer report');
-    const alerts = text('#call-alerts');
-    await alice.waitFor(`${alerts}.includes(${JSON.stringify(`${DAVE}'s phone is on silent`)}) && ${alerts}.includes('Do Not Disturb') && ${visible('#ring-louder')} && !${visible('#toast')}`, "alice sees dave's phone is silent");
+    await alice.waitFor(`${alerts}.includes(${JSON.stringify(`${DAVE}'s phone is on silent`)}) && ${alerts}.includes('Do Not Disturb') && ${visible('#ring-louder')} && ${tappable('#ring-louder')} && !${visible('#toast')}`, "alice sees dave's phone is silent; a tap reaches the button");
     await alice.shot('ring-status-phone');
     await alice.click('#ring-louder');
     await alice.waitFor(`${toast(`Only people in ${DAVE}'s contacts can do that`)} && ${visible('#ring-louder')}`, "alice isn't in dave's contacts");
     await asDave('PUT', `contacts/${encodeURIComponent(ALICE)}`);
     await alice.click('#ring-louder');
-    await alice.waitFor(`${toast(`Asked ${DAVE}'s phone to ring louder`)} && !${visible('#ring-louder')}`, 'asked for louder');
+    // The button makes way for a message, until the phone says it rings loudly.
+    const asked = `${alerts}.includes(${JSON.stringify(`Asked ${DAVE}'s phone to ring louder`)})`;
+    await alice.waitFor(`${asked} && !${visible('#ring-louder')}`, 'asked for louder');
+    await alice.shot('ring-asked-phone');
+    // Reports only get more audible: with its ring volume, at 20% maybe not heard.
+    await asDave('POST', `calls/${id}/ringer`, { ringer: 'sound', volume: 20, dnd: false });
+    await alice.waitFor(`${alerts}.includes(${JSON.stringify(`Ringing quietly on ${DAVE}'s phone (volume 20%)`)}) && ${asked}`, 'ringing quietly');
+    await asDave('POST', `calls/${id}/ringer`, { ringer: 'sound', volume: 60, dnd: false });
+    await alice.waitFor(`${alerts}.includes(${JSON.stringify(`Ringing on ${DAVE}'s phone (volume 60%)`)})`, 'ringing at 60%');
     await asDave('POST', `calls/${id}/ringer`, { ringer: 'loud', volume: 100, dnd: true });
-    await alice.waitFor(`${alerts}.includes(${JSON.stringify(`Ringing loudly on ${DAVE}'s phone`)})`, 'ringing loudly');
+    await alice.waitFor(`${alerts}.includes(${JSON.stringify(`Ringing loudly on ${DAVE}'s phone`)}) && !${asked}`, 'ringing loudly');
     await alice.shot('ring-louder-phone');
     await alice.click('#hangup');
     await alice.waitFor(idle, 'alice idle');

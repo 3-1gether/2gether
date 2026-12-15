@@ -2732,7 +2732,9 @@ function renderAlerts() {
         let says = {
             loud: ['bell-ring', "Ringing loudly on {name}'s phone"],
             open: ['bell-ring', '{name} has 2gether open'],
-            sound: quiet ? ['bell', "Ringing quietly on {name}'s phone ({n}%)"] : ['bell-ring', "Ringing on {name}'s phone"],
+            // With its ring volume: ringing, but maybe too quietly to be heard.
+            sound: quiet ? ['bell', "Ringing quietly on {name}'s phone (volume {n}%)"] :
+                ['bell-ring', r.volume != null ? "Ringing on {name}'s phone (volume {n}%)" : "Ringing on {name}'s phone"],
             vibrate: ['vibrate', "{name}'s phone is on vibrate"],
             silent: ['bell-off', "{name}'s phone is on silent"],
             blocked: ['bell-off', "{name}'s phone can't ring: 2gether's notifications are off"],
@@ -2741,6 +2743,9 @@ function renderAlerts() {
             lines.push([says[0], t(says[1], {name, n: digits(r.volume || 0)}), ['loud', 'open'].includes(r.ringer) || (r.ringer === 'sound' && !quiet)]);
         if(r.dnd && r.ringer !== 'blocked')
             lines.push(['moon', t("{name}'s phone is on Do Not Disturb", {name})]);
+        // In the button's place until the phone says it rings loudly.
+        if(c.askedLouder && r.ringer !== 'loud')
+            lines.push(['bell-ring', t("Asked {name}'s phone to ring louder", {name}), true]);
     }
     // Louder rings through silent, vibrate and Do Not Disturb, but not with notifications off.
     $('ring-louder').hidden = !r || c.askedLouder || r.ringer === 'blocked' || r.ringer === 'loud' || r.ringer === 'open' ||
@@ -2777,7 +2782,6 @@ $('ring-louder').onclick = async () => {
     renderAlerts();
     try {
         await api('POST', `calls/${c.id}/louder`);
-        toast(t("Asked {name}'s phone to ring louder", {name}));
     } catch(err) {
         c.askedLouder = false;
         renderAlerts();

@@ -13,9 +13,12 @@ import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.AudioAttributes
 import android.media.AudioManager
+import android.media.Ringtone
 import android.media.RingtoneManager
 import android.net.Uri
 import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
@@ -177,11 +180,16 @@ object Ringer {
     const val EXTRA_SERVER = "server"
     const val EXTRA_DEADLINE = "deadline"
     private const val CHANNEL = "ringing"
-    /** The caller asked for it louder: a ring on the alarm stream, which plays on silent and vibrate too. */
-    private const val LOUD_CHANNEL = "ringing-loud"
+    /** The caller asked for it louder: the ringtone on the alarm stream, which plays on silent and
+     *  vibrate too, played by [louden]. The channel is silent: some phones kept its own alarm sound
+     *  quiet on silent (1.4 and 1.5's "ringing-loud"). */
+    private const val LOUD_CHANNEL = "ringing-louder"
+    private const val OLD_LOUD_CHANNEL = "ringing-loud"
     private const val KEY_ALARM_VOLUME = "ringer.alarm-volume"
     private const val NOTIFICATION_ID = 2
     private const val RING_MS = 45_000L
+    /** The louder ring playing, and its call. */
+    @Volatile private var loud: Pair<String, Ringtone>? = null
 
     /** Rings for [call] (again, louder, if it's [Incoming.loud]); what the caller is told
      *  ([ringerReport]), or null for a call already ringing. */
@@ -196,15 +204,11 @@ object Ringer {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return report(true)
-        for ((id, name, usage) in listOf(
-            Triple(CHANNEL, R.string.ringing_channel, AudioAttributes.USAGE_NOTIFICATION_RINGTONE),
-            Triple(LOUD_CHANNEL, R.string.loud_ringing_channel, AudioAttributes.USAGE_ALARM),
-        )) manager.createNotificationChannel(
+        manager.deleteNotificationChannel(OLD_LOUD_CHANNEL)
+        for ((id, name) in listOf(CHANNEL to R.string.ringing_channel, LOUD_CHANNEL to R.string.loud_ringing_channel)) manager.createNotificationChannel(
             NotificationChannel(id, context.getString(name), NotificationManager.IMPORTANCE_HIGH).apply {
-                setSound(
-                    RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE),
-                    AudioAttributes.Builder().setUsage(usage).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build(),
-                )
+                if (id == CHANNEL) setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE), attributes(AudioAttributes.USAGE_NOTIFICATION_RINGTONE))
+                else setSound(null, null)
                 enableVibration(true)
                 vibrationPattern = longArrayOf(0, 1000, 1000)
                 lockscreenVisibility = Notification.VISIBILITY_PUBLIC
@@ -214,7 +218,7 @@ object Ringer {
         if (!manager.areNotificationsEnabled() || manager.getNotificationChannel(channel)?.importance == NotificationManager.IMPORTANCE_NONE) {
             return report(true)
         }
-        if (call.loud) louden(context, audio)
+        if (call.loud) louden(context, audio, call.id)
         val code = call.id.hashCode()
         val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         val screen = PendingIntent.getActivity(
@@ -253,16 +257,39 @@ object Ringer {
         return report(false)
     }
 
-    /** The alarm volume to the full, as it was kept until the ringing stops. */
-    private fun louden(context: Context, audio: AudioManager) {
+    private fun attributes(usage: Int) =
+        AudioAttributes.Builder().setUsage(usage).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
+
+    /** The ringtone on the alarm stream at full volume (the volume as it was is kept until the
+     *  ringing stops), for [RING_MS] at most.
+     *  shortcut: played by this process without a foreground service, so it stops if Android ends
+     *  the process meanwhile; move it into one if phones turn out to cut it short. */
+    private fun louden(context: Context, audio: AudioManager, id: String) {
         val prefs = context.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE)
         if (!prefs.contains(KEY_ALARM_VOLUME)) prefs.edit().putInt(KEY_ALARM_VOLUME, audio.getStreamVolume(AudioManager.STREAM_ALARM)).apply()
         runCatching { audio.setStreamVolume(AudioManager.STREAM_ALARM, audio.getStreamMaxVolume(AudioManager.STREAM_ALARM), 0) }
+        synchronized(this) {
+            if (loud?.first == id) return // asked again
+            loud?.second?.stop()
+            // Android falls back to a built-in ringtone when the phone's own can't be played.
+            val ring = RingtoneManager.getRingtone(context, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)) ?: return
+            ring.audioAttributes = attributes(AudioAttributes.USAGE_ALARM)
+            ring.isLooping = true
+            ring.play()
+            loud = id to ring
+        }
+        Handler(Looper.getMainLooper()).postDelayed({ if (loud?.first == id) stop(context, id) }, RING_MS)
     }
 
     /** Stops ringing for [id] and closes its incoming-call screen. */
     fun stop(context: Context, id: String) {
         context.getSystemService(NotificationManager::class.java).cancel(id, NOTIFICATION_ID)
+        synchronized(this) {
+            if (loud?.first == id) {
+                loud?.second?.stop()
+                loud = null
+            }
+        }
         context.sendBroadcast(Intent(ACTION_STOP).setPackage(context.packageName).putExtra(EXTRA_ID, id))
         val prefs = context.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE)
         val volume = prefs.getInt(KEY_ALARM_VOLUME, -1)
