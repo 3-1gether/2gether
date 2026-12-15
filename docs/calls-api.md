@@ -376,7 +376,21 @@ message to the app (`webkit.messageHandlers.twogether`) and returns at once, so 
 - `TwogetherNative.onScreen()` (Android, 1.6+): whether the app is on screen. While it isn't,
   the page doesn't ring for an incoming call (it would at the media volume, even on silent): the
   phone rings, from the push. When the app comes to the front during the ringing, it stops that
-  and calls the page's `appShown()`, which rings and reports `open`.
+  and calls the page's `appShown()`, which rings again as below.
+- `TwogetherNative.ring(id)` and `stopRinging()` (Android, 1.8+): the page shows an incoming call
+  and the app rings for it, as the push does from the background (the ringtone at the ring volume,
+  silent on silent, vibrating unless silent, nothing on Do Not Disturb), without a notification;
+  `ring` returns the ringer report (see Ring status), which the page posts. A Ring louder push
+  while the page shows the call makes the app ring louder there. Without it (browsers, older
+  apps) the page plays its own tone, at the media volume, and reports `open` if the page is seen.
+- Volume keys (Android, 1.8+): in a call, the call's volume. Android sets the call volume in call
+  mode, which the WebView turns on with the microphone, but the WebView plays a call as media when
+  the microphone wasn't open as its sound started, and switches to media after a microphone or
+  camera change ([crbug.com/40275979](https://issues.chromium.org/issues/40275979)); so the app
+  sets the media volume while media plays and the call volume otherwise. In picture-in-picture
+  and over the lock screen Android handles the keys (the call volume). On the calls page outside
+  a call they set the ring volume; while it rings louder, the first press stops that ring (also on
+  the incoming-call screen), since Android would set the media volume.
 - `TwogetherNative.watchBattery()` (iOS only; WebKit has no `navigator.getBattery`): during the
   call the app calls the page's `nativeBattery({level, charging})` now and on every change.
 

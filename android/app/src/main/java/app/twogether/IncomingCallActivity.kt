@@ -8,6 +8,7 @@ import android.content.IntentFilter
 import android.os.Bundle
 import android.os.SystemClock
 import android.view.Gravity
+import android.view.KeyEvent
 import android.view.View
 import android.widget.Button
 import android.widget.ImageView
@@ -62,6 +63,10 @@ class IncomingCallActivity : ComponentActivity() {
         val left = intent.getLongExtra(Ringer.EXTRA_DEADLINE, 0) - SystemClock.elapsedRealtime()
         window.decorView.postDelayed({ finish() }, left.coerceAtLeast(0))
     }
+
+    /** A volume key stops the louder ring (Ring louder); otherwise Android sets the ring volume. */
+    override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean =
+        (isVolumeKey(keyCode) && Ringer.silenceLoud(this)) || super.onKeyDown(keyCode, event)
 
     override fun onDestroy() {
         unregisterReceiver(ended)

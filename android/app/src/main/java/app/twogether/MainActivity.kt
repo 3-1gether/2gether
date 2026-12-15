@@ -320,6 +320,9 @@ class MainActivity : ComponentActivity() {
     /** Group pages and calls keep the screen on and the call alive in the background. */
     private fun onPageChanged(url: String?) {
         pageUrl = url
+        // On the calls page the keys set how loud calls ring; elsewhere, Android's default (media).
+        val server = prefs.getString(KEY_SERVER, null)
+        volumeControlStream = if (server != null && isCallsPage(url, server)) AudioManager.STREAM_RING else AudioManager.USE_DEFAULT_STREAM_TYPE
         if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) showing(url)
         val path = Uri.parse(url ?: "").path ?: ""
         if (path.startsWith("/group/") || inCall) {
@@ -347,9 +350,12 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * During a call the volume keys set the media volume: the WebView plays the call as media.
-     * Android would set the call volume instead (the phone is in call mode, which the WebView
-     * turns on for echo cancelling), which doesn't change how loud the call is.
+     * During a call the volume keys set the volume the call is heard at. In call mode (the WebView
+     * turns it on with the microphone) Android always sets the call volume, but the WebView plays
+     * the call as media when the microphone wasn't open as its sound started, and switches it to
+     * media after a microphone or camera change (crbug.com/40275979, 394710088, 40866811); only
+     * [AudioManager.isMusicActive] counts players that are playing. While it rings louder, a key
+     * stops that ring. Otherwise [volumeControlStream] decides.
      */
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         val direction = when (keyCode) {
@@ -357,8 +363,10 @@ class MainActivity : ComponentActivity() {
             KeyEvent.KEYCODE_VOLUME_DOWN -> AudioManager.ADJUST_LOWER
             else -> return super.onKeyDown(keyCode, event)
         }
+        if (Ringer.silenceLoud(this)) return true
         if (!inCall) return super.onKeyDown(keyCode, event)
-        audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, AudioManager.FLAG_SHOW_UI)
+        val stream = if (audio.isMusicActive) AudioManager.STREAM_MUSIC else AudioManager.STREAM_VOICE_CALL
+        audio.adjustStreamVolume(stream, direction, AudioManager.FLAG_SHOW_UI)
         return true
     }
 
@@ -702,6 +710,15 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun callState(state: String, video: Boolean) {
             if (fromServer()) runOnUiThread { setInCall(state == "incall", video) }
+        }
+
+        /** Rings for a call the page shows (Ringer.ringHere); what the caller is told, as JSON. */
+        @JavascriptInterface
+        fun ring(id: String): String = if (fromServer()) Ringer.ringHere(this@MainActivity, id, false) else ""
+
+        @JavascriptInterface
+        fun stopRinging() {
+            if (fromServer()) Ringer.stopHere(this@MainActivity)
         }
 
         /** The call's audio routes, answered with the page's nativeAudio(). */

@@ -127,6 +127,9 @@ async function tab(name, { bridge = false } = {}) {
         callState: (s, video) => bridgeCalls.push(['callState', s, video]),
         setTheme: (t) => bridgeCalls.push(['setTheme', t]),
         signedOut: () => bridgeCalls.push(['signedOut']),
+        // The app rings at the phone's ring volume and says how (1.8+).
+        ring: (id) => { bridgeCalls.push(['ring', id]); return JSON.stringify({ ringer: 'sound', volume: 70, dnd: false }); },
+        stopRinging: () => bridgeCalls.push(['stopRinging']),
       };`,
     });
   const ev = async (expression, userGesture = false) => {
@@ -374,9 +377,13 @@ try {
     if (a11y.role !== 'alertdialog' || !a11y.live.includes(ALICE) || a11y.focus !== 'accept-video') throw new Error(`incoming a11y: ${JSON.stringify(a11y)}`);
     await bob.shot('incoming-phone');
     videoCallId = await alice.ev('current.id');
+    // In the app the phone rings, not the page (which would at the media volume); the caller hears how.
+    if (!(await bob.ev(`bridgeCalls.map((c) => c.join(':'))`)).includes(`ring:${videoCallId}`) || await bob.ev('!!toneTimer')) throw new Error('the page rang, not the app');
+    await alice.waitFor(`${text('#call-alerts')}.includes(${JSON.stringify(`Ringing on ${BOB}'s phone (volume 70%)`)})`, "alice sees how bob's phone rings");
     await bob.click('#accept-video');
     await alice.waitFor(inCall, 'alice in call');
     await bob.waitFor(inCall, 'bob in call');
+    if (!(await bob.ev(`bridgeCalls.map((c) => c[0])`)).includes('stopRinging')) throw new Error("the app's ringing wasn't stopped");
     // The tone player is off during the call: on a phone it would take the volume keys.
     await alice.waitFor(`audioCtx.state === 'suspended'`, 'tone player suspended');
     const ra = await mediaFlows(alice, ['audio', 'video']);

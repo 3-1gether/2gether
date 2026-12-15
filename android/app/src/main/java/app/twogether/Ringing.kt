@@ -21,6 +21,9 @@ import android.os.Build
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.os.VibrationEffect
+import android.os.Vibrator
+import android.os.VibratorManager
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
@@ -128,8 +131,12 @@ class CallMessagingService : FirebaseMessagingService() {
             is Incoming -> {
                 val account = Push.account(this) ?: return
                 if (!sameOrigin(push.server, account.server)) return
-                if (isCallsPage(MainActivity.resumedUrl, account.server)) return // the page rings itself
                 if (MainActivity.callActive) return // the call's page shows it: call waiting
+                if (isCallsPage(MainActivity.resumedUrl, account.server)) {
+                    // The page shows the call and the app rings for it (Ringer.ringHere): louder, if asked.
+                    if (push.loud) account.ringer(push.id, Ringer.ringHere(this, push.id, true))
+                    return
+                }
                 val report = Ringer.ring(this, push, account.server, Avatars.get(this, account, push.from, push.avatar)) ?: return
                 account.ringer(push.id, report) // the caller sees whether it's heard
             }
@@ -196,11 +203,14 @@ object Ringer {
     private const val RING_MS = 45_000L
     /** The louder ring playing, and its call. */
     @Volatile private var loud: Pair<String, Ringtone>? = null
+    /** The call the open app rings for ([ringHere]), and its ringtone (null: Do Not Disturb). */
+    @Volatile private var here: Pair<String, Ringtone?>? = null
 
     /** Rings for [call] (again, louder, if it's [Incoming.loud]); what the caller is told
      *  ([ringerReport]), or null for a call already ringing. */
     fun ring(context: Context, call: Incoming, server: String, picture: File? = null): String? {
         if (!call.loud && isRinging(context, call.id)) return null // FCM may deliver twice
+        if (here?.first == call.id) stopHere(context) // the app went to the background: the notification rings
         val manager = context.getSystemService(NotificationManager::class.java)
         val audio = context.getSystemService(AudioManager::class.java)
         val report = { blocked: Boolean ->
@@ -263,6 +273,65 @@ object Ringer {
         return report(false)
     }
 
+    /**
+     * Rings for [id] while the open app's page shows the call: the phone's ringtone at the ring
+     * volume and vibration, as the notification rings in the background (not the page's tone, at the
+     * media volume, which plays on silent). [loud]: Ring louder, as [louden]. What the caller is told.
+     */
+    @Synchronized
+    fun ringHere(screen: Context, id: String, loud: Boolean): String {
+        val context = screen.applicationContext // the ringing may outlive the screen
+        val manager = context.getSystemService(NotificationManager::class.java)
+        val audio = context.getSystemService(AudioManager::class.java)
+        if (here?.first != id) {
+            stopHere(context)
+            // Do Not Disturb would hold the notification's sound back too.
+            val ring = if (manager.currentInterruptionFilter > NotificationManager.INTERRUPTION_FILTER_ALL) null
+            else RingtoneManager.getRingtone(context, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE))?.apply {
+                audioAttributes = attributes(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
+                isLooping = true
+                play()
+            }
+            if (ring != null && audio.ringerMode != AudioManager.RINGER_MODE_SILENT) {
+                vibrator(context).vibrate(VibrationEffect.createWaveform(longArrayOf(0, 1000, 1000), 0))
+            }
+            here = id to ring
+            Handler(Looper.getMainLooper()).postDelayed({ if (here?.first == id) stopHere(context) }, RING_MS)
+        }
+        if (loud) {
+            here?.second?.stop()
+            louden(context, audio, id)
+        }
+        val stream = if (loud) AudioManager.STREAM_ALARM else AudioManager.STREAM_RING
+        return ringerReport(false, loud, audio.ringerMode, audio.getStreamVolume(stream), audio.getStreamMaxVolume(stream), manager.currentInterruptionFilter)
+    }
+
+    /** Stops [ringHere]'s ringing, louder too. */
+    @Synchronized
+    fun stopHere(context: Context) {
+        val (id, ring) = here ?: return
+        here = null
+        ring?.stop()
+        vibrator(context).cancel()
+        if (loud?.first == id) stop(context, id)
+    }
+
+    /**
+     * A volume key while it rings louder: the louder ring stops, as phones silence a ringing call
+     * (Android would set the media volume: it leaves the alarm stream out). True if it was ringing.
+     */
+    fun silenceLoud(context: Context): Boolean {
+        val ring = synchronized(this) { loud?.also { loud = null } } ?: return false
+        ring.second.stop()
+        if (here?.first == ring.first) vibrator(context).cancel()
+        restoreAlarmVolume(context)
+        return true
+    }
+
+    private fun vibrator(context: Context): Vibrator =
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) context.getSystemService(VibratorManager::class.java).defaultVibrator
+        else @Suppress("DEPRECATION") context.getSystemService(Vibrator::class.java)
+
     private fun attributes(usage: Int) =
         AudioAttributes.Builder().setUsage(usage).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
 
@@ -297,6 +366,10 @@ object Ringer {
             }
         }
         context.sendBroadcast(Intent(ACTION_STOP).setPackage(context.packageName).putExtra(EXTRA_ID, id))
+        restoreAlarmVolume(context)
+    }
+
+    private fun restoreAlarmVolume(context: Context) {
         val prefs = context.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE)
         val volume = prefs.getInt(KEY_ALARM_VOLUME, -1)
         if (volume >= 0) {

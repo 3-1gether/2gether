@@ -1195,6 +1195,7 @@ function tone(kind) {
 }
 
 function stopTone() {
+    native('stopRinging');
     clearInterval(toneTimer);
     toneTimer = null;
     if(toneGain) {
@@ -1278,20 +1279,37 @@ function showIncoming(call) {
     $('accept-voice').setAttribute('aria-label', t(call.video ? 'Accept as a voice call' : 'Accept'));
     $('accept-voice-label').textContent = t(call.video ? 'Voice' : 'Accept');
     $('incoming').hidden = false;
-    // The caller sees it's ringing in front of us (the Android app says how it rings otherwise).
-    let here = !appHidden();
-    if(here && document.visibilityState === 'visible')
-        api('POST', `calls/${call.id}/ringer`, {ringer: 'open'}).catch(() => {});
     document.title = t('{name} is calling…', {name: label});
     announce(t(call.video ? 'Incoming video call from {name}' : 'Incoming voice call from {name}', {name: label}));
-    if(here)
-        tone('ring');
+    if(!appHidden())
+        ringHere(call.id, document.visibilityState === 'visible');
     (call.video ? $('accept-video') : $('accept-voice')).focus();
     incomingNotification = notify(t('{name} is calling', {name: label}), t(call.video ? 'Video call' : 'Voice call'), call.id);
 }
 
-/** In the Android app while it's in the background: the phone rings instead (on silent, it doesn't;
- *  Ring louder), as the page would ring at the media volume. */
+/**
+ * Rings for a call shown here. The Android app (1.8+) rings the phone at its ring volume, as it does
+ * from the background, and says how for the caller (Ring louder); elsewhere the page plays its tone,
+ * at the media volume, and the caller learns it rings on an open page (if it's seen).
+ */
+function ringHere(id, seen) {
+    let report = null;
+    try {
+        let n = window.TwogetherNative;
+        if(n && typeof n.ring === 'function')
+            report = JSON.parse(n.ring(id));
+    } catch(e) {
+        report = null;
+    }
+    if(!report) {
+        tone('ring');
+        report = seen ? {ringer: 'open'} : null;
+    }
+    if(report)
+        api('POST', `calls/${id}/ringer`, report).catch(() => {});
+}
+
+/** In the Android app while it's in the background: the phone rings instead, from the push. */
 function appHidden() {
     let n = window.TwogetherNative;
     try {
@@ -1305,8 +1323,7 @@ function appHidden() {
 function appShown() {
     if(!shownIncoming || current)
         return;
-    tone('ring');
-    api('POST', `calls/${shownIncoming}/ringer`, {ringer: 'open'}).catch(() => {});
+    ringHere(shownIncoming, true);
 }
 
 function dismissIncoming(id) {

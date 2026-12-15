@@ -1,6 +1,7 @@
 package app.twogether
 
 import android.annotation.SuppressLint
+import android.view.KeyEvent
 import org.json.JSONObject
 import java.io.IOException
 import java.net.HttpURLConnection
@@ -97,6 +98,9 @@ fun isCallsPage(url: String?, server: String): Boolean {
     val path = URI(url!!.trim()).path ?: ""
     return path == "/calls" || path.startsWith("/calls/")
 }
+
+fun isVolumeKey(keyCode: Int) =
+    keyCode == KeyEvent.KEYCODE_VOLUME_UP || keyCode == KeyEvent.KEYCODE_VOLUME_DOWN || keyCode == KeyEvent.KEYCODE_VOLUME_MUTE
 
 fun acceptUrl(server: String, id: String) = "${server.trimEnd('/')}/calls/#accept=$id"
 
