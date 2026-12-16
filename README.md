@@ -44,7 +44,8 @@ server needs its own push credentials, set up once:
 
 - **Android** (Firebase Cloud Messaging, free): in the
   [Firebase console](https://console.firebase.google.com/), create a project and add an Android
-  app with package `app.twogether`.
+  app with package `app.twogether` (the server's APK); for the Google Play app, add a second
+  one with package `you.me.twogether` and download the file again (it then has both).
   1. Download its `google-services.json` into the data directory, as `data/google-services.json`.
      It holds only public IDs: the server gives them to the app (`GET config`), which sets up
      Firebase with them, so the same APK rings for every server, each through its own project.

@@ -35,7 +35,8 @@ feature; nothing here changes Galène's protocol, files or API, so Galène clien
   Restore: stop the server, unpack one next to where the two directories are
   (`tar -xzf 2gether-<date>.tar.gz -C <their parent>`), start it. Re-read on change.
 - **The Firebase app** is `data/google-services.json` (a fixed name, not a setting): the file
-  the Firebase console gives for the Android app `app.twogether` in the same project as the
+  the Firebase console gives for the Android apps `app.twogether` (the server's APK) and
+  `you.me.twogether` (the Google Play app; either or both) in the same project as the
   `fcm` key. Its public IDs go to the apps in `GET config`; the Android app has no Firebase
   project of its own and sets up Firebase with them, so its tokens are for this server's
   project. Absent → the app can't set up Firebase (calls ring only in open apps). Re-read on
@@ -83,7 +84,7 @@ Failed logins are delayed 200 ms, as Galène does for passwords.
 
 | Method and path | Body → response |
 |---|---|
-| `GET config` (no auth) | → `{"registration": bool, "push": bool, "firebase"?: {"projectId", "senderId", "appId", "apiKey"}}`; `firebase`: the Firebase app's public IDs from `data/google-services.json` (`project_info.project_id`, `project_info.project_number`, and the client whose `package_name` is `app.twogether`: `mobilesdk_app_id`, `api_key[0].current_key`), absent without that file or that client |
+| `GET config` (no auth) | → `{"registration": bool, "push": bool, "firebase"?: {"projectId", "senderId", "appId", "apiKey", "apps": {<package>: {"appId", "apiKey"}}}}`; `firebase`: the Firebase app's public IDs from `data/google-services.json` (`project_info.project_id`, `project_info.project_number`, and for each client whose `package_name` is `app.twogether` or `you.me.twogether`: `mobilesdk_app_id`, `api_key[0].current_key`); the app (1.9+) takes its own package's from `apps`, older ones the top-level `appId` and `apiKey` (`app.twogether`'s, else `you.me.twogether`'s); absent without that file or either client |
 | `POST register` (no auth) | `{"username", "password"}` → 201 `{"session", "username"}`. Usernames: 1–64 chars, no `/`, `\` or control characters, not starting with `.`; password ≥ 8 chars, ≤ 72 bytes (bcrypt). |
 | `POST sign-in` (no auth) | `{"username", "code"}` → `{"session", "username", "name", "avatar"}`: the holder of a sign-in link's code (`POST admin/sign-ins/<username>`) is signed in without the password, which stays, as do the account's other sessions. The code then stops working. 410 if the code is wrong, expired or used, or the account has no password. |
 | `POST claim` (no auth) | `{"username", "code", "password"}` → `{"session", "username", "name", "avatar"}`: the holder of an invite code chooses the password of an account that has none, and is signed in. The code then stops working. 410 if the code is wrong, expired or used, or the account has a password; 400 for a bad password (the code still works). |
@@ -306,8 +307,9 @@ server's APK (Android app updates) by the page, which the app downloads like any
 
 `/invite/<username>` is the link to send: chat apps make https links tappable (not
 `twogether://` ones). It redirects (302) an Android browser to
-`intent://<host>/calls/?u=<username>#Intent;scheme=twogether;package=app.twogether;S.browser_fallback_url=<the web page>;end`,
-which opens the app, or the web page if it isn't installed; anything else, including in-app
+`intent://<host>/calls/?u=<username>#Intent;scheme=twogether;S.browser_fallback_url=<the web page>;end`,
+which opens the app (no package: the server's APK and the Play app have different ones), or the
+web page if neither is installed; anything else, including in-app
 web views and plain-http servers, goes to `/calls/#u=<username>`. The page also takes `?u=`.
 
 An account made without a password (the back office makes them that way) can't

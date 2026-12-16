@@ -12,7 +12,7 @@ val upload = Properties().apply {
 
 android {
     namespace = "app.twogether"
-    compileSdk = 35
+    compileSdk = 36
     // Matches Arch's AUR android-sdk-build-tools; AGP would otherwise try to download its default.
     buildToolsVersion = "37.0.0"
 
@@ -20,10 +20,10 @@ android {
         applicationId = "app.twogether"
         // 29: X509 access for certificate pinning and typed foreground services.
         minSdk = 29
-        targetSdk = 35
+        targetSdk = 36
         // Raise both for every APK put on the server: phones update to a higher versionCode.
-        versionCode = 9
-        versionName = "1.8"
+        versionCode = 10
+        versionName = "1.9"
         // Updates from the server (Updater); the Play build gets them from Play instead.
         buildConfigField("boolean", "SELF_UPDATE", "true")
     }
@@ -58,6 +58,12 @@ android {
     kotlinOptions {
         jvmTarget = "17"
     }
+}
+
+androidComponents {
+    // Play has its own app ID: app.twogether looks like the domain twogether.app, which isn't ours.
+    // The server's APK keeps app.twogether, so the phones that have it keep updating.
+    onVariants(selector().withBuildType("play")) { it.applicationId.set("you.me.twogether") }
 }
 
 dependencies {

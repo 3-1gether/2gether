@@ -1045,7 +1045,7 @@ async fn invite_links() {
     assert_eq!(go("/invite/bob", desktop).await.1, "https://calls.example:8443/calls/#u=bob");
     assert_eq!(go("/invite/bob", in_app).await.1, "https://calls.example:8443/calls/#u=bob", "a web view can't open apps");
     let fallback = "https%3A%2F%2Fcalls.example%3A8443%2Fcalls%2F%23u%3Dbob";
-    let want = format!("intent://calls.example:8443/calls/?u=bob#Intent;scheme=twogether;package=app.twogether;S.browser_fallback_url={fallback};end");
+    let want = format!("intent://calls.example:8443/calls/?u=bob#Intent;scheme=twogether;S.browser_fallback_url={fallback};end");
     assert_eq!(go("/invite/bob", phone).await, (StatusCode::FOUND, want));
     // Whatever a username holds can't break out of its place in the URL.
     let (_, odd) = go("/invite/a%3Bb%23c%20d", phone).await;
@@ -1205,20 +1205,32 @@ async fn push_messages() {
     push::ENDPOINTS.write().unwrap().fcm = base.clone();
     assert_eq!(api("GET", "config", "", Value::Null).await.1, json!({"registration": false, "push": true}));
     // The Firebase app's public IDs, from the console's google-services.json, for the app to set up Firebase.
-    let services = |package: &str| json!({
-        "project_info": {"project_number": "123456789012", "project_id": "test-project", "storage_bucket": "test-project.appspot.com"},
-        "client": [
-            {"client_info": {"mobilesdk_app_id": "1:123456789012:android:other", "android_client_info": {"package_name": "com.example.other"}},
-             "api_key": [{"current_key": "AIza-other"}]},
-            {"client_info": {"mobilesdk_app_id": "1:123456789012:android:abc", "android_client_info": {"package_name": package}},
-             "api_key": [{"current_key": "AIza-test"}]},
-        ],
-        "configuration_version": "1",
-    }).to_string();
-    std::fs::write(env.data.path().join("google-services.json"), services("app.twogether")).unwrap();
+    let services = |packages: &[&str]| {
+        let mut client = vec![json!({"client_info": {"mobilesdk_app_id": "1:123456789012:android:other", "android_client_info": {"package_name": "com.example.other"}},
+            "api_key": [{"current_key": "AIza-other"}]})];
+        for p in packages {
+            let tag = if *p == "you.me.twogether" { "play" } else { "abc" };
+            client.push(json!({"client_info": {"mobilesdk_app_id": format!("1:123456789012:android:{tag}"), "android_client_info": {"package_name": p}},
+                "api_key": [{"current_key": format!("AIza-{tag}")}]}));
+        }
+        json!({
+            "project_info": {"project_number": "123456789012", "project_id": "test-project", "storage_bucket": "test-project.appspot.com"},
+            "client": client,
+            "configuration_version": "1",
+        }).to_string()
+    };
+    let (apk, play) = (json!({"appId": "1:123456789012:android:abc", "apiKey": "AIza-abc"}), json!({"appId": "1:123456789012:android:play", "apiKey": "AIza-play"}));
+    std::fs::write(env.data.path().join("google-services.json"), services(&["app.twogether"])).unwrap();
     assert_eq!(api("GET", "config", "", Value::Null).await.1["firebase"],
-        json!({"projectId": "test-project", "senderId": "123456789012", "appId": "1:123456789012:android:abc", "apiKey": "AIza-test"}));
-    std::fs::write(env.data.path().join("google-services.json"), services("com.example.third")).unwrap();
+        json!({"projectId": "test-project", "senderId": "123456789012", "appId": apk["appId"], "apiKey": apk["apiKey"], "apps": {"app.twogether": apk}}));
+    // The Play app (you.me.twogether) beside the APK: apps before 1.9 keep the APK's at the top.
+    std::fs::write(env.data.path().join("google-services.json"), services(&["you.me.twogether", "app.twogether"])).unwrap();
+    assert_eq!(api("GET", "config", "", Value::Null).await.1["firebase"],
+        json!({"projectId": "test-project", "senderId": "123456789012", "appId": apk["appId"], "apiKey": apk["apiKey"],
+            "apps": {"app.twogether": apk, "you.me.twogether": play}}));
+    std::fs::write(env.data.path().join("google-services.json"), services(&["you.me.twogether"])).unwrap();
+    assert_eq!(api("GET", "config", "", Value::Null).await.1["firebase"]["appId"], play["appId"]);
+    std::fs::write(env.data.path().join("google-services.json"), services(&["com.example.third"])).unwrap();
     assert_eq!(api("GET", "config", "", Value::Null).await.1, json!({"registration": false, "push": true}));
 
     let (a, b, b_phone) = (login("alice", "alice-pw").await, login("bob", "bob-pw-1").await, login("bob", "bob-pw-1").await);

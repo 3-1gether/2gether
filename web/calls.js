@@ -724,7 +724,10 @@ function handleEvent(ev) {
         gotIncoming(ev.call);
         break;
     case 'ringer':
-        if(current && current.id === ev.id && current.dir === 'out') {
+        // The callee's phone reports at once: this can beat the reply to POST calls.
+        if(current && current.dir === 'out' && !current.id)
+            current.earlyRinger = ev;
+        else if(current && current.id === ev.id && current.dir === 'out') {
             current.ringer = ev.ringer;
             renderAlerts();
         }
@@ -1635,6 +1638,10 @@ async function startCall(peer, video, who = {}) {
         return;
     }
     Object.assign(c, {id: r.id, group: r.group, token: r.token});
+    if(c.earlyRinger && c.earlyRinger.id === r.id) {
+        c.ringer = c.earlyRinger.ringer;
+        renderAlerts();
+    }
     setStatus(t('Ringing…'));
     tone('ringback');
     refreshHistory();

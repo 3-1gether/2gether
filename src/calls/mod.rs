@@ -863,9 +863,10 @@ pub async fn invite(headers: HeaderMap, UrlPath(user): UrlPath<String>, Query(q)
     let ua = headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok()).unwrap_or_default();
     let target = match base.strip_prefix("https://") {
         // The app opens twogether://x as https://x, so only for an https server.  The fragment
-        // can't go in an intent: URL, hence ?u=.
+        // can't go in an intent: URL, hence ?u=.  No package: the APK and the Play app have
+        // different ones, and either opens it.
         Some(rest) if ua.contains("Android") && !ua.contains("; wv)") => format!(
-            "intent://{rest}/calls/?u={u}#Intent;scheme=twogether;package=app.twogether;S.browser_fallback_url={};end",
+            "intent://{rest}/calls/?u={u}#Intent;scheme=twogether;S.browser_fallback_url={};end",
             url_encode(&page)
         ),
         _ => page,

@@ -411,12 +411,14 @@ class MainActivity : ComponentActivity() {
         val origin = Uri.parse(pageUrl ?: return MeetingService.stopProjection(this)).let { "${it.scheme}://${it.encodedAuthority}" }
         val ports = web.createWebMessageChannel()
         val port = ports[0]
+        screen = runCatching {
+            ScreenShare(
+                this, projection,
+                send = { frame -> runOnUiThread { if (screenPort === port) port.postMessage(WebMessage(frame)) } },
+                ended = { runOnUiThread { screenEnded(port) } },
+            )
+        }.getOrNull() ?: return MeetingService.stopProjection(this)
         screenPort = port
-        screen = ScreenShare(
-            this, projection,
-            send = { frame -> runOnUiThread { if (screenPort === port) port.postMessage(WebMessage(frame)) } },
-            ended = { runOnUiThread { screenEnded(port) } },
-        )
         web.postWebMessage(WebMessage("twogether-screen", arrayOf(ports[1])), Uri.parse(origin))
     }
 

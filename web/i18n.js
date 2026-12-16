@@ -64,6 +64,7 @@ const FA = {
     'Dark': 'تیره',
     'Language': 'زبان',
     'Sign out': 'خروج از حساب',
+    'Privacy policy': 'حریم خصوصی',
     'Decline': 'رد کردن',
     'Accept as a voice call': 'پاسخ به‌صورت تماس صوتی',
     'Voice': 'صوتی',

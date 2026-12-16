@@ -82,7 +82,10 @@ A server offers its APK to the phones that use it: `data/app/android.apk` with
 `./gradlew bundlePlay` builds `app/build/outputs/bundle/play/app-play.aab` for Play Console:
 the same app without its self-update (Play updates it instead; Play doesn't allow an app to
 update itself), so without the `REQUEST_INSTALL_PACKAGES` permission and the update download's
-file provider (`app/src/play/AndroidManifest.xml`). It's signed with your upload key, set in
+file provider (`app/src/play/AndroidManifest.xml`), and with its own app ID, `you.me.twogether`
+(`app.twogether` reads as the domain twogether.app, which isn't ours). For it to ring, add an
+Android app with that package to the server's Firebase project and put the new
+`google-services.json` (with both apps) on the server. It's signed with your upload key, set in
 `keystore.properties` next to this README (git-ignored):
 
 ```properties
@@ -97,7 +100,7 @@ PKCS12 -alias upload -keyalg RSA -keysize 4096 -validity 10000`, and back up the
 password. Play signs the app with its own key (Play App Signing) and accepts uploads signed with
 this one; if it's lost, Play support can register a new one.
 
-An app installed from Play and one installed from a server's APK are signed with different keys,
-so a phone moving to Play uninstalls the APK first. Play asks for a privacy policy: each server
-has one at `/privacy.html`.
+The Play app and a server's APK are two apps side by side on a phone, each signed in and ringing:
+a phone moving to Play uninstalls the APK. Invite links open either. Play asks for a privacy
+policy, also linked in the app's Settings: each server has one at `/privacy.html`.
 

@@ -61,15 +61,20 @@ object Push {
     fun startFirebase(context: Context) {
         val ids = prefs(context).getString(KEY_FIREBASE, null) ?: return
         if (available(context)) return
-        runCatching { FirebaseApp.initializeApp(context, options(JSONObject(ids))) }
+        runCatching { FirebaseApp.initializeApp(context, options(context, JSONObject(ids))) }
     }
 
-    private fun options(ids: JSONObject) = FirebaseOptions.Builder()
+    private fun options(context: Context, ids: JSONObject) = FirebaseOptions.Builder()
         .setProjectId(ids.getString("projectId"))
         .setGcmSenderId(ids.getString("senderId"))
-        .setApplicationId(ids.getString("appId"))
-        .setApiKey(ids.getString("apiKey"))
+        .setApplicationId(appId(context, ids))
+        .setApiKey(mine(context, ids).getString("apiKey"))
         .build()
+
+    /** This package's IDs (the APK and the Play app have their own); servers before 1.9 only give the APK's. */
+    private fun mine(context: Context, ids: JSONObject): JSONObject = ids.optJSONObject("apps")?.optJSONObject(context.packageName) ?: ids
+
+    private fun appId(context: Context, ids: JSONObject) = mine(context, ids).optString("appId")
 
     /** The signed-in calls account, or null. */
     fun account(context: Context): CallsAccount? {
@@ -93,7 +98,7 @@ object Push {
             val ids = prefs(app).getString(KEY_FIREBASE, null) ?: return@thread
             // shortcut: another server's project only takes over at the next start (Firebase is set
             // up once per process); restart the process here if switching servers must ring at once.
-            if (!available(app) || FirebaseApp.getInstance().options.applicationId != JSONObject(ids).optString("appId")) return@thread
+            if (!available(app) || FirebaseApp.getInstance().options.applicationId != appId(app, JSONObject(ids))) return@thread
             ready()
             FirebaseMessaging.getInstance().token.addOnSuccessListener { token -> thread { sendToken(app, token) } }
         }

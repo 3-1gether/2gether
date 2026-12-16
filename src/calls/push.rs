@@ -79,23 +79,38 @@ fn with_key<T>(f: impl FnOnce(&mut Key) -> T) -> Result<T, String> {
     Ok(f(key.as_mut().expect("set above")))
 }
 
-/// The Firebase app's public IDs for the Android app (package `app.twogether`), from the
-/// `google-services.json` the Firebase console gives for it, in the data directory. The app sets
-/// up Firebase with them, so one published app rings through each server's own project.
+/// The Android app's packages: the server's APK, and the Play app (app.twogether looks like the
+/// domain twogether.app, which isn't ours).
+const PACKAGES: [&str; 2] = ["app.twogether", "you.me.twogether"];
+
+/// The Firebase app's public IDs for each Android package registered in the project, from the
+/// `google-services.json` the Firebase console gives, in the data directory. The app sets up
+/// Firebase with its own, so one published app rings through each server's own project.
 pub fn app_ids() -> Option<Value> {
     let file = super::data_dir().join("google-services.json");
     let data = std::fs::read(&file).ok()?;
     let ids = serde_json::from_slice::<Value>(&data).ok().and_then(|v| {
-        let app = v["client"].as_array()?.iter().find(|c| c["client_info"]["android_client_info"]["package_name"] == "app.twogether")?;
+        let mut apps = serde_json::Map::new();
+        for c in v["client"].as_array()? {
+            let package = c["client_info"]["android_client_info"]["package_name"].as_str().unwrap_or_default();
+            if let (true, Some(id), Some(key)) =
+                (PACKAGES.contains(&package), c["client_info"]["mobilesdk_app_id"].as_str(), c["api_key"][0]["current_key"].as_str())
+            {
+                apps.insert(package.into(), json!({"appId": id, "apiKey": key}));
+            }
+        }
+        // Apps before 1.9 read the top-level IDs: the APK's, else the Play app's.
+        let first = PACKAGES.iter().find_map(|p| apps.get(*p))?.clone();
         Some(json!({
             "projectId": v["project_info"]["project_id"].as_str()?,
             "senderId": v["project_info"]["project_number"].as_str()?,
-            "appId": app["client_info"]["mobilesdk_app_id"].as_str()?,
-            "apiKey": app["api_key"][0]["current_key"].as_str()?,
+            "appId": first["appId"],
+            "apiKey": first["apiKey"],
+            "apps": apps,
         }))
     });
     if ids.is_none() {
-        log::info!("{}: no Android app app.twogether in it", file.display());
+        log::info!("{}: no Android app {} in it", file.display(), PACKAGES.join(" or "));
     }
     ids
 }

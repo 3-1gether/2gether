@@ -63,9 +63,16 @@ class ScreenShare(
         projection.registerCallback(object : MediaProjection.Callback() {
             override fun onStop() = stop()
         }, handler)
+        // Nullable since the API 36 SDK: then clean up, without onStop's ended(), and let the caller know.
         display = projection.createVirtualDisplay(
             "2gether-screen", w, h, dpi, DisplayManager.VIRTUAL_DISPLAY_FLAG_AUTO_MIRROR, reader.surface, null, handler,
-        )
+        ) ?: run {
+            stopped = true
+            projection.stop()
+            reader.close()
+            thread.quitSafely()
+            throw IllegalStateException("Android made no virtual display")
+        }
         displays.registerDisplayListener(turned, handler)
     }
 

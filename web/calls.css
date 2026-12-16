@@ -29,7 +29,8 @@ button.link { color: var(--accent); font-weight: 600; padding: 0; text-decoratio
 .settings-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
 .settings-row { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 56px; padding: 10px 16px; text-align: start; color: var(--text); }
 .settings-row + .settings-row { border-top: 1px solid var(--border); }
-button.settings-row:hover { background: var(--surface-2); }
+button.settings-row:hover, a.settings-row:hover { background: var(--surface-2); }
+a.settings-row { text-decoration: none; }
 .settings-row > svg { color: var(--muted); }
 .settings-row .chevron { margin-inline-start: auto; width: 16px; height: 16px; }
 .settings-row.danger, .settings-row.danger > svg { color: var(--danger-text); }
@@ -213,8 +214,9 @@ label.settings-row, .settings-row label { cursor: pointer; color: var(--text); f
 @keyframes breathe { 50% { box-shadow: 0 0 0 12px rgb(255 255 255 / .08), 0 0 0 26px rgb(255 255 255 / .03), 0 20px 80px -6px hsl(var(--h) 65% 55% / .85); } }
 @media (prefers-reduced-motion: reduce) { .call.peer-camera-off #call-avatar { animation: none; } }
 .camera-off { display: none; }
-.call.peer-camera-off .camera-off { display: inline-flex; align-items: center; gap: 6px; margin-top: 10px; padding: 4px 12px; border-radius: 99px; background: rgb(255 255 255 / .12); font-size: 14px; }
-.camera-off svg { width: 15px; height: 15px; }
+/* Beside the timer, never over video (there is none): a light chip shows on the dark background. */
+.call.peer-camera-off .camera-off { display: inline-flex; align-items: center; gap: 8px; margin-top: 10px; padding: 6px 14px; border-radius: 99px; background: rgb(255 255 255 / .14); color: #fff; font-size: 16px; }
+.camera-off svg { flex: none; width: 20px; height: 20px; }
 .call-info, .call-controls, .call-top { transition: opacity .2s, visibility .2s; }
 .call.remote-video.bare .call-info, .call.remote-video.bare .call-controls, .call.remote-video.bare .call-top { opacity: 0; visibility: hidden; }
 
@@ -299,13 +301,17 @@ label.settings-row, .settings-row label { cursor: pointer; color: var(--text); f
 .pip .waiting { display: none; }
 .call:not(.remote-video):not(.group):has(#waiting:not([hidden])) .call-info { top: calc(16vh + 64px); }
 
-/* Weak connection, low battery, on either side. */
-.call-alerts { display: flex; flex-wrap: wrap; gap: 6px; justify-content: center; margin-top: 8px !important; }
-.call.remote-video .call-alerts { justify-content: flex-start; }
+/* Weak connection, low battery, how the phone rings: one per line, solid and white, so they read over any video. */
+.call-alerts { display: flex; flex-direction: column; align-items: center; gap: 8px; margin-top: 12px !important; }
+.call.remote-video .call-alerts { align-items: flex-start; }
 .call-alerts[hidden] { display: none; }
-.call-alerts .alert { display: inline-flex; align-items: center; gap: 6px; padding: 3px 10px; border-radius: 99px; background: rgb(255 170 40 / .22); color: #ffd79a; font-size: 13px; text-shadow: none; }
-.call-alerts svg { width: 15px; height: 15px; }
-.call-alerts .alert.good { background: rgb(255 255 255 / .16); color: #fff; }
+.call-alerts .alert {
+  display: inline-flex; align-items: center; gap: 10px; max-width: 100%; padding: 8px 14px; border-radius: 14px;
+  background: rgb(14 16 24 / .82); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
+  color: #fff; font-size: 16px; font-weight: 500; line-height: 1.3; text-align: start; text-shadow: none;
+}
+.call-alerts svg { flex: none; width: 20px; height: 20px; color: #ffb020; }
+.call-alerts .alert.good svg { color: #4ade80; }
 .ring-louder { display: inline-flex; align-items: center; gap: 10px; min-height: 52px; margin-top: 14px; padding: 12px 26px; border: 2px solid rgb(255 255 255 / .55); border-radius: 99px; background: #ffb020; color: #1d1300; font: inherit; font-size: 17px; font-weight: 700; cursor: pointer; text-shadow: none; box-shadow: 0 6px 18px rgb(0 0 0 / .45); pointer-events: auto; transition: transform .1s, filter .1s; }
 .ring-louder:hover { filter: brightness(1.08); }
 .ring-louder:active { transform: scale(.96); }
