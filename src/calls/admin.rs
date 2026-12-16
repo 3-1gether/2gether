@@ -156,6 +156,45 @@ pub(super) async fn invite(headers: HeaderMap, UrlPath(user): UrlPath<String>, b
     Ok(invite_reply(StatusCode::OK, &i))
 }
 
+#[derive(Deserialize)]
+struct NewPassword {
+    password: String,
+}
+
+/// Sets an account's password. Its phones stay signed in (a reset, `POST admin/invites` with
+/// `reset`, signs them out); a pending invite or sign-in link stops working: with a password, an
+/// invite's code would sign in like a sign-in link.
+pub(super) async fn set_password(headers: HeaderMap, UrlPath(user): UrlPath<String>, body: Bytes) -> AdminResult {
+    let by = check(&headers).await?;
+    let p: NewPassword = parse(&body).map_err(fail)?;
+    check_password(&p.password).map_err(fail)?;
+    if !config::writable_groups() {
+        return Err(fail(err(StatusCode::FORBIDDEN, "the server's groups are not writable")));
+    }
+    let group = settings().group;
+    let Some(old) = account(&group, &user).map(|a| fingerprint(&a.password)) else {
+        return Err(fail(err(StatusCode::NOT_FOUND, "no such user")));
+    };
+    let pw = hash_password(p.password).await.map_err(fail)?;
+    let (g, u, pp) = (group, user.clone(), pw.clone());
+    blocking(move || config::store().set_user_password(&g, &u, false, pp)).await.map_err(fail)?.map_err(|e| match e {
+        ConfError::NotFound => fail(err(StatusCode::NOT_FOUND, "no such user")),
+        e => fail(internal(e)),
+    })?;
+    let mut st = lock();
+    // Only the sessions that were valid: not those a change elsewhere (galenectl, the file) ended.
+    let new = fingerprint(&pw);
+    for s in st.sessions.values_mut().filter(|s| s.username == user && s.password == old) {
+        s.password = new.clone();
+    }
+    st.save_sessions();
+    if st.invites.remove(&user).is_some() {
+        st.save_invites();
+    }
+    log::info!("Calls: {} set the password of {user}", by.as_deref().unwrap_or("the admin"));
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
 const SIGN_IN_HOURS: i64 = 24;
 
 /// A link that signs an account with a password in once, without it (`POST sign-in`): kept with

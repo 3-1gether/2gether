@@ -430,6 +430,7 @@ function fillAccount(username) {
     $('account-name').textContent = shown(a);
     $('account-status').textContent = (a.name ? a.username + ' · ' : '') + status(a, true);
     $('account-signin').hidden = !a.password;
+    $('account-password').textContent = a.password ? t('Change password') : t('Set password');
     $('account-invite').textContent = a.password ? t('Reset password') : t('Invite link');
     $('account-role').textContent = a.admin ? t('Remove admin role') : t('Make admin');
     $('account-role').hidden = a.admin && a.username === me;
@@ -539,6 +540,30 @@ $('account-invite').onclick = () => act(async () => {
     $('account-dialog').close();
     showLink(a, invite);
 });
+
+// A text field: the admin passes the password on, and no password manager should save it as theirs.
+$('account-password').onclick = () => {
+    let a = current;
+    $('password-title').textContent = a.password ? t('Change password') : t('Set password');
+    $('password-text').textContent = a.password ?
+        t("{name}'s phones stay signed in. A sign-in link made for them stops working.", {name: shown(a)}) :
+        t('{name} can sign in with it. Their invite link stops working.', {name: shown(a)});
+    $('password-input').value = '';
+    $('password-error').textContent = '';
+    $('password-dialog').showModal();
+};
+
+$('password-form').onsubmit = async e => {
+    e.preventDefault();
+    try {
+        await api('PUT', `admin/passwords/${encodeURIComponent(current.username)}`, {password: $('password-input').value});
+        $('password-dialog').close();
+        toast(t('Password saved'));
+        await refresh();
+    } catch(err) {
+        $('password-error').textContent = err.message;
+    }
+};
 
 $('account-rename').onclick = () => {
     $('rename-input').value = current.name;

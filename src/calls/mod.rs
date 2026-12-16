@@ -264,6 +264,7 @@ pub fn router() -> Router {
         .route("/admin/accounts/{username}", delete(admin::delete_account))
         .route("/admin/invites/{username}", post(admin::invite))
         .route("/admin/sign-ins/{username}", post(admin::sign_in_link))
+        .route("/admin/passwords/{username}", put(admin::set_password))
         .route("/admin/names/{username}", put(admin::set_name))
         .route("/admin/roles/{username}", put(admin::set_role))
         .route("/admin/settings/{username}", put(admin::set_settings))

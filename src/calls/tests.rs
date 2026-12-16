@@ -962,6 +962,46 @@ async fn back_office() {
     assert_eq!(api("GET", "admin/calls", &a, Value::Null).await, (StatusCode::OK, json!([])));
 }
 
+#[tokio::test]
+async fn admin_passwords() {
+    let _serial = galene::SERIAL.lock().await;
+    let _env = setup(false);
+    let group = settings().group;
+    let (a, b) = (login("alice", "alice-pw").await, login("bob", "bob-pw-1").await);
+    let etag = config::store().get_user_tag(&group, "alice", false).unwrap();
+    let desc = UserDescription { permissions: galene_config::Permissions::List(vec!["admin".into()]), ..Default::default() };
+    config::store().update_user(&group, "alice", false, &etag, &desc).unwrap();
+    let set = |who: &str, user: &str, pw: &str| {
+        let (path, who, body) = (format!("admin/passwords/{user}"), who.to_owned(), json!({"password": pw}));
+        async move { api("PUT", &path, &who, body).await }
+    };
+
+    // Only administrators, for accounts that exist, with a password the app would take.
+    assert_eq!(set(&b, "bob", "new-bob-pw").await.0, StatusCode::FORBIDDEN);
+    assert_eq!(set(&a, "nobody", "new-bob-pw").await.0, StatusCode::NOT_FOUND);
+    assert_eq!(set(&a, "bob", "short").await.0, StatusCode::BAD_REQUEST);
+    assert_eq!(set(&a, "bob", &"x".repeat(73)).await.0, StatusCode::BAD_REQUEST);
+
+    // Bob's phone stays signed in; only the new password signs in.
+    let stale = login("bob", "bob-pw-1").await;
+    config::store().set_user_password(&group, "bob", false, Password::bcrypt("changed-in-the-file", 4).unwrap()).unwrap();
+    let b = login("bob", "changed-in-the-file").await;
+    assert_eq!(set(&a, "bob", "new-bob-pw").await.0, StatusCode::NO_CONTENT);
+    assert_eq!(api("GET", "me", &b, Value::Null).await.0, StatusCode::OK, "still signed in");
+    assert_eq!(api("GET", "me", &stale, Value::Null).await.0, StatusCode::UNAUTHORIZED, "ended by the change in the file");
+    assert_eq!(api("POST", "login", "", json!({"username": "bob", "password": "changed-in-the-file"})).await.0, StatusCode::UNAUTHORIZED);
+    login("bob", "new-bob-pw").await;
+
+    // An invited account: its password set here, its invite gone (it would sign in like a sign-in link).
+    let (_, inv) = api("POST", "admin/accounts", &a, json!({"username": "dave"})).await;
+    assert_eq!(set(&a, "dave", "dave-password").await.0, StatusCode::NO_CONTENT);
+    let dave = api("GET", "admin/accounts", &a, Value::Null).await.1.as_array().unwrap().iter().find(|r| r["username"] == "dave").cloned().unwrap();
+    assert_eq!((&dave["password"], &dave["invite"]), (&json!(true), &Value::Null));
+    assert_eq!(api("POST", "sign-in", "", json!({"username": "dave", "code": inv["code"]})).await.0, StatusCode::GONE);
+    assert_eq!(api("POST", "claim", "", json!({"username": "dave", "code": inv["code"], "password": "other-pw-1"})).await.0, StatusCode::GONE);
+    login("dave", "dave-password").await;
+}
+
 /// The back office sets up someone's phone: their contacts, photo, simple mode and language.
 #[tokio::test]
 async fn setting_up_a_phone() {

@@ -147,6 +147,7 @@
     <h3 class="card-title">Account</h3>
     <div class="settings-card">
       <button id="account-signin" type="button" class="settings-row">Sign-in link</button>
+      <button id="account-password" type="button" class="settings-row" aria-haspopup="dialog"></button>
       <button id="account-invite" type="button" class="settings-row"></button>
       <button id="account-rename" type="button" class="settings-row">Rename</button>
       <button id="account-role" type="button" class="settings-row"></button>
@@ -175,6 +176,19 @@
     <h2 id="rename-title">Rename</h2>
     <div class="field"><label for="rename-input">Name</label><input id="rename-input" maxlength="64" autocomplete="off"></div>
     <p id="rename-error" class="error" role="alert"></p>
+    <div class="dialog-actions">
+      <button type="button" class="btn ghost" data-close>Cancel</button>
+      <button type="submit" class="btn primary">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="password-dialog" class="dialog" aria-labelledby="password-title">
+  <form id="password-form" class="dialog-form" method="dialog">
+    <h2 id="password-title"></h2>
+    <p id="password-text" class="muted"></p>
+    <div class="field"><label for="password-input">New password</label><input id="password-input" minlength="8" required autocomplete="off" autocapitalize="off" spellcheck="false" dir="ltr"></div>
+    <p id="password-error" class="error" role="alert"></p>
     <div class="dialog-actions">
       <button type="button" class="btn ghost" data-close>Cancel</button>
       <button type="submit" class="btn primary">Save</button>

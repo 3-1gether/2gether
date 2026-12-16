@@ -1,6 +1,6 @@
 // Browser end-to-end test for the back office (web/admin/, docs/calls-api.md "Back office"):
 // browser only, administrators only; accounts (add with an invite link, rename, roles, new
-// sign-in link, delete; phones and their app's version), the Android app on offer, the calls
+// sign-in link, set a password, delete; phones and their app's version), the Android app on offer, the calls
 // going on with their quality, and past calls with theirs.  Also: the site has no
 // start page or meeting, admin or stats pages any more.  Headless Chromium over CDP with a
 // fake camera, no npm dependencies (Node >= 22).
@@ -273,6 +273,21 @@ try {
     await n.waitFor(`${visible('#home')} && location.hash === ''`, 'signed in by the link');
     if ((await call('POST', 'sign-in', { username: NEWBIE, code: url.searchParams.get('signin') }, '')).status !== 410) throw new Error('the link worked twice');
     if ((await call('GET', 'me', undefined, `Bearer ${newbieSession}`)).status !== 200) throw new Error('signed out elsewhere');
+  });
+
+  await step('set a password: they sign in with it; their phone stays signed in', async () => {
+    await manage(boss, NEWBIE);
+    if (await boss.ev(text('#account-password')) !== 'Change password') throw new Error('password button');
+    await boss.click('#account-password');
+    await boss.waitFor(`${visible('#password-dialog')} && ${text('#password-title')} === 'Change password' && ${text('#password-text')}.includes('stay signed in')`, 'password dialog');
+    await boss.fill('#password-input', 'a new password');
+    await boss.shot('set-password');
+    await boss.submit('#password-form');
+    await boss.waitFor(`!${visible('#password-dialog')} && ${visible('#account-dialog')}`, 'saved');
+    if ((await call('POST', 'login', { username: NEWBIE, password: 'a new password' }, '')).status !== 200) throw new Error('the new password');
+    if ((await call('POST', 'login', { username: NEWBIE, password: PASSWORD }, '')).status !== 401) throw new Error('the old password still works');
+    if ((await call('GET', 'me', undefined, `Bearer ${newbieSession}`)).status !== 200) throw new Error('signed out');
+    await boss.click('#account-dialog [type=submit]');
   });
 
   await step('rename, roles (never your own), a password reset link that signs them out', async () => {
