@@ -968,6 +968,25 @@ $('add-form').onsubmit = async e => {
 for(let b of document.querySelectorAll('[data-close]'))
     b.onclick = () => b.closest('dialog').close('cancel');
 
+// Which dialog is on top: the one opened last (the crop dialog of photo.js too).
+let dialogOrder = 0;
+const showModal = HTMLDialogElement.prototype.showModal;
+HTMLDialogElement.prototype.showModal = function() {
+    this.dataset.order = ++dialogOrder;
+    return showModal.call(this);
+};
+
+/** Android's back button (MainActivity): closes the dialog on top as its ✕ or Escape does, one a
+ *  press; false when none is open, and the app goes back as before. */
+function closeTopDialog() {
+    let top = [...document.querySelectorAll('dialog[open][data-order]')].sort((a, b) => b.dataset.order - a.dataset.order)[0];
+    if(!top)
+        return false;
+    if(top.dispatchEvent(new Event('cancel', {cancelable: true})))
+        top.close('cancel');
+    return true;
+}
+
 function confirmDialog(title, text, ok, safe = false) {
     let d = $('confirm-dialog');
     $('confirm-title').textContent = title;

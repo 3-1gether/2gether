@@ -993,9 +993,16 @@ try {
     await alice.waitFor(visible('#photo-remove'), 'remove offered');
     await alice.click('#photo-remove');
     await alice.waitFor(`document.getElementById('confirm-dialog').open && ${text('#confirm-title')} === 'Remove your photo?'`, 'asked first');
+    // Android's back button closes the dialog on top only, one a press (MainActivity, closeTopDialog).
+    if (await alice.ev(`closeTopDialog()`) !== true) throw new Error('back closed nothing');
+    await alice.waitFor(`!document.getElementById('confirm-dialog').open && ${visible('#name-dialog')} && !!${img('#settings-avatar')}`, 'back: the question closed, the photo kept, the profile still open');
+    await alice.click('#photo-remove');
+    await alice.waitFor(`document.getElementById('confirm-dialog').open`, 'asked again');
     await alice.click('#confirm-ok');
     await alice.waitFor(`!${img('#settings-avatar')} && !${img('#me-avatar')} && document.getElementById('me-avatar').textContent === document.getElementById('settings-name').textContent[0] && ${toast('photo was removed')} && document.getElementById('photo-remove').hidden`, 'photo removed: the initial on the settings button');
-    await alice.click('#name-dialog .dialog-close');
+    if (await alice.ev(`closeTopDialog()`) !== true) throw new Error('back left the profile open');
+    await alice.waitFor(`!document.getElementById('name-dialog').open`, 'back: the profile closed');
+    if (await alice.ev(`closeTopDialog()`) !== false) throw new Error('back with no dialog open');
     await alice.click('#settings-back');
     await bob.waitFor(`!${contactRow(ALICE)}.querySelector('.avatar img') && ${contactRow(ALICE)}.querySelector('.avatar').textContent === ${JSON.stringify(ALICE[0])}`, 'bob sees the initial again');
   });

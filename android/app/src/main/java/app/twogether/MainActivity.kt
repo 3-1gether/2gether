@@ -158,12 +158,10 @@ class MainActivity : ComponentActivity() {
                 when {
                     setup.visibility == View.VISIBLE -> finish()
                     offline.visibility == View.VISIBLE -> moveTaskToBack(true)
-                    inGroup || inCall -> AlertDialog.Builder(this@MainActivity)
-                        .setMessage(if (inCall) R.string.leave_call else R.string.leave_meeting)
-                        .setPositiveButton(R.string.leave) { _, _ -> leave() }
-                        .setNegativeButton(android.R.string.cancel, null)
-                        .show()
-                    else -> back()
+                    // The page's dialogs first, the top one a press (calls.js closeTopDialog).
+                    else -> web.evaluateJavascript("typeof closeTopDialog === 'function' && closeTopDialog()") {
+                        if (it != "true") pageBack()
+                    }
                 }
             }
         })
@@ -271,6 +269,16 @@ class MainActivity : ComponentActivity() {
         prefs.edit().putString(KEY_SERVER, server).apply()
         fromPicker = true
         load(server + CALLS)
+    }
+
+    /** Back when no dialog of the page is open: leaving a call or meeting asks first. */
+    private fun pageBack() {
+        if (inGroup || inCall) AlertDialog.Builder(this)
+            .setMessage(if (inCall) R.string.leave_call else R.string.leave_meeting)
+            .setPositiveButton(R.string.leave) { _, _ -> leave() }
+            .setNegativeButton(android.R.string.cancel, null)
+            .show()
+        else back()
     }
 
     /** Back through the page history; from the first page, out of the app, as other apps do.
