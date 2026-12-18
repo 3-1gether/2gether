@@ -11,11 +11,12 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
     private static let calls = "calls/"
 
     /// window.TwogetherNative for the calls web app (docs/calls-api.md, app bridge). Messages, so
-    /// every function returns at once.
+    /// every function returns at once; appVersion answers from the script itself.
     private static let bridge = """
-        window.TwogetherNative = Object.freeze(Object.fromEntries(
+        window.TwogetherNative = Object.freeze(Object.assign(Object.fromEntries(
             ['registerPush', 'unregisterPush', 'signedOut', 'callState', 'setLanguage', 'setTheme', 'audioRoutes', 'setAudioRoute', 'watchBattery'].map(fn =>
-                [fn, (...args) => window.webkit.messageHandlers.twogether.postMessage({fn, args})])));
+                [fn, (...args) => window.webkit.messageHandlers.twogether.postMessage({fn, args})])),
+            {appVersion: () => \(String(reflecting: Push.version))}));
         """
 
     private let defaults = UserDefaults.standard

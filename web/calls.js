@@ -466,6 +466,17 @@ $('photo-remove').onclick = async () => {
 
 /* ---------- settings ---------- */
 
+// In the Android or iOS app (1.9.2+): its version, faint at the bottom of Settings.
+try {
+    let v = window.TwogetherNative?.appVersion?.();
+    if(v) {
+        $('app-version').textContent = `2gether ${v}`;
+        $('app-version').hidden = false;
+    }
+} catch(e) {
+    console.warn('TwogetherNative.appVersion:', e);
+}
+
 // A history entry, so that the back button (the phone's too) closes the settings.
 function openSettings() {
     history.pushState({settings: true}, '', '#settings');

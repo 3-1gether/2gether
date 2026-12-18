@@ -696,6 +696,10 @@ class MainActivity : ComponentActivity() {
      * the configured server may use it.
      */
     private inner class CallsBridge {
+        /** "1.9.1 (11)": Settings shows it at the bottom. */
+        @JavascriptInterface
+        fun appVersion(): String = Push.appVersion(this@MainActivity)
+
         @JavascriptInterface
         fun registerPush(server: String, session: String) {
             if (!fromServer(server)) return
