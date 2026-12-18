@@ -68,7 +68,8 @@ pub(super) async fn accounts(headers: HeaderMap) -> AdminResult {
     Ok(reply(StatusCode::OK, json!(list)))
 }
 
-const INVITE_DAYS: i64 = 7;
+/// About three months: family members often get to it late.
+const INVITE_DAYS: i64 = 90;
 
 fn new_invite(st: &mut State, user: &str) -> store::Invite {
     let i = store::Invite { code: random(16), expires: now() + time::Duration::days(INVITE_DAYS) };
@@ -173,7 +174,7 @@ struct InviteOptions {
 }
 
 /// The invite code of an account without a password (its current one, or a new one valid for
-/// 7 days); with `reset`, a new code for an account that has one, whose password goes.
+/// 90 days); with `reset`, a new code for an account that has one, whose password goes.
 pub(super) async fn invite(headers: HeaderMap, UrlPath(user): UrlPath<String>, body: Bytes) -> AdminResult {
     let by = check(&headers).await?;
     let o: InviteOptions = if body.is_empty() { InviteOptions::default() } else { parse(&body).map_err(fail)? };

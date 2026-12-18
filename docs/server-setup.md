@@ -148,7 +148,7 @@ When a new server starts and no administrator has a password yet, it makes the a
 and writes a link to its log:
 
 ```
-Calls: no administrator yet. Within 7 days, open https://calls.example.com/invite/admin?code=… to choose the password of the account admin; the back office is then at https://calls.example.com/admin/
+Calls: no administrator yet. Within 90 days, open https://calls.example.com/invite/admin?code=… to choose the password of the account admin; the back office is then at https://calls.example.com/admin/
 ```
 
 Open the link, choose a password, and you're signed in. The back office is at

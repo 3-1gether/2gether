@@ -631,7 +631,7 @@ async fn invite_codes() {
     let code1 = inv["code"].as_str().unwrap().to_owned();
     assert!(code1.len() >= 20, "{code1}");
     let expires = OffsetDateTime::parse(inv["expires"].as_str().unwrap(), &time::format_description::well_known::Rfc3339).unwrap();
-    assert!(expires > now() + time::Duration::days(6) && expires <= now() + time::Duration::days(7));
+    assert!(expires > now() + time::Duration::days(89) && expires <= now() + time::Duration::days(90));
     assert_eq!(admin("invites/dave").await.1["code"], code1.as_str(), "the same code until used");
     assert_eq!(admin("invites/alice").await.0, StatusCode::CONFLICT, "alice has a password");
     assert_eq!(admin("invites/nobody").await.0, StatusCode::NOT_FOUND);
