@@ -271,14 +271,18 @@ class MainActivity : ComponentActivity() {
         load(server + CALLS)
     }
 
-    /** Back when no dialog of the page is open: leaving a call or meeting asks first. */
+    /** Back when no dialog of the page is open: never out of a call (only its red button hangs up);
+     *  leaving a meeting asks first; otherwise back a page. */
     private fun pageBack() {
-        if (inGroup || inCall) AlertDialog.Builder(this)
-            .setMessage(if (inCall) R.string.leave_call else R.string.leave_meeting)
-            .setPositiveButton(R.string.leave) { _, _ -> leave() }
-            .setNegativeButton(android.R.string.cancel, null)
-            .show()
-        else back()
+        when {
+            inCall -> {}
+            inGroup -> AlertDialog.Builder(this)
+                .setMessage(R.string.leave_meeting)
+                .setPositiveButton(R.string.leave) { _, _ -> leave() }
+                .setNegativeButton(android.R.string.cancel, null)
+                .show()
+            else -> back()
+        }
     }
 
     /** Back through the page history; from the first page, out of the app, as other apps do.
@@ -287,13 +291,9 @@ class MainActivity : ComponentActivity() {
         if (web.canGoBack()) web.goBack() else moveTaskToBack(true)
     }
 
-    /** Leaves the call (the calls page stays) or the meeting. */
+    /** Leaves the meeting. */
     private fun leave() {
-        when {
-            inCall -> web.evaluateJavascript("hangup()", null)
-            web.canGoBack() -> web.goBack()
-            else -> load(prefs.getString(KEY_SERVER, "") + CALLS)
-        }
+        if (web.canGoBack()) web.goBack() else load(prefs.getString(KEY_SERVER, "") + CALLS)
     }
 
     private fun load(url: String) {

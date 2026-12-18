@@ -22,7 +22,6 @@
     <string name="leave_meeting">Leave the meeting?</string>
     <string name="leave">Leave</string>
     <string name="in_call">In a call</string>
-    <string name="leave_call">Leave the call?</string>
     <string name="ringing_channel">Incoming calls</string>
     <string name="loud_ringing_channel">Incoming calls, rung louder by the caller</string>
     <string name="incoming_video">Incoming video call</string>
