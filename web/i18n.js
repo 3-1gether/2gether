@@ -38,6 +38,7 @@ const FA = {
     'Username': 'نام کاربری',
     'Username:': 'نام کاربری:',
     'Password': 'رمز عبور',
+    'Show password': 'نمایش رمز عبور',
     'At least 8 characters.': 'دست‌کم ۸ نویسه.',
     'Open in the 2gether app': 'باز کردن در برنامهٔ 2gether',
     'New here?': 'تازه‌وارد هستید؟',

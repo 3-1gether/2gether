@@ -281,9 +281,12 @@ try {
     await boss.click('#account-password');
     await boss.waitFor(`${visible('#password-dialog')} && ${text('#password-title')} === 'Change password' && ${text('#password-text')}.includes('stay signed in')`, 'password dialog');
     await boss.fill('#password-input', 'a new password');
+    await boss.click('#password-input + .eye');
+    if (await boss.ev(`document.getElementById('password-input').type`) !== 'text') throw new Error('the eye shows no password');
     await boss.shot('set-password');
     await boss.submit('#password-form');
     await boss.waitFor(`!${visible('#password-dialog')} && ${visible('#account-dialog')}`, 'saved');
+    if (await boss.ev(`document.getElementById('password-input').type`) !== 'password') throw new Error('still shown after saving');
     if ((await call('POST', 'login', { username: NEWBIE, password: 'a new password' }, '')).status !== 200) throw new Error('the new password');
     if ((await call('POST', 'login', { username: NEWBIE, password: PASSWORD }, '')).status !== 401) throw new Error('the old password still works');
     if ((await call('GET', 'me', undefined, `Bearer ${newbieSession}`)).status !== 200) throw new Error('signed out');

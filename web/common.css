@@ -107,6 +107,12 @@ input:focus, select:focus, textarea:focus { border-color: var(--accent); outline
 input[type=checkbox], input[type=radio] { accent-color: var(--accent-strong); width: 16px; height: 16px; margin: 0; }
 input[type=range] { accent-color: var(--accent); }
 .field { display: flex; flex-direction: column; gap: 6px; }
+/* password.js: the eye that shows a password */
+.password { position: relative; display: flex; }
+.password > input { flex: 1; padding-inline-end: 48px !important; } /* beats the input rule's :not()s */
+.eye { position: absolute; inset-block: 0; inset-inline-end: 0; width: 48px; display: grid; place-items: center; color: var(--muted); }
+.eye:hover, .eye[aria-pressed=true] { color: var(--text); }
+.eye:not([aria-pressed=true]) .off { display: none; }
 .check { display: flex; align-items: center; gap: 10px; color: var(--text); font-size: 14px; font-weight: 400; cursor: pointer; }
 
 /* three or so choices side by side: <fieldset class="segmented"><input id=a><label for=a>…</fieldset> */
