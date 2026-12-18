@@ -333,9 +333,11 @@ object Ringer {
         return true
     }
 
+    /** Always the application's: Android cancels only a vibration started through the same
+     *  vibrator, and each context has its own (an activity's cancel() left the ring vibrating). */
     private fun vibrator(context: Context): Vibrator =
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) context.getSystemService(VibratorManager::class.java).defaultVibrator
-        else @Suppress("DEPRECATION") context.getSystemService(Vibrator::class.java)
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) context.applicationContext.getSystemService(VibratorManager::class.java).defaultVibrator
+        else @Suppress("DEPRECATION") context.applicationContext.getSystemService(Vibrator::class.java)
 
     private fun attributes(usage: Int) =
         AudioAttributes.Builder().setUsage(usage).setContentType(AudioAttributes.CONTENT_TYPE_SONIFICATION).build()
