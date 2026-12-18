@@ -1,4 +1,4 @@
-//! twogether: 2gether's server. Galène (crates/galene), plus one-to-one calls (src/calls/,
+//! twogether: 2gether's server. Galène (the galene crate), plus one-to-one calls (src/calls/,
 //! docs/calls-api.md) and the web UI built into the binary (web/: the calls app and the back
 //! office).
 

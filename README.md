@@ -62,20 +62,18 @@ The server re-reads these files when they change; no restart needed. The Android
 [android/](android/README.md); a server can also offer it to its phones (docs/calls-api.md,
 Android app updates).
 
-`galenectl` (in `crates/galenectl`) manages groups, users and tokens through the admin
-API, as Galène's does: `cargo run -p galenectl -- -help`.
+`galenectl` manages groups, users and tokens through the admin API, as Galène's does:
+`cargo install galenectl`, then `galenectl -help`.
 
 ## Layout
+
+Galène itself is a separate library, [3-1gether/galene](https://github.com/3-1gether/galene), published on
+crates.io as `galene` (the server), `galene-config`, `galene-ice`, `galene-rtputil`, `galene-diskwriter` and
+`galenectl`; Galène's ported tests live and run there.
 
 | Path | What |
 |---|---|
 | `src/` | The `twogether` binary: Galène plus one-to-one calls (`src/calls/`) and the built-in web UI (`web/`), through `galene::App` |
-| `crates/galene` | The Galène server as a library: WebSocket clients, groups, media forwarding (webrtc-rs), HTTP routes, admin API, WHIP, recorder, single-port UDP mux |
-| `crates/config` | Group/user/config files, passwords, stateful and JWT tokens |
-| `crates/ice` | ICE server configuration and the built-in TURN server |
-| `crates/rtputil` | Codec parsing, packet map, jitter/rate estimators (Galène's RTP helpers) |
-| `crates/diskwriter` | WebM/Matroska recording |
-| `crates/galenectl` | The command-line administration tool |
 | `web/` | The web UI, built into the binary: the calls app and the back office (`web/admin/`) |
 | `android/` | The Android app (a WebView shell with call support) |
 | `ios/` | The iOS app, the same for iPhone (WKWebView, CallKit); source only, see `ios/README.md` |
