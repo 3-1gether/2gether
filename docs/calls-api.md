@@ -9,6 +9,10 @@ feature; nothing here changes Galène's protocol, files or API, so Galène clien
   created at startup if missing with `{"auto-subgroups": true, "users": {}}`). Administrators
   manage them in the back office (`/admin/`, below), or like any group's users (`galenectl`,
   admin API). An administrator is an account with Galène's `admin` permission in the calls group.
+  A new server needs no file edited by hand: at startup, without a `data/config.json` it writes
+  `{"writableGroups": true}` (so the back office may add accounts), and while no administrator
+  has a password it makes the account `admin` (an administrator without a password) and logs
+  an invite link for it (a new one at each start, see Invite links).
 - **Settings** live in `data/calls.json` (2gether-only file; absent means defaults):
 
   ```json

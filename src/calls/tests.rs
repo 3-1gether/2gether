@@ -1099,6 +1099,31 @@ async fn invite_links() {
     assert_eq!(go("/invite/bob?signin=Zz9", desktop).await.1, "https://calls.example:8443/calls/#u=bob&signin=Zz9");
 }
 
+#[tokio::test]
+async fn first_administrator() {
+    let _serial = galene::SERIAL.lock().await;
+    galene::set_app(crate::app());
+    galene::init_test_server(true, &std::env::temp_dir());
+    let (groups, data) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    galene::config::init(groups.path(), data.path());
+    init(data.path(), groups.path());
+
+    // A new server: the back office may add accounts, and the account admin comes with an invite.
+    let code = first_run(data.path()).expect("an invite for admin");
+    assert_eq!(std::fs::read_to_string(data.path().join("config.json")).unwrap(), "{\"writableGroups\": true}\n");
+    let (code_, v) = api("POST", "claim", "", json!({"username": "admin", "code": code, "password": "admin-password"})).await;
+    assert_eq!(code_, StatusCode::OK, "{v}");
+    let session = v["session"].as_str().unwrap().to_owned();
+    let (code_, v) = api("GET", "admin/accounts", &session, Value::Null).await;
+    assert_eq!((code_, v[0]["username"].as_str(), v[0]["admin"].as_bool()), (StatusCode::OK, Some("admin"), Some(true)));
+    assert_eq!(api("POST", "admin/accounts", &session, json!({"username": "grandma"})).await.0, StatusCode::CREATED);
+
+    // Then nothing more, and a config.json stays as it is.
+    std::fs::write(data.path().join("config.json"), "{}").unwrap();
+    assert_eq!(first_run(data.path()), None);
+    assert_eq!(std::fs::read_to_string(data.path().join("config.json")).unwrap(), "{}");
+}
+
 /// A raw request (the picture endpoints don't take JSON): status, headers and body.
 async fn raw(method: &str, path: &str, session: &str, body: Vec<u8>) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
     let mut r = HttpRequest::builder().method(method).uri(format!("http://localhost/calls-api/v1/{path}"));

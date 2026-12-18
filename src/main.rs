@@ -23,7 +23,10 @@ fn app() -> galene::App {
         // 2gether has no start page: the site is the calls app.
         home: Some("/calls/"),
         codecs,
-        init: |s| calls::init(&s.data_dir, &s.groups_dir),
+        init: |s| {
+            calls::init(&s.data_dir, &s.groups_dir);
+            calls::first_run(&s.data_dir);
+        },
     }
 }
 

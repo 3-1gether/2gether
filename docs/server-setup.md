@@ -1,0 +1,192 @@
+# Setting up a 2gether server
+
+The 2gether app has no central server. Calls go through a server that you, or someone you trust,
+run for your family and friends. The app asks for that server's address the first time it opens.
+This guide sets one up.
+
+1. [What you need](#what-you-need)
+2. Install it, one of:
+   [Docker Compose](#docker-compose) ·
+   [Without Docker](#without-docker-linux-raspberry-pi) ·
+   [Kubernetes](#kubernetes) ·
+   ([not Cloudflare Workers](#cloudflare-workers-and-other-serverless-platforms))
+3. [The first administrator](#the-first-administrator)
+4. [Adding people](#adding-people)
+5. [Ringing closed apps](#ringing-closed-apps) (Firebase, recommended)
+6. [Updating and backups](#updating-and-backups)
+
+## What you need
+
+- **A machine that stays on**, with Linux: a small cloud server, or a computer or Raspberry Pi at
+  home (a Raspberry Pi 4 runs one for a family).
+- **A name for it** (DNS), such as `calls.example.com`, so that it gets a trusted HTTPS
+  certificate. At home, where the address can change, a dynamic DNS service gives you a name
+  that follows it.
+- **Open ports** (in the machine's firewall, and at home also forwarded by the router to the
+  machine):
+
+  | Port | For |
+  |---|---|
+  | TCP 443 and 80 | the apps and the certificate (Caddy, below); or TCP 8443 if the server does HTTPS itself |
+  | TCP and UDP 1194 | the relay that carries calls to phones on networks that block direct connections |
+
+  Sound and video also try UDP ports of the server's own choosing first; where a firewall blocks
+  them, calls go through the relay on 1194.
+- **Behind a home router** (or in a cloud that gives the machine only a private address), the
+  relay must announce the public address: start the server with `-turn <public address>:1194`,
+  where the address is the public IP or your DNS name (looked up when the server starts, so
+  restart it when the address changes).
+
+## Docker Compose
+
+The easiest way, on a Linux machine with Docker. [Caddy](https://caddyserver.com/) in front gets
+and renews the HTTPS certificate. The image `ghcr.io/3-1gether/2gether` is built for amd64 and
+arm64 (Raspberry Pi with a 64-bit system).
+
+```sh
+mkdir 2gether && cd 2gether
+curl -O https://raw.githubusercontent.com/3-1gether/2gether/main/deploy/docker-compose.yml
+curl -O https://raw.githubusercontent.com/3-1gether/2gether/main/deploy/Caddyfile
+mkdir data groups
+echo '{"writableGroups": true, "proxyURL": "https://calls.example.com/"}' > data/config.json
+sudo chown -R 10001:10001 data groups     # the server's user in the image
+```
+
+Then put your DNS name in place of `calls.example.com` in `Caddyfile` and `data/config.json`
+(`proxyURL` tells the server its public address; `writableGroups` lets the back office add
+accounts). Behind a home router, add `"-turn", "<public address>:1194"` to `command` in
+`docker-compose.yml`. Start it:
+
+```sh
+docker compose up -d
+docker compose logs twogether | grep administrator    # the first administrator's link, below
+```
+
+The containers use the host's network (`network_mode: host`): calls need UDP ports that Docker's
+port mapping can't announce to phones. Use a Linux machine: this setup isn't made for Docker
+Desktop on macOS or Windows, which runs containers in a virtual machine.
+
+To build the image yourself instead: `docker build -t twogether https://github.com/3-1gether/2gether.git`,
+and `image: twogether` in `docker-compose.yml`.
+
+## Without Docker (Linux, Raspberry Pi)
+
+Build the server with [Rust](https://rustup.rs/) (on a Raspberry Pi 4 the first build takes a
+while) and install it with its own user:
+
+```sh
+git clone https://github.com/3-1gether/2gether.git && cd 2gether
+cargo build --release -p twogether
+sudo install target/release/twogether /usr/local/bin/
+sudo useradd --system --user-group --home-dir /var/lib/twogether twogether
+sudo install -d -o twogether -g twogether /var/lib/twogether /var/lib/twogether/data /var/lib/twogether/groups
+sudo install -m 644 deploy/twogether.service /etc/systemd/system/
+sudo systemctl enable --now twogether
+journalctl -u twogether | grep administrator         # the first administrator's link, below
+```
+
+HTTPS, one of:
+
+- **The server itself**, on port 8443 (as in `deploy/twogether.service`): it uses
+  `data/cert.pem` and `data/key.pem` (for example from [certbot](https://certbot.eff.org/)), and
+  reloads them when they change. Without them it makes a self-signed certificate, which browsers
+  warn about and the app asks you to trust by its fingerprint.
+- **nginx or Caddy in front**, with your other websites: start the server with
+  `-insecure -http 127.0.0.1:8444`, proxy your name to it (WebSockets included), and set
+  `"proxyURL": "https://calls.example.com/"` in `data/config.json`. With nginx:
+
+  ```nginx
+  location / {
+      proxy_pass http://127.0.0.1:8444;
+      proxy_http_version 1.1;
+      proxy_set_header Upgrade $http_upgrade;
+      proxy_set_header Connection "upgrade";
+      proxy_set_header Host $host;
+      proxy_read_timeout 1h;
+  }
+  ```
+
+Behind a home router, add `-turn <public address>:1194` to `ExecStart`. The other flags are
+in the [README](../README.md#run).
+
+## Kubernetes
+
+`deploy/kubernetes.yaml` runs one replica (the server keeps its state in files and in memory)
+with host networking (for the calls' UDP ports, on the node's address), its files on a
+persistent volume, and HTTPS at your Ingress, which must pass WebSockets. Put your DNS name in
+place of `calls.example.com` (three places), then:
+
+```sh
+kubectl apply -f deploy/kubernetes.yaml
+kubectl logs deploy/twogether | grep administrator    # the first administrator's link, below
+```
+
+The node needs the ports above open; if it has only a private address, add
+`"-turn", "<public address>:1194"` to `args`. Pin the pod to one node if the relay's address is
+a node's.
+
+## Cloudflare Workers and other serverless platforms
+
+Not possible. The server is a program that runs all the time and receives the calls' sound and
+video as UDP on its own ports, which these platforms don't offer:
+
+- [Cloudflare Containers](https://developers.cloudflare.com/containers/) are reached only
+  through a Worker, which receives HTTP requests and routes them to the container.
+- [Workers' inbound UDP](https://developers.cloudflare.com/workers/runtime-apis/handlers/connect/)
+  (a public beta) reaches a Worker through
+  [Spectrum, one port per application](https://developers.cloudflare.com/spectrum/how-to/route-traffic-to-a-worker/),
+  not a server like this one.
+- [Cloudflare Tunnel's public hostnames](https://developers.cloudflare.com/tunnel/concepts/routing/)
+  carry HTTP, and other services only to clients that run `cloudflared`; UDP isn't among them.
+
+Cloudflare's DNS works: set the server's record to "DNS only" (grey cloud), as calls don't
+go through Cloudflare's proxy.
+
+## The first administrator
+
+When a new server starts and no administrator has a password yet, it makes the account `admin`
+and writes a link to its log:
+
+```
+Calls: no administrator yet. Within 7 days, open https://calls.example.com/invite/admin?code=… to choose the password of the account admin; the back office is then at https://calls.example.com/admin/
+```
+
+Open the link, choose a password, and you're signed in. The back office is at
+`https://<your server>/admin/`, in a web browser. Each restart makes a new link until `admin`
+has a password. Give your own account the administrator role later, in the back office, if you
+like.
+
+## Adding people
+
+In the back office, **Add account** for each person, then send them its invite link (by
+message or email). On their phone, the link opens the 2gether app if it's installed (from
+Google Play), or else a browser, and they choose a password. The back office also sets up their app for them: contacts,
+photo, simple mode for big photos and one-tap calls, and language.
+
+## Ringing closed apps
+
+Without this, calls ring only while the app is open on the phone. With it, phones ring like a
+phone call, even when locked. For Android it takes a free Firebase project, once:
+
+1. In the [Firebase console](https://console.firebase.google.com/), create a project. Add an
+   Android app with the package `you.me.twogether` (the app from Google Play), and one with
+   `app.twogether` if you also hand out the server's APK. Download `google-services.json` after
+   adding the last one: it then describes both.
+2. Put it in the server's data directory as `data/google-services.json`. It holds only public
+   IDs, which the server gives to the app.
+3. In the console, Project settings → Service accounts → Generate new private key. Save it as
+   `data/fcm-service-account.json`, readable only by the server's user (it's a secret: it lets
+   the server send notifications). Then write `{"fcm": "fcm-service-account.json"}` in
+   `data/calls.json`.
+
+The server reads these files again when they change; no restart. With Docker, `data/` is the
+folder next to `docker-compose.yml`: `sudo install -o 10001 -g 10001 -m 600 <file> data/`. For
+iPhones, see [ios/README.md](../ios/README.md). The back office says when this isn't set up.
+
+## Updating and backups
+
+- **Updating**: `docker compose pull && docker compose up -d`; without Docker, build again,
+  install the binary and `sudo systemctl restart twogether`. A restart ends the calls going on.
+- **Backups**: the server makes one a day of its accounts, contacts, call history and keys, in
+  `data/backups` (the newest 10). Copy them off the machine now and then. Settings, and how to
+  restore one, are in [docs/calls-api.md](calls-api.md) (Settings, `backups`).

@@ -77,6 +77,52 @@ fn new_invite(st: &mut State, user: &str) -> store::Invite {
     i
 }
 
+/// The first administrator's username, on a new server.
+const FIRST_ADMIN: &str = "admin";
+
+/// A new server, so that nothing needs editing by hand (even in a container): without a
+/// config.json, makes one that lets the back office add accounts (`writableGroups`); until an
+/// administrator has a password, makes the account `admin` and logs an invite link for it.
+/// Returns that invite's code.
+pub fn first_run(data_dir: &Path) -> Option<String> {
+    let file = data_dir.join("config.json");
+    if !file.exists() {
+        match std::fs::create_dir_all(data_dir).and_then(|()| std::fs::write(&file, "{\"writableGroups\": true}\n")) {
+            Ok(()) => log::info!("Calls: created {} (the back office may add accounts)", file.display()),
+            Err(e) => log::info!("Calls: create {}: {e}", file.display()),
+        }
+    }
+    let group = settings().group;
+    let desc = config::store().get_description(&group).ok()?;
+    let users = desc.users.clone().unwrap_or_default();
+    if users.values().any(|u| is_admin(&desc, u) && !u.password.kind.is_empty()) {
+        return None;
+    }
+    match users.get(FIRST_ADMIN) {
+        Some(u) if !is_admin(&desc, u) => {
+            log::info!("Calls: no administrator yet; give an account the \"admin\" permission in the group {group}");
+            return None;
+        }
+        Some(_) => {}
+        None => {
+            let admin = UserDescription { password: Password::default(), permissions: Permissions::List(vec!["admin".into()]) };
+            if let Err(e) = config::store().update_user(&group, FIRST_ADMIN, false, "", &admin) {
+                log::info!("Calls: create the account {FIRST_ADMIN}: {e}");
+                return None;
+            }
+        }
+    }
+    let i = new_invite(&mut lock(), FIRST_ADMIN);
+    let proxy = config::conf().proxy_url;
+    let base = if proxy.is_empty() { "https://<this server's address>" } else { proxy.trim_end_matches('/') };
+    log::info!(
+        "Calls: no administrator yet. Within {INVITE_DAYS} days, open {base}/invite/{FIRST_ADMIN}?code={} to choose the \
+         password of the account {FIRST_ADMIN}; the back office is then at {base}/admin/",
+        i.code
+    );
+    Some(i.code)
+}
+
 fn invite_reply(code: StatusCode, i: &store::Invite) -> Response {
     reply(code, json!({"code": i.code, "expires": rfc3339(i.expires)}))
 }

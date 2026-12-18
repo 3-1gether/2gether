@@ -9,6 +9,9 @@ unchanged. Its own web UI is the calls app (`/calls/`, where `/` leads), the bac
 for administrators (`/admin/`) and the apps' privacy policy (`/privacy.html`); there are also
 Android and iOS apps in `android/` and `ios/`.
 
+**Running a server for your family and friends:** [docs/server-setup.md](docs/server-setup.md)
+(Docker Compose, Raspberry Pi, Kubernetes; ports, HTTPS, the first administrator, ringing).
+
 ## Run
 
 ```sh

@@ -1,0 +1,4 @@
+# Your server's DNS name: Caddy gets and renews its HTTPS certificate (ports 80 and 443).
+calls.example.com {
+	reverse_proxy 127.0.0.1:8444
+}

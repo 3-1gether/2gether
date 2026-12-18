@@ -1,0 +1,99 @@
+# 2gether's server on Kubernetes: docs/server-setup.md, "Kubernetes".  One replica (its state is
+# in files and memory), host networking (calls need UDP ports on the node's address), HTTPS at
+# the Ingress.  Replace calls.example.com, here and in data/config.json's proxyURL.
+apiVersion: v1
+kind: PersistentVolumeClaim
+metadata:
+  name: twogether
+spec:
+  accessModes: [ReadWriteOnce]
+  resources:
+    requests:
+      storage: 1Gi
+---
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: twogether
+data:
+  config.json: |
+    {"writableGroups": true, "proxyURL": "https://calls.example.com/"}
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: twogether
+spec:
+  replicas: 1
+  strategy:
+    type: Recreate
+  selector:
+    matchLabels:
+      app: twogether
+  template:
+    metadata:
+      labels:
+        app: twogether
+    spec:
+      hostNetwork: true
+      dnsPolicy: ClusterFirstWithHostNet
+      securityContext:
+        runAsUser: 10001
+        runAsGroup: 10001
+        fsGroup: 10001
+      initContainers:
+        # data/config.json from the ConfigMap, once: the server may change its other files.
+        - name: config
+          image: ghcr.io/3-1gether/2gether:latest
+          command: ["sh", "-c", "test -e /var/lib/twogether/data/config.json || cp /config/config.json /var/lib/twogether/data/"]
+          volumeMounts:
+            - {name: state, mountPath: /var/lib/twogether/data, subPath: data}
+            - {name: config, mountPath: /config}
+      containers:
+        - name: twogether
+          image: ghcr.io/3-1gether/2gether:latest
+          # Add "-turn", "<public address>:1194" if the nodes have only private addresses.
+          args: ["-insecure", "-http", ":8444"]
+          ports:
+            - {name: http, containerPort: 8444}
+          volumeMounts:
+            - {name: state, mountPath: /var/lib/twogether/data, subPath: data}
+            - {name: state, mountPath: /var/lib/twogether/groups, subPath: groups}
+      volumes:
+        - name: state
+          persistentVolumeClaim:
+            claimName: twogether
+        - name: config
+          configMap:
+            name: twogether
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: twogether
+spec:
+  selector:
+    app: twogether
+  ports:
+    - {name: http, port: 80, targetPort: http}
+---
+# Your Ingress controller must pass WebSockets; the TLS secret is yours (e.g. from cert-manager).
+apiVersion: networking.k8s.io/v1
+kind: Ingress
+metadata:
+  name: twogether
+spec:
+  tls:
+    - hosts: [calls.example.com]
+      secretName: twogether-tls
+  rules:
+    - host: calls.example.com
+      http:
+        paths:
+          - path: /
+            pathType: Prefix
+            backend:
+              service:
+                name: twogether
+                port:
+                  name: http

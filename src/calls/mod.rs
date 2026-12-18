@@ -10,6 +10,8 @@ mod store;
 #[cfg(test)]
 mod tests;
 
+pub use admin::first_run;
+
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{LazyLock, Mutex, MutexGuard, RwLock};

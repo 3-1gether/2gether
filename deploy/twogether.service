@@ -1,0 +1,24 @@
+# 2gether's server without Docker: docs/server-setup.md, "Without Docker".
+# /etc/systemd/system/twogether.service; the user twogether owns /var/lib/twogether.
+[Unit]
+Description=2gether server
+Wants=network-online.target
+After=network-online.target
+
+[Service]
+User=twogether
+Group=twogether
+WorkingDirectory=/var/lib/twogether
+# HTTPS on 8443 with data/cert.pem and data/key.pem; behind nginx or Caddy instead:
+# -insecure -http 127.0.0.1:8444 (and proxyURL in data/config.json). Behind a home router, add
+# -turn <public address>:1194.
+ExecStart=/usr/local/bin/twogether -data /var/lib/twogether/data -groups /var/lib/twogether/groups -http :8443
+Restart=on-failure
+NoNewPrivileges=yes
+ProtectSystem=strict
+ProtectHome=yes
+PrivateTmp=yes
+ReadWritePaths=/var/lib/twogether
+
+[Install]
+WantedBy=multi-user.target

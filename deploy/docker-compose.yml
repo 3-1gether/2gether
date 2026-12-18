@@ -1,0 +1,24 @@
+# 2gether's server, with Caddy for HTTPS: docs/server-setup.md, "Docker Compose".  Linux only:
+# host networking, since calls need UDP ports that Docker's port mapping can't announce.
+services:
+  twogether:
+    image: ghcr.io/3-1gether/2gether:latest
+    network_mode: host
+    restart: unless-stopped
+    volumes:
+      - ./data:/var/lib/twogether/data
+      - ./groups:/var/lib/twogether/groups
+    # Plain http on this machine only; Caddy does HTTPS. Behind a home router (or a cloud that gives
+    # the machine only a private address), add "-turn", "<public address>:1194".
+    command: ["-insecure", "-http", "127.0.0.1:8444"]
+
+  caddy:
+    image: caddy:2
+    network_mode: host
+    restart: unless-stopped
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy:/data
+
+volumes:
+  caddy:
