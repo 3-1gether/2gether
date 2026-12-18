@@ -62,6 +62,10 @@
       <h2 id="accounts-title">Accounts</h2>
       <button id="add-button" class="btn primary small" type="button">Add account</button>
     </div>
+    <p class="muted">Add an account for each person, then send them its invite link: with it they choose a
+      password and sign in, in the 2gether app or a browser.</p>
+    <p id="push-off" class="muted" hidden><span id="push-off-text"></span>
+      <a href="https://github.com/3-1gether/2gether/blob/main/docs/server-setup.md#ringing-closed-apps" target="_blank" rel="noopener">How to set it up</a></p>
     <p id="app-offer" class="muted" hidden></p>
     <ul id="accounts" class="list"></ul>
   </section>
@@ -189,6 +193,7 @@
     <h2 id="password-title"></h2>
     <p id="password-text" class="muted"></p>
     <div class="field"><label for="password-input">New password</label><input id="password-input" type="password" minlength="8" required autocomplete="new-password" dir="ltr"></div>
+    <p><button id="password-suggest" type="button" class="link">Suggest one that's easy to read out</button></p>
     <p id="password-error" class="error" role="alert"></p>
     <div class="dialog-actions">
       <button type="button" class="btn ghost" data-close>Cancel</button>

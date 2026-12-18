@@ -77,6 +77,18 @@
             android:textAllCaps="false"
             android:textColor="@android:color/white"
             android:textSize="16sp" />
+
+        <TextView
+            android:id="@+id/setup_guide"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:background="?android:attr/selectableItemBackground"
+            android:gravity="center"
+            android:minHeight="48dp"
+            android:text="@string/setup_guide"
+            android:textColor="@color/accent"
+            android:textSize="15sp" />
     </LinearLayout>
 
     <!-- The server couldn't be reached: not the server picker, which is only for signing out. -->

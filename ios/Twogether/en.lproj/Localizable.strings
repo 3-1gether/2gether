@@ -1,10 +1,11 @@
 /* The app's own screens; the rest is the web app's (web/i18n.js). Same text as Android's strings.xml. */
-"setup_hint" = "Enter the address of your 2gether server to call your contacts, or of any Galène server for meetings.";
+"setup_hint" = "2gether has no central server: calls go through one that you, or someone you trust, run. Enter its address; whoever invited you can tell you what it is. A Galène server's address works too, for meetings.";
+"setup_guide" = "How to set up a server";
 "connect" = "Connect";
 "cancel" = "Cancel";
 "ok" = "OK";
 "switch_server_title" = "Connect to %@?";
-"switch_server" = "A link asks the app to use this server from now on. Only connect if you know it: it will see the password you sign in with.";
+"switch_server" = "A link asks the app to use this server from now on. Only connect if you know it.";
 "bad_address" = "That doesn't look like a server address.";
 "cannot_reach" = "Couldn't reach the server: %@";
 "untrusted_certificate" = "This server's certificate isn't signed by a trusted authority (Galène servers often use a self-signed one).\n\nTrust it only if this fingerprint matches the server's data/cert.pem:\n\n%@";

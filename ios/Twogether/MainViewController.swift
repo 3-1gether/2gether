@@ -144,7 +144,12 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         errorLabel.textColor = .systemRed
         errorLabel.numberOfLines = 0
         errorLabel.isHidden = true
-        for v in [logo, title, hint, serverField, errorLabel, button(L("connect"), #selector(connectFromForm))] {
+        var guide = UIButton.Configuration.plain()
+        guide.title = L("setup_guide")
+        let guideButton = UIButton(configuration: guide, primaryAction: UIAction { _ in
+            UIApplication.shared.open(URL(string: "https://github.com/3-1gether/2gether/blob/main/docs/server-setup.md")!) // for whoever has no server yet
+        })
+        for v in [logo, title, hint, serverField, errorLabel, button(L("connect"), #selector(connectFromForm)), guideButton] {
             setup.addArrangedSubview(v)
         }
         setup.setCustomSpacing(16, after: logo)

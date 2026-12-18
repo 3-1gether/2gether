@@ -143,6 +143,9 @@ class MainActivity : ComponentActivity() {
         }
         configureWebView()
         findViewById<Button>(R.id.connect).setOnClickListener { connectFromForm() }
+        findViewById<View>(R.id.setup_guide).setOnClickListener {
+            runCatching { startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(SETUP_GUIDE))) }
+        }
         findViewById<EditText>(R.id.server).apply {
             setText(prefs.getString(KEY_SERVER, ""))
             setOnEditorActionListener { _, _, _ -> connectFromForm(); true }
@@ -838,6 +841,8 @@ class MainActivity : ComponentActivity() {
         const val ACTION_STOP_SHARING = "app.twogether.STOP_SHARING"
         private const val KEY_SERVER = "server"
         private const val CALLS = "calls/"
+        /** For whoever has the app but no server yet. */
+        private const val SETUP_GUIDE = "https://github.com/3-1gether/2gether/blob/main/docs/server-setup.md"
         private const val CALL_MAX_MS = 12 * 60 * 60 * 1000L // a call's token lifetime
 
         private const val UPDATE_CHECK_MS = 60 * 60 * 1000L

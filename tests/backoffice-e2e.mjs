@@ -203,7 +203,7 @@ try {
     await boss.waitFor(`${text('#auth-error')} === 'This account is not an administrator.' && !${visible('#office')} && !localStorage.getItem('twogether-admin-session')`, 'refused');
     await boss.fill('#auth-password', 'wrong password');
     await boss.submit('#auth-form');
-    await boss.waitFor(`${text('#auth-error')} === 'wrong username or password'`, 'wrong password');
+    await boss.waitFor(`${text('#auth-error')} === 'Wrong username or password.'`, 'wrong password');
   });
 
   await step('an administrator signs in and sees every account', async () => {
@@ -280,6 +280,11 @@ try {
     if (await boss.ev(text('#account-password')) !== 'Change password') throw new Error('password button');
     await boss.click('#account-password');
     await boss.waitFor(`${visible('#password-dialog')} && ${text('#password-title')} === 'Change password' && ${text('#password-text')}.includes('stay signed in')`, 'password dialog');
+    await boss.click('#password-suggest');
+    let suggested = await boss.ev(`document.getElementById('password-input').value`);
+    if (!/^[a-z]+-[a-z]+-[a-z]+-[1-9][0-9]$/.test(suggested)) throw new Error(`suggested ${suggested}`);
+    if (await boss.ev(`document.getElementById('password-input').type`) !== 'text') throw new Error('the suggestion is hidden');
+    await boss.click('#password-input + .eye');
     await boss.fill('#password-input', 'a new password');
     await boss.click('#password-input + .eye');
     if (await boss.ev(`document.getElementById('password-input').type`) !== 'text') throw new Error('the eye shows no password');

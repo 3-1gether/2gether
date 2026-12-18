@@ -1,11 +1,12 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name" translatable="false">2gether</string>
-    <string name="setup_hint">Enter the address of your 2gether server to call your contacts, or of any Galène server for meetings.</string>
+    <string name="setup_hint">2gether has no central server: calls go through one that you, or someone you trust, run. Enter its address; whoever invited you can tell you what it is. A Galène server\'s address works too, for meetings.</string>
+    <string name="setup_guide">How to set up a server</string>
     <string name="server_hint" translatable="false">meet.example.com:8443</string>
     <string name="connect">Connect</string>
     <string name="switch_server_title">Connect to %1$s?</string>
-    <string name="switch_server">A link asks the app to use this server from now on. Only connect if you know it: it will see the password you sign in with.</string>
+    <string name="switch_server">A link asks the app to use this server from now on. Only connect if you know it.</string>
     <string name="bad_address">That doesn\'t look like a server address.</string>
     <string name="cannot_reach">Couldn\'t reach the server: %1$s</string>
     <string name="untrusted_certificate">This server\'s certificate isn\'t signed by a trusted authority (Galène servers often use a self-signed one).\n\nTrust it only if this fingerprint matches the server\'s data/cert.pem:\n\n%1$s</string>

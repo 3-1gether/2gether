@@ -34,7 +34,12 @@ async function api(method, path, body) {
     let blob = body instanceof Blob;
     if(body !== undefined)
         headers['Content-Type'] = blob ? body.type : 'application/json';
-    let r = await fetch(API + path, {method, headers, body: body === undefined || blob ? body : JSON.stringify(body)});
+    let r;
+    try {
+        r = await fetch(API + path, {method, headers, body: body === undefined || blob ? body : JSON.stringify(body)});
+    } catch(e) {
+        throw new ApiError(0, t("Couldn't reach the server. Check your internet connection and try again."));
+    }
     let data = null;
     if(r.status !== 204) {
         try {
@@ -44,7 +49,8 @@ async function api(method, path, body) {
         }
     }
     if(!r.ok) {
-        let message = (data && data.error) || `${r.status} ${r.statusText}`;
+        // A proxy's 502 or 503 (the server is down) has no JSON.
+        let message = (data && data.error) || (r.status >= 500 ? "The server isn't working right now. Try again later." : `${r.status} ${r.statusText}`);
         if(session && path !== 'login' && (r.status === 401 || message === 'this account is not an administrator'))
             signedOut(t(r.status === 401 ? 'You have been signed out. Please sign in again.' : 'This account is not an administrator.'));
         throw new ApiError(r.status, t(message));
@@ -331,6 +337,11 @@ async function start() {
         return;
     }
     $('office-user').textContent = me;
+    api('GET', 'config').then(c => {
+        $('push-off-text').textContent = !c.push ? t("Phones ring only while 2gether is open on them: this server can't send call notifications yet.") :
+            !c.firebase ? t('Android phones ring only while 2gether is open on them: the server has no data/google-services.json.') : '';
+        $('push-off').hidden = !$('push-off-text').textContent;
+    }, () => {});
     show('office');
     await refresh();
     clearInterval(timer);
@@ -357,7 +368,7 @@ $('auth-form').onsubmit = async e => {
         $('auth-password').value = '';
         await start();
     } catch(err) {
-        $('auth-error').textContent = err.message;
+        $('auth-error').textContent = err.status === 401 ? t('Wrong username or password.') : err.message;
     }
 };
 
@@ -541,7 +552,28 @@ $('account-invite').onclick = () => act(async () => {
     showLink(a, invite);
 });
 
-// A text field: the admin passes the password on, and no password manager should save it as theirs.
+// Three short words and a number (about 27 bits), to read out over the phone; the person can change it.
+const WORDS = `apple bread cloud river lamp stone tiger maple ocean piano lemon honey candle garden pepper rabbit
+silver window yellow forest island jacket kettle ladder meadow orange pillow rocket tomato violet wallet zebra
+anchor basket castle desert engine falcon guitar hammer jungle kitten lizard magnet needle olive parrot quilt
+raven salmon tunnel velvet walnut bamboo cactus dolphin eagle feather ginger harbor jelly koala lotus mango
+oyster panda ribbon sunset turtle valley willow button cherry copper cotton daisy dragon fossil hazel jasmine
+marble orchid pebble puzzle radish sparrow tulip waffle cedar comet coral crane fable grove heron kayak lilac
+lunar mocha opal pearl plum prism rhino sage scarf shell tango topaz banana carrot cookie dinner field glove
+moon north paper planet robin seed snow spoon summer table train water winter`.split(/\s+/);
+
+function suggestPassword() {
+    let n = crypto.getRandomValues(new Uint32Array(4));
+    return [n[0], n[1], n[2]].map(i => WORDS[i % WORDS.length]).join('-') + '-' + (10 + n[3] % 90);
+}
+
+/** password.js's eye: shows or hides the new password. */
+function showNewPassword(on) {
+    if(($('password-input').type === 'text') !== on)
+        document.querySelector('#password-input + .eye').click();
+}
+
+// new-password: the admin passes it on, and no password manager should fill in or save it as theirs.
 $('account-password').onclick = () => {
     let a = current;
     $('password-title').textContent = a.password ? t('Change password') : t('Set password');
@@ -549,8 +581,14 @@ $('account-password').onclick = () => {
         t("{name}'s phones stay signed in. A sign-in link made for them stops working.", {name: shown(a)}) :
         t('{name} can sign in with it. Their invite link stops working.', {name: shown(a)});
     $('password-input').value = '';
+    showNewPassword(false);
     $('password-error').textContent = '';
     $('password-dialog').showModal();
+};
+
+$('password-suggest').onclick = () => {
+    $('password-input').value = suggestPassword();
+    showNewPassword(true);
 };
 
 $('password-form').onsubmit = async e => {

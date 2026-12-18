@@ -1,9 +1,10 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="setup_hint">نشانی سرور 2gether خود را وارد کنید تا با مخاطبانتان تماس بگیرید، یا نشانی هر سرور Galène را برای جلسه‌ها.</string>
+    <string name="setup_hint">2gether سرور مرکزی ندارد: تماس‌ها از سروری می‌گذرند که خودتان یا کسی که به او اعتماد دارید اداره می‌کند. نشانی آن را وارد کنید؛ کسی که شما را دعوت کرده نشانی را می‌داند. نشانی سرور Galène هم برای جلسه‌ها کار می‌کند.</string>
+    <string name="setup_guide">راه‌اندازی سرور</string>
     <string name="connect">اتصال</string>
     <string name="switch_server_title">اتصال به %1$s؟</string>
-    <string name="switch_server">پیوندی از برنامه می‌خواهد از این پس از این سرور استفاده کند. فقط اگر آن را می‌شناسید وصل شوید: این سرور رمز عبوری را که با آن وارد می‌شوید خواهد دید.</string>
+    <string name="switch_server">پیوندی از برنامه می‌خواهد از این پس از این سرور استفاده کند. فقط اگر آن را می‌شناسید وصل شوید.</string>
     <string name="bad_address">این شبیه نشانی سرور نیست.</string>
     <string name="cannot_reach">دسترسی به سرور ممکن نشد: %1$s</string>
     <string name="untrusted_certificate">گواهی این سرور را مرجع معتبری امضا نکرده است (سرورهای Galène اغلب گواهی خودامضا دارند).\n\nفقط اگر این اثر انگشت با data/cert.pem سرور یکی است به آن اعتماد کنید:\n\n%1$s</string>

@@ -111,6 +111,12 @@ const FA = {
     'You are already signed in. To use this sign-in link, sign out first.':
         'شما وارد شده‌اید. برای استفاده از این پیوند ورود، اول از حساب خارج شوید.',
     'Wrong username or password.': 'نام کاربری یا رمز عبور نادرست است.',
+    'No account? Ask the person who runs this server for an invite link.':
+        'حساب کاربری ندارید؟ از کسی که این سرور را اداره می‌کند یک پیوند دعوت بخواهید.',
+    "Couldn't reach the server. Check your internet connection and try again.":
+        'به سرور دسترسی پیدا نشد. اتصال اینترنت خود را بررسی کنید و دوباره امتحان کنید.',
+    "The server isn't working right now. Try again later, or tell the person who runs it.":
+        'سرور اکنون کار نمی‌کند. بعداً دوباره امتحان کنید، یا به کسی که آن را اداره می‌کند خبر دهید.',
     'Your password was changed.': 'رمز عبورتان تغییر کرد.',
     'Your name: {name}. Change it': 'نام شما: {name}. تغییر دادن',
     'Your photo was changed.': 'عکستان تغییر کرد.',

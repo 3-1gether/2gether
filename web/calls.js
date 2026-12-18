@@ -238,9 +238,14 @@ async function api(method, path, body) {
     let blob = body instanceof Blob;
     if(body !== undefined)
         headers['Content-Type'] = blob ? body.type : 'application/json';
-    let r = await fetch(API + path, {
-        method, headers, body: body === undefined || blob ? body : JSON.stringify(body),
-    });
+    let r;
+    try {
+        r = await fetch(API + path, {
+            method, headers, body: body === undefined || blob ? body : JSON.stringify(body),
+        });
+    } catch(e) {
+        throw new ApiError(0, t("Couldn't reach the server. Check your internet connection and try again."));
+    }
     let data = null;
     if(r.status !== 204) {
         try {
@@ -252,7 +257,9 @@ async function api(method, path, body) {
     if(!r.ok) {
         if(r.status === 401 && session && path !== 'login' && path !== 'register')
             signedOut(t('You have been signed out. Please sign in again.'));
-        throw new ApiError(r.status, t((data && data.error) || `${r.status} ${r.statusText}`));
+        // A proxy's 502 or 503 (the server is down) has no JSON.
+        throw new ApiError(r.status, t((data && data.error) ||
+            (r.status >= 500 ? "The server isn't working right now. Try again later, or tell the person who runs it." : `${r.status} ${r.statusText}`)));
     }
     return data;
 }
@@ -282,6 +289,7 @@ function setRegistering(r) {
     $('auth-password').required = true;
     $('auth-hint').hidden = !registering;
     $('auth-switch').hidden = !config.registration;
+    $('auth-help').hidden = config.registration;
     $('auth-switch-text').textContent = t(registering ? 'Already have an account?' : 'New here?');
     $('auth-toggle').textContent = t(registering ? 'Sign in' : 'Create an account');
     $('auth-error').textContent = '';
@@ -305,6 +313,7 @@ function setClaiming(user, code, direct = false) {
     $('auth-password').autocomplete = 'new-password';
     $('auth-hint').hidden = false;
     $('auth-switch').hidden = true;
+    $('auth-help').hidden = true;
 }
 
 $('auth-toggle').onclick = () => {
