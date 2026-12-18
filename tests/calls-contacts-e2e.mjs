@@ -1,5 +1,5 @@
 // Browser test: removing a contact in the calls app (web/calls.html) asks for
-// confirmation; Cancel keeps the contact, Remove deletes it.  Same approach as
+// confirmation; the ✕ keeps the contact, Remove deletes it.  Same approach as
 // ui-e2e.mjs: headless Chromium over CDP, no npm dependencies.
 //
 // The server needs writable groups and a global admin (to create the two accounts),
@@ -104,28 +104,34 @@ try {
     await fill('#auth-username', A);
     await fill('#auth-password', PW);
     await ev(`document.getElementById('auth-form').requestSubmit(); true`);
-    await waitFor(visible('#add-form'), 'contacts screen');
+    await waitFor(visible('#add-open'), 'contacts screen');
+    await ev(`document.getElementById('add-open').click(); true`);
+    await waitFor(visible('#add-form'), 'add dialog');
     await fill('#add-username', B);
     await ev(`document.getElementById('add-form').requestSubmit(); true`);
     await waitFor(`!!${contact(B)}`, 'contact listed');
   });
 
-  await step('remove asks for confirmation, and Cancel keeps the contact', async () => {
-    await ev(`${contact(B)}.querySelector('button.remove').click(); true`);
+  await step('remove asks for confirmation, and the ✕ keeps the contact', async () => {
+    await ev(`${contact(B)}.querySelector('.row-open').click(); true`);
+    await waitFor(visible('#contact-dialog'), "the person's card");
+    await ev(`document.getElementById('contact-remove').click(); true`);
     await waitFor(`document.getElementById('confirm-dialog').open && ${text('#confirm-title')}.includes(${JSON.stringify(B)})`, 'confirmation');
-    if (await ev(`document.activeElement.id`) !== 'confirm-cancel') throw new Error('Cancel is not focused');
-    await ev(`document.getElementById('confirm-cancel').click(); true`);
+    if (!(await ev(`document.activeElement.matches('#confirm-dialog .dialog-close')`))) throw new Error('the ✕ is not focused');
+    await ev(`document.querySelector('#confirm-dialog .dialog-close').click(); true`);
     await waitFor(`!document.getElementById('confirm-dialog').open`, 'dialog closed');
     await sleep(500);
-    if (!(await ev(`!!${contact(B)}`))) throw new Error('contact removed after Cancel');
+    if (!(await ev(`!!${contact(B)}`))) throw new Error('contact removed after ✕');
     const r = await fetch(`${BASE}/calls-api/v1/login`, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ username: A, password: PW }) });
     const { session } = await r.json();
     const list = await (await fetch(`${BASE}/calls-api/v1/contacts`, { headers: { Authorization: 'Bearer ' + session } })).json();
-    if (!list.some((c) => c.username === B)) throw new Error('contact gone on the server after Cancel');
+    if (!list.some((c) => c.username === B)) throw new Error('contact gone on the server after ✕');
   });
 
   await step('confirming removes the contact', async () => {
-    await ev(`${contact(B)}.querySelector('button.remove').click(); true`);
+    await ev(`${contact(B)}.querySelector('.row-open').click(); true`);
+    await waitFor(visible('#contact-dialog'), "the person's card");
+    await ev(`document.getElementById('contact-remove').click(); true`);
     await waitFor(`document.getElementById('confirm-dialog').open`, 'confirmation');
     await ev(`document.getElementById('confirm-ok').click(); true`);
     await waitFor(`!${contact(B)}`, 'contact removed');

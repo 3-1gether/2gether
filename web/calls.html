@@ -151,12 +151,12 @@
 
 <dialog id="password-dialog" class="dialog">
   <form id="password-form" class="dialog-form" method="dialog">
+    <button type="button" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg data-icon="x"></svg></button>
     <h2>Change password</h2>
     <div class="field"><label for="old-password">Current password</label><input id="old-password" type="password" autocomplete="current-password" required></div>
     <div class="field"><label for="new-password">New password</label><input id="new-password" type="password" autocomplete="new-password" minlength="8" required aria-describedby="new-password-hint"><span id="new-password-hint" class="hint muted">At least 8 characters.</span></div>
     <p id="password-error" class="error" role="alert"></p>
     <div class="dialog-actions">
-      <button id="password-cancel" type="button" class="btn ghost">Cancel</button>
       <button type="submit" class="btn primary">Change</button>
     </div>
   </form>
@@ -164,6 +164,7 @@
 
 <dialog id="name-dialog" class="dialog">
   <form id="name-form" class="dialog-form" method="dialog">
+    <button type="button" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg data-icon="x"></svg></button>
     <h2>Your profile</h2>
     <div class="profile-photo">
       <span id="profile-avatar" class="avatar huge" aria-hidden="true"></span>
@@ -176,7 +177,6 @@
     <div class="field"><label for="name-input">Name</label><input id="name-input" maxlength="64" autocomplete="name" aria-describedby="name-hint"><span id="name-hint" class="hint muted"></span></div>
     <p id="name-error" class="error" role="alert"></p>
     <div class="dialog-actions">
-      <button id="name-cancel" type="button" class="btn ghost">Cancel</button>
       <button type="submit" class="btn primary">Save</button>
     </div>
   </form>
@@ -184,15 +184,16 @@
 
 <dialog id="add-person-dialog" class="dialog" aria-labelledby="add-person-title">
   <form method="dialog" class="dialog-form">
+    <button type="button" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg data-icon="x"></svg></button>
     <h2 id="add-person-title">Add someone to the call</h2>
     <ul id="add-person-list" class="list picks"></ul>
     <p id="add-person-empty" class="muted" hidden>None of your contacts can be added.</p>
-    <div class="dialog-actions"><button class="btn ghost" value="cancel">Cancel</button></div>
   </form>
 </dialog>
 
 <dialog id="add-dialog" class="dialog" aria-labelledby="add-title">
   <form id="add-form" class="dialog-form" autocomplete="off">
+    <button type="button" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg data-icon="x"></svg></button>
     <h2 id="add-title">Add a contact</h2>
     <div class="field">
       <label for="add-username">Username</label>
@@ -201,7 +202,6 @@
     </div>
     <p id="add-error" class="error" role="alert"></p>
     <div class="dialog-actions">
-      <button type="button" class="btn ghost" id="add-cancel">Cancel</button>
       <button type="submit" class="btn primary">Add</button>
     </div>
   </form>
@@ -209,7 +209,7 @@
 
 <dialog id="contact-dialog" class="dialog contact-card" aria-labelledby="contact-name" aria-describedby="contact-presence">
   <form method="dialog" class="dialog-form">
-    <button class="icon-btn subtle card-close" value="cancel" aria-label="Close" title="Close"><svg data-icon="x"></svg></button>
+    <button type="button" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg data-icon="x"></svg></button>
     <div id="contact-photo" class="avatar profile" aria-hidden="true"></div>
     <h2 id="contact-name"></h2>
     <p id="contact-username" class="muted"></p>
@@ -224,76 +224,77 @@
 
 <dialog id="update-dialog" class="dialog" aria-labelledby="update-title" aria-describedby="update-text">
   <form method="dialog" class="dialog-form">
+    <button type="button" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg data-icon="x"></svg></button>
     <h2 id="update-title">Update 2gether</h2>
     <p id="update-text"></p>
     <div class="dialog-actions">
-      <button class="btn ghost" value="cancel">Later</button>
       <button id="update-download" class="btn primary" value="ok">Download</button>
     </div>
   </form>
 </dialog>
 
-<dialog id="call-menu" class="dialog" aria-label="More options">
+<dialog id="call-menu" class="dialog" aria-labelledby="call-menu-title">
   <form method="dialog" class="dialog-form">
+    <button type="button" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg data-icon="x"></svg></button>
+    <h2 id="call-menu-title">More options</h2>
     <ul class="list picks">
       <li><button id="audio-route" class="pick" type="button" aria-haspopup="dialog" hidden><span class="route"><svg data-icon="volume-2"></svg><bdi>Audio output</bdi></span></button></li>
       <li><button id="add-person" class="pick" type="button" aria-haspopup="dialog" hidden><span class="route"><svg data-icon="user-plus"></svg><bdi>Add someone to the call</bdi></span></button></li>
       <li><button id="share-screen" class="pick" type="button" hidden><span class="route"><svg data-icon="screen-share"></svg><bdi>Share your screen</bdi></span></button></li>
       <li><button id="ask-screen" class="pick" type="button" hidden><span class="route"><svg data-icon="eye"></svg><bdi>Ask to see their screen</bdi></span></button></li>
     </ul>
-    <div class="dialog-actions"><button class="btn ghost" value="cancel">Cancel</button></div>
   </form>
 </dialog>
 
 <dialog id="audio-dialog" class="dialog" aria-labelledby="audio-title">
   <form method="dialog" class="dialog-form">
+    <button type="button" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg data-icon="x"></svg></button>
     <h2 id="audio-title">Audio output</h2>
     <ul id="audio-list" class="list picks"></ul>
-    <div class="dialog-actions"><button class="btn ghost" value="cancel">Cancel</button></div>
   </form>
 </dialog>
 
 <dialog id="theme-dialog" class="dialog" aria-labelledby="theme-dialog-title">
   <form method="dialog" class="dialog-form">
+    <button type="button" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg data-icon="x"></svg></button>
     <h2 id="theme-dialog-title">Theme</h2>
     <fieldset class="choices" aria-labelledby="theme-dialog-title">
       <div class="choice"><input type="radio" name="theme" id="theme-system" value="system"><label for="theme-system">System</label></div>
       <div class="choice"><input type="radio" name="theme" id="theme-light" value="light"><label for="theme-light">Light</label></div>
       <div class="choice"><input type="radio" name="theme" id="theme-dark" value="dark"><label for="theme-dark">Dark</label></div>
     </fieldset>
-    <div class="dialog-actions"><button class="btn ghost" value="cancel">Cancel</button></div>
   </form>
 </dialog>
 
 <dialog id="tap-dialog" class="dialog" aria-labelledby="tap-dialog-title">
   <form method="dialog" class="dialog-form">
+    <button type="button" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg data-icon="x"></svg></button>
     <h2 id="tap-dialog-title">Tapping a photo starts</h2>
     <fieldset class="choices" aria-labelledby="tap-dialog-title">
       <div class="choice"><input type="radio" name="tap" id="tap-video" value="video"><label for="tap-video">Video call</label></div>
       <div class="choice"><input type="radio" name="tap" id="tap-voice" value="voice"><label for="tap-voice">Voice call</label></div>
     </fieldset>
-    <div class="dialog-actions"><button class="btn ghost" value="cancel">Cancel</button></div>
   </form>
 </dialog>
 
 <dialog id="lang-dialog" class="dialog" aria-labelledby="lang-dialog-title">
   <form method="dialog" class="dialog-form">
+    <button type="button" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg data-icon="x"></svg></button>
     <h2 id="lang-dialog-title">Language</h2>
     <fieldset class="choices" aria-labelledby="lang-dialog-title">
       <div class="choice"><input type="radio" name="lang" id="lang-system" value="system"><label for="lang-system">System</label></div>
       <div class="choice"><input type="radio" name="lang" id="lang-en" value="en"><label for="lang-en" lang="en">English</label></div>
       <div class="choice"><input type="radio" name="lang" id="lang-fa" value="fa"><label for="lang-fa" lang="fa">فارسی</label></div>
     </fieldset>
-    <div class="dialog-actions"><button class="btn ghost" value="cancel">Cancel</button></div>
   </form>
 </dialog>
 
 <dialog id="confirm-dialog" class="dialog" aria-labelledby="confirm-title" aria-describedby="confirm-text">
   <form method="dialog" class="dialog-form">
+    <button type="button" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg data-icon="x"></svg></button>
     <h2 id="confirm-title"></h2>
     <p id="confirm-text"></p>
     <div class="dialog-actions">
-      <button type="button" class="btn ghost" id="confirm-cancel">Cancel</button>
       <button value="ok" class="btn danger" id="confirm-ok">Remove</button>
     </div>
   </form>
@@ -301,6 +302,7 @@
 
 <dialog id="share-dialog" class="dialog" aria-labelledby="share-title" aria-describedby="share-text">
   <form method="dialog" class="dialog-form">
+    <button type="button" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg data-icon="x"></svg></button>
     <h2 id="share-title"></h2>
     <p id="share-text">They see everything on your screen until you stop sharing.</p>
     <label id="share-pip-row" class="settings-row" for="share-pip">
@@ -308,7 +310,6 @@
       <input id="share-pip" class="switch" type="checkbox" role="switch" aria-describedby="share-pip-hint">
     </label>
     <div class="dialog-actions">
-      <button type="button" class="btn ghost" id="share-cancel">Cancel</button>
       <button value="ok" class="btn primary" id="share-ok">Show my screen</button>
     </div>
   </form>

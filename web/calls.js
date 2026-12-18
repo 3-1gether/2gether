@@ -393,7 +393,9 @@ function signedOut(message) {
     $('auth-username').focus();
 }
 
-$('signout').onclick = () => {
+$('signout').onclick = async () => {
+    if(!await confirmDialog(t('Sign out?'), t('To use 2gether here again, you need your password or a new sign-in link.'), t('Sign out')))
+        return;
     let s = session;
     signedOut();
     fetch(API + 'logout', {method: 'POST', headers: {Authorization: `Bearer ${s}`}, signal: AbortSignal.timeout(5000)})
@@ -408,7 +410,6 @@ $('password-button').onclick = () => {
     $('password-dialog').showModal();
 };
 
-$('password-cancel').onclick = () => $('password-dialog').close();
 
 $('password-form').onsubmit = async e => {
     e.preventDefault();
@@ -455,6 +456,8 @@ $('photo-input').onchange = async () => {
 };
 
 $('photo-remove').onclick = async () => {
+    if(!await confirmDialog(t('Remove your photo?'), t('People see your initial instead.'), t('Remove')))
+        return;
     try {
         await api('DELETE', 'avatar');
         setMyProfile(myName, 0);
@@ -652,7 +655,6 @@ $('name-button').onclick = () => {
     $('name-dialog').showModal();
 };
 
-$('name-cancel').onclick = () => $('name-dialog').close();
 
 $('name-form').onsubmit = async e => {
     e.preventDefault();
@@ -945,7 +947,6 @@ $('add-open').onclick = () => {
     $('add-dialog').showModal();
     $('add-username').focus();
 };
-$('add-cancel').onclick = () => $('add-dialog').close();
 
 $('add-form').onsubmit = async e => {
     e.preventDefault();
@@ -964,6 +965,9 @@ $('add-form').onsubmit = async e => {
 };
 
 /** Asks a yes/no question in a modal dialog; resolves to true if confirmed. */
+for(let b of document.querySelectorAll('[data-close]'))
+    b.onclick = () => b.closest('dialog').close('cancel');
+
 function confirmDialog(title, text, ok, safe = false) {
     let d = $('confirm-dialog');
     $('confirm-title').textContent = title;
@@ -972,12 +976,11 @@ function confirmDialog(title, text, ok, safe = false) {
     $('confirm-ok').className = 'btn ' + (safe ? 'primary' : 'danger'); // red for what can't be undone
     d.returnValue = '';
     d.showModal();
-    $('confirm-cancel').focus();
+    d.querySelector('.dialog-close').focus(); // nothing happens unless chosen
     return new Promise(resolve => d.addEventListener(
         'close', () => resolve(d.returnValue === 'ok'), {once: true}));
 }
 
-$('confirm-cancel').onclick = () => $('confirm-dialog').close('cancel');
 
 /** A contact's card: a large picture, name, presence; call them or remove them. */
 function showContact(username) {
@@ -2422,7 +2425,7 @@ function shareDialog(c, title) {
         t("Show {name}'s camera in a small window", {name: shown(c.name, c.peer)});
     d.returnValue = '';
     d.showModal();
-    $('share-cancel').focus();
+    d.querySelector('.dialog-close').focus();
     return new Promise(resolve => d.addEventListener('close', () => {
         let yes = d.returnValue === 'ok';
         if(yes && pip)
@@ -2431,7 +2434,6 @@ function shareDialog(c, title) {
     }, {once: true}));
 }
 
-$('share-cancel').onclick = () => $('share-dialog').close('cancel');
 
 /** Android asks the user, then sends the screen (see 'twogether-screen'); a browser shows its picker. */
 async function startSharing(c) {

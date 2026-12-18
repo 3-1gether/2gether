@@ -86,12 +86,12 @@
 
 <dialog id="add-dialog" class="dialog" aria-labelledby="add-title">
   <form id="add-form" class="dialog-form" method="dialog">
+    <button type="button" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
     <h2 id="add-title">Add account</h2>
     <div class="field"><label for="add-username">Username</label><input id="add-username" autocapitalize="none" spellcheck="false" autocomplete="off" required></div>
     <div class="field"><label for="add-name">Name (optional)</label><input id="add-name" maxlength="64" autocomplete="off"></div>
     <p id="add-error" class="error" role="alert"></p>
     <div class="dialog-actions">
-      <button type="button" class="btn ghost" data-close>Cancel</button>
       <button type="submit" class="btn primary">Add</button>
     </div>
   </form>
@@ -99,19 +99,20 @@
 
 <dialog id="link-dialog" class="dialog" aria-labelledby="link-title">
   <form class="dialog-form" method="dialog">
+    <button type="button" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
     <h2 id="link-title">Invite link</h2>
     <p id="link-text" class="muted"></p>
     <input id="link-url" readonly dir="ltr" aria-labelledby="link-title">
     <div class="dialog-actions">
-      <button id="link-share" type="button" class="btn ghost" hidden>Share</button>
-      <button id="link-copy" type="button" class="btn ghost">Copy</button>
-      <button type="submit" class="btn primary">Done</button>
+      <button id="link-share" type="button" class="btn" hidden>Share</button>
+      <button id="link-copy" type="button" class="btn primary">Copy</button>
     </div>
   </form>
 </dialog>
 
 <dialog id="account-dialog" class="dialog" aria-labelledby="account-name">
   <form class="dialog-form" method="dialog">
+    <button type="button" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
     <div class="account-head">
       <span id="account-avatar" class="avatar" aria-hidden="true"></span>
       <div class="row-main">
@@ -158,12 +159,12 @@
       <button id="account-role" type="button" class="settings-row"></button>
       <button id="account-delete" type="button" class="settings-row danger">Delete account</button>
     </div>
-    <div class="dialog-actions"><button type="submit" class="btn ghost">Close</button></div>
   </form>
 </dialog>
 
 <dialog id="contacts-dialog" class="dialog" aria-labelledby="contacts-title">
   <form id="contacts-form" class="dialog-form" method="dialog">
+    <button type="button" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
     <h2 id="contacts-title"></h2>
     <p class="muted">In this order on their phone in simple mode.</p>
     <ul id="contact-list" class="list"></ul>
@@ -172,17 +173,16 @@
       <label for="contact-pick">Add a contact</label>
       <div class="pick-row"><select id="contact-pick"></select><button id="contact-add" type="submit" class="btn primary small">Add</button></div>
     </div>
-    <div class="dialog-actions"><button type="button" class="btn ghost" data-close>Done</button></div>
   </form>
 </dialog>
 
 <dialog id="rename-dialog" class="dialog" aria-labelledby="rename-title">
   <form id="rename-form" class="dialog-form" method="dialog">
+    <button type="button" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
     <h2 id="rename-title">Rename</h2>
     <div class="field"><label for="rename-input">Name</label><input id="rename-input" maxlength="64" autocomplete="off"></div>
     <p id="rename-error" class="error" role="alert"></p>
     <div class="dialog-actions">
-      <button type="button" class="btn ghost" data-close>Cancel</button>
       <button type="submit" class="btn primary">Save</button>
     </div>
   </form>
@@ -190,13 +190,13 @@
 
 <dialog id="password-dialog" class="dialog" aria-labelledby="password-title">
   <form id="password-form" class="dialog-form" method="dialog">
+    <button type="button" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
     <h2 id="password-title"></h2>
     <p id="password-text" class="muted"></p>
     <div class="field"><label for="password-input">New password</label><input id="password-input" type="password" minlength="8" required autocomplete="new-password" dir="ltr"></div>
     <p><button id="password-suggest" type="button" class="link">Suggest one that's easy to read out</button></p>
     <p id="password-error" class="error" role="alert"></p>
     <div class="dialog-actions">
-      <button type="button" class="btn ghost" data-close>Cancel</button>
       <button type="submit" class="btn primary">Save</button>
     </div>
   </form>
@@ -204,9 +204,9 @@
 
 <dialog id="confirm-dialog" class="dialog" aria-labelledby="confirm-text">
   <form class="dialog-form" method="dialog">
+    <button type="button" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
     <p id="confirm-text"></p>
     <div class="dialog-actions">
-      <button type="button" class="btn ghost" data-close>Cancel</button>
       <button id="confirm-ok" type="button" class="btn danger"></button>
     </div>
   </form>

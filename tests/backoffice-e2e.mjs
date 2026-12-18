@@ -250,7 +250,7 @@ try {
     await boss.shot('invite-link');
     const url = new URL(await boss.ev(`document.getElementById('link-url').value`));
     if (url.origin + url.pathname !== `${BASE}/invite/${NEWBIE}` || !url.searchParams.get('code')) throw new Error(`link: ${url}`);
-    await boss.click('#link-dialog [type=submit]');
+    await boss.click('#link-dialog .dialog-close');
     await boss.waitFor(`${rowText(NEWBIE)}.includes('Invited, not joined yet') && ${row(NEWBIE)}.querySelector('.row-title').textContent === 'Newbie N' + ${JSON.stringify(NEWBIE)}`, 'invited row');
     const claim = (password) => call('POST', 'claim', { username: NEWBIE, code: url.searchParams.get('code'), password }, '');
     const c = await claim(PASSWORD);
@@ -267,7 +267,7 @@ try {
     await boss.shot('sign-in-link');
     const url = new URL(await boss.ev(`document.getElementById('link-url').value`));
     if (url.origin + url.pathname !== `${BASE}/invite/${NEWBIE}` || !url.searchParams.get('signin')) throw new Error(`link: ${url}`);
-    await boss.click('#link-dialog [type=submit]');
+    await boss.click('#link-dialog .dialog-close');
     const n = await tab('newbie');
     await n.goto(url.href);
     await n.waitFor(`${visible('#home')} && location.hash === ''`, 'signed in by the link');
@@ -295,13 +295,13 @@ try {
     if ((await call('POST', 'login', { username: NEWBIE, password: 'a new password' }, '')).status !== 200) throw new Error('the new password');
     if ((await call('POST', 'login', { username: NEWBIE, password: PASSWORD }, '')).status !== 401) throw new Error('the old password still works');
     if ((await call('GET', 'me', undefined, `Bearer ${newbieSession}`)).status !== 200) throw new Error('signed out');
-    await boss.click('#account-dialog [type=submit]');
+    await boss.click('#account-dialog .dialog-close');
   });
 
   await step('rename, roles (never your own), a password reset link that signs them out', async () => {
     await manage(boss, BOSS);
     if (await boss.ev(`${visible('#account-role')} || ${visible('#account-delete')}`)) throw new Error('can change their own role or delete themselves');
-    await boss.click('#account-dialog [type=submit]');
+    await boss.click('#account-dialog .dialog-close');
     await manage(boss, NEWBIE);
     await boss.click('#account-rename');
     await boss.fill('#rename-input', 'Nina');
@@ -310,9 +310,14 @@ try {
     await manage(boss, NEWBIE);
     if (await boss.ev(text('#account-role')) !== 'Make admin') throw new Error('role button');
     await boss.click('#account-role');
+    // Asked first, in red: an admin can manage every account.
+    await boss.waitFor(`${visible('#confirm-dialog')} && ${text('#confirm-ok')} === 'Make admin' && document.getElementById('confirm-ok').classList.contains('danger')`, 'asked first');
+    await boss.click('#confirm-ok');
     await boss.waitFor(`${row(NEWBIE)}.querySelector('.tag')?.textContent === 'Admin'`, 'admin now');
     await manage(boss, NEWBIE);
     await boss.click('#account-role');
+    await boss.waitFor(`${visible('#confirm-dialog')} && ${text('#confirm-ok')} === 'Remove admin role'`, 'asked again');
+    await boss.click('#confirm-ok');
     await boss.waitFor(`!${row(NEWBIE)}.querySelector('.tag')`, 'not admin');
     await manage(boss, NEWBIE);
     if (await boss.ev(text('#account-invite')) !== 'Reset password') throw new Error('reset button');
@@ -320,7 +325,7 @@ try {
     await boss.waitFor(`${visible('#confirm-dialog')} && ${text('#confirm-text')}.includes('signed out')`, 'confirm');
     await boss.click('#confirm-ok');
     await boss.waitFor(`${visible('#link-dialog')} && ${text('#link-title')} === 'Password reset link'`, 'new link');
-    await boss.click('#link-dialog [type=submit]');
+    await boss.click('#link-dialog .dialog-close');
     if ((await call('GET', 'me', undefined, `Bearer ${newbieSession}`)).status !== 401) throw new Error('still signed in');
     await boss.waitFor(`${rowText(NEWBIE)}.includes('Invited, not joined yet')`, 'invited again');
   });
@@ -370,6 +375,8 @@ try {
     await p.waitFor(`!!${contactRow(BOSS)}`, "boss on pat's phone");
     await boss.shot('their-contacts');
     await boss.ev(`document.querySelector('#contact-list .row button').click(); true`);
+    await boss.waitFor(`${visible('#confirm-dialog')} && ${text('#confirm-ok')} === 'Remove'`, 'asked first');
+    await boss.click('#confirm-ok');
     await p.waitFor(`!${contactRow(KIM)} && !!${contactRow(BOSS)}`, "kim gone from pat's phone");
     await boss.click('#contacts-dialog [data-close]');
     await boss.waitFor(`${text('#account-contacts-count')} === '1'`, 'the count');
@@ -426,7 +433,7 @@ try {
     const crop = `!!document.querySelector('.crop-dialog')?.open`;
     await boss.files('#account-photo-input', [photo]);
     await boss.waitFor(crop, 'crop dialog');
-    await boss.click('.crop-dialog button[value=cancel]');
+    await boss.click('.crop-dialog .dialog-close');
     await boss.waitFor(`!${crop} && !document.querySelector('#account-avatar img') && !${visible('#account-photo-remove')}`, 'cancelled: no photo');
     await boss.files('#account-photo-input', [photo]);
     await boss.waitFor(crop, 'crop dialog again');
@@ -434,6 +441,8 @@ try {
     await boss.waitFor(`${text('#toast')} === 'Photo changed' && ${visible('#account-photo-remove')} && !!document.querySelector('#account-avatar img')`, 'photo changed');
     await p.waitFor(`!!document.querySelector('#me-avatar img')`, 'pat has it');
     await boss.click('#account-photo-remove');
+    await boss.waitFor(`${visible('#confirm-dialog')} && ${text('#confirm-text')}.startsWith("Remove ")`, 'asked first');
+    await boss.click('#confirm-ok');
     await boss.waitFor(`!${visible('#account-photo-remove')}`, 'photo removed');
     await p.waitFor(`!document.querySelector('#me-avatar img')`, 'gone on pat\'s phone too');
 
@@ -442,7 +451,7 @@ try {
     await p.waitFor(`document.documentElement.lang === 'fa' && document.documentElement.dir === 'rtl' && ${visible('#home')}`, 'pat in Persian', 20000);
     if ((await call('PUT', `admin/settings/${PAT}`, { lang: 'en' })).status !== 204) throw new Error('back to English');
     await p.waitFor(`document.documentElement.lang === 'en' && ${visible('#home')}`, 'pat in English', 20000);
-    await boss.click('#account-dialog [type=submit]');
+    await boss.click('#account-dialog .dialog-close');
   });
 
   await step('delete an account: confirmed, then gone', async () => {

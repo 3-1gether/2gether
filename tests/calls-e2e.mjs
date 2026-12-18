@@ -328,6 +328,9 @@ try {
   await step('sign out, sign in again; the session survives a reload', async () => {
     await alice.click('#settings-button');
     await alice.click('#signout');
+    // Asked first: signing out isn't undone by a tap.
+    await alice.waitFor(`document.getElementById('confirm-dialog').open && ${text('#confirm-title')} === 'Sign out?' && document.getElementById('confirm-ok').classList.contains('danger')`, 'asked first');
+    await alice.click('#confirm-ok');
     await alice.waitFor(visible('#auth-form') + ` && localStorage.getItem('twogether-calls-session') === null`, 'signed out');
     await signIn(alice, ALICE);
     await alice.goto(APP);
@@ -349,7 +352,7 @@ try {
     await alice.fill('#add-username', `nobody-${RUN}`);
     await alice.ev(`document.getElementById('add-form').requestSubmit(); true`, true);
     await alice.waitFor(`${text('#add-error')}.includes('There is no user') && document.getElementById('add-dialog').open`, 'unknown user refused');
-    await alice.click('#add-cancel');
+    await alice.click('#add-dialog .dialog-close');
     await addContact(alice, BOB);
     await alice.waitFor(`${contactRow(BOB)}.querySelector('.row-sub').textContent === 'Online' && !!${contactRow(BOB)}.querySelector('.dot.online')`, 'bob online');
     await addContact(bob, ALICE);
@@ -689,7 +692,7 @@ try {
     await bob.click('#call-menu-button');
     await bob.waitFor(`[...document.querySelectorAll('#call-menu .pick')].filter((b) => !b.hidden).map((b) => b.textContent).join() === 'Audio output: Buds,Add someone to the call,Share your screen,Ask to see their screen'`, "bob's menu");
     await bob.shot('call-menu-phone');
-    await bob.click('#call-menu [value=cancel]');
+    await bob.click('#call-menu .dialog-close');
     await bob.waitFor(`!document.getElementById('call-menu').open`, 'menu closed');
     // "Can I see your screen?": alice asks, bob says yes (Android then asks him once more).
     await alice.waitFor(inMenu('#ask-screen'), "alice can ask for bob's screen");
@@ -705,7 +708,7 @@ try {
     // Sharing from the app: may alice's drawing show over his apps? Not yet.
     await bob.waitFor(confirmTitle(`Let ${ALICE} point at things on your screen?`), 'bob asked about drawing');
     await bob.shot('draw-allow-phone');
-    await bob.click('#confirm-cancel');
+    await bob.click('#confirm-dialog .dialog-close');
     const sees = `(document.getElementById('call').classList.contains('has-screen') && document.querySelectorAll('#grid .tile').length === 2
       && [...document.querySelectorAll('#grid .tile.screen video')].some((v) => v.videoWidth === 320 && !v.paused)
       && ${text('#grid .tile.screen .tile-name')} === ${JSON.stringify(`${BOB}'s screen`)})`;
@@ -735,7 +738,7 @@ try {
     await alice.waitFor(inMenu('#ask-screen'), 'alice can ask again');
     await fromMenu(alice, '#ask-screen');
     await bob.waitFor(shareAsked(`${ALICE} wants to see your screen`), 'bob is asked again');
-    await bob.click('#share-cancel');
+    await bob.click('#share-dialog .dialog-close');
     await alice.waitFor(toast(`${BOB} said not now`), 'alice told not now');
     // Bob shares by himself, keeping alice in a small window this time.
     await fromMenu(bob, '#share-screen');
@@ -937,7 +940,7 @@ try {
     // Refused by the server: the dialog stays open and says why.
     await saveName('x'.repeat(65));
     await alice.waitFor(`${text('#name-error')}.includes('64 characters') && document.getElementById('name-dialog').open`, 'too long refused');
-    await alice.click('#name-cancel');
+    await alice.click('#name-dialog .dialog-close');
     await alice.click('#settings-back');
     // Empty: back to the username.
     await saveName('');
@@ -976,7 +979,7 @@ try {
     const side = Math.round(200 - 40 / scale);
     if (size !== `${side}x${side}`) throw new Error(`photo is ${size}, not ${side}x${side}`); // the square chosen, not enlarged
     await alice.shot('photo-settings');
-    await alice.click('#name-cancel');
+    await alice.click('#name-dialog .dialog-close');
     await alice.click('#settings-back');
     // Bob has alice as a contact: her row updates at once; her call shows it while ringing.
     await bob.waitFor(`!!${contactRow(ALICE)}.querySelector('.avatar img')?.naturalWidth`, 'bob sees the photo');
@@ -989,8 +992,10 @@ try {
     await alice.click('#name-button');
     await alice.waitFor(visible('#photo-remove'), 'remove offered');
     await alice.click('#photo-remove');
+    await alice.waitFor(`document.getElementById('confirm-dialog').open && ${text('#confirm-title')} === 'Remove your photo?'`, 'asked first');
+    await alice.click('#confirm-ok');
     await alice.waitFor(`!${img('#settings-avatar')} && !${img('#me-avatar')} && document.getElementById('me-avatar').textContent === document.getElementById('settings-name').textContent[0] && ${toast('photo was removed')} && document.getElementById('photo-remove').hidden`, 'photo removed: the initial on the settings button');
-    await alice.click('#name-cancel');
+    await alice.click('#name-dialog .dialog-close');
     await alice.click('#settings-back');
     await bob.waitFor(`!${contactRow(ALICE)}.querySelector('.avatar img') && ${contactRow(ALICE)}.querySelector('.avatar').textContent === ${JSON.stringify(ALICE[0])}`, 'bob sees the initial again');
   });
@@ -1110,6 +1115,8 @@ try {
     if (await bob.ev(`bridgeCalls.some((c) => c[0] === 'signedOut')`)) throw new Error('signedOut before signing out');
     await bob.click('#settings-button');
     await bob.click('#signout');
+    await bob.waitFor(`document.getElementById('confirm-dialog').open`, 'asked first');
+    await bob.click('#confirm-ok');
     await bob.waitFor(visible('#auth-form') + ` && bridgeCalls.at(-1)[0] === 'signedOut'`, 'bob signed out, the app told');
     const bridge = await bob.ev(`bridgeCalls.map((c) => c.join(':'))`);
     if (bridge.at(-2) !== 'unregisterPush:200') throw new Error(`unregisterPush must come before logout: ${bridge}`);

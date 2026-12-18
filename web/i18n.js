@@ -122,6 +122,11 @@ const FA = {
     'Your photo was changed.': 'عکستان تغییر کرد.',
     "Couldn't read that picture.": 'این تصویر خوانده نشد.',
     'Your photo was removed.': 'عکستان حذف شد.',
+    'Sign out?': 'از حساب خارج می‌شوید؟',
+    'To use 2gether here again, you need your password or a new sign-in link.':
+        'برای استفادهٔ دوباره از 2gether در اینجا، به رمز عبورتان یا یک پیوند ورود تازه نیاز دارید.',
+    'Remove your photo?': 'عکستان حذف شود؟',
+    'People see your initial instead.': 'به جای آن، حرف اول نامتان دیده می‌شود.',
     'Your contacts see this name. They find you by your username, {username}.':
         'مخاطبانتان این نام را می‌بینند. شما را با نام کاربری‌تان، {username}، پیدا می‌کنند.',
     'Your name was changed.': 'نامتان تغییر کرد.',

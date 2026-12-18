@@ -180,6 +180,9 @@ input[type=range] { accent-color: var(--accent); }
 .dialog-form { display: flex; flex-direction: column; gap: 14px; }
 .dialog-form h2 { margin: 0; }
 .dialog-actions { display: flex; justify-content: flex-end; gap: 8px; margin-top: 4px; }
+/* Every dialog closes the same way: ✕ in the top corner (the end side); the bottom holds only its actions. */
+.dialog-close { position: absolute; top: 12px; inset-inline-end: 12px; }
+.dialog-close + * { padding-inline-end: 36px; }
 /* web/photo.js: the square of a photo to keep, darkened around, with the circle a photo shows as. */
 .crop-stage { position: relative; align-self: center; overflow: hidden; touch-action: none; user-select: none; -webkit-user-select: none; }
 .crop-stage img { display: block; max-width: min(100%, 480px); max-height: 55vh; }

@@ -478,6 +478,8 @@ $('account-photo-input').onchange = () => act(async () => {
 });
 
 $('account-photo-remove').onclick = () => act(async () => {
+    if(!await confirmAction(t("Remove {name}'s photo? People see their initial instead.", {name: shown(current)}), t('Remove')))
+        return;
     await api('DELETE', `admin/avatars/${user()}`);
     toast(t('Photo removed'));
 });
@@ -504,7 +506,10 @@ function fillContacts() {
         let remove = el('button', 'btn ghost small', t('Remove'));
         remove.type = 'button';
         remove.setAttribute('aria-label', t('Remove {name}', {name: nameOf(u)}));
-        remove.onclick = () => act(() => api('DELETE', `admin/contacts/${user()}/${encodeURIComponent(u)}`));
+        remove.onclick = () => act(async () => {
+            if(await confirmAction(t("Remove {contact} from {name}'s contacts? You can add them again later.", {contact: nameOf(u), name: shown(current)}), t('Remove')))
+                await api('DELETE', `admin/contacts/${user()}/${encodeURIComponent(u)}`);
+        });
         let main = el('div', 'row-main');
         main.append(el('span', 'row-title', nameOf(u)));
         li.append(pic, main, remove);
@@ -623,6 +628,10 @@ $('rename-form').onsubmit = async e => {
 
 $('account-role').onclick = () => act(async () => {
     let a = current;
+    if(!await confirmAction(a.admin ? t('{name} will no longer be able to manage accounts on this server.', {name: shown(a)}) :
+        t('{name} will be able to manage every account on this server, including yours.', {name: shown(a)}),
+        a.admin ? t('Remove admin role') : t('Make admin')))
+        return;
     await api('PUT', `admin/roles/${encodeURIComponent(a.username)}`, {admin: !a.admin});
     $('account-dialog').close();
     toast(t(a.admin ? '{name} is no longer an admin' : '{name} is an admin now', {name: shown(a)}));

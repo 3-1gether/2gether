@@ -328,7 +328,7 @@ label.settings-row, .settings-row label { cursor: pointer; color: var(--text); f
 .row-open { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; padding: 0; border: 0; border-radius: 12px; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
 .contact-card { text-align: center; }
 .contact-card .dialog-form { align-items: center; gap: 6px; position: relative; }
-.card-close { position: absolute; inset-inline-end: -10px; top: -10px; }
+.contact-card .dialog-close + * { padding-inline-end: 0; }
 .profile-photo { display: flex; flex-direction: column; align-items: center; gap: 10px; }
 .profile-photo > div { display: flex; flex-wrap: wrap; justify-content: center; gap: 8px; }
 .avatar.profile { width: 168px; height: 168px; font-size: 64px; margin: 6px auto 10px; }

@@ -25,11 +25,13 @@ function cropDialog(img) {
     let dialog = document.createElement('dialog');
     dialog.className = 'dialog crop-dialog';
     dialog.innerHTML = `<form method="dialog" class="dialog-form">
+  <button type="button" class="icon-btn subtle dialog-close" aria-label="Close" title="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
   <h2>Crop the photo</h2>
   <div class="crop-stage"><div class="crop-box" tabindex="0" aria-label="Part of the photo to keep: arrow keys move it, + and − resize it"><span class="crop-handle"></span></div></div>
   <p class="muted">Drag the square to move it, or its corner to resize it.</p>
-  <div class="dialog-actions"><button class="btn ghost" value="cancel">Cancel</button><button class="btn primary" value="ok" autofocus>Use photo</button></div>
+  <div class="dialog-actions"><button class="btn primary" value="ok" autofocus>Use photo</button></div>
 </form>`;
+    dialog.querySelector('.dialog-close').onclick = () => dialog.close('cancel');
     let stage = dialog.querySelector('.crop-stage'), box = dialog.querySelector('.crop-box');
     stage.prepend(img);
     if(typeof translatePage === 'function')
