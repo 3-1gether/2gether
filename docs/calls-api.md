@@ -378,6 +378,9 @@ message to the app (`webkit.messageHandlers.twogether`) and returns at once, so 
   on a canvas and sends its `captureStream()`.
   Android 14+ is asked for the whole screen only (no "a single app" choice).
 - `TwogetherNative.stopScreenShare()` (Android only).
+- `TwogetherNative.setSharingPip(on)` (Android, 1.9.2+): before each share, whether the call goes to
+  picture-in-picture while the screen is shared (the page's dialog: off unless chosen, as the small
+  window would be in the shared screen too). Without it, the app keeps going to picture-in-picture.
 - `TwogetherNative.canDrawOnScreen()`, `allowDrawOnScreen()` and `drawOnScreen(points, start)`
   (Android, 1.4+): whether others' drawing can show over every app (Android's "Display over
   other apps"), that switch in Android's settings, and a `draw` batch (`points` a JSON array of

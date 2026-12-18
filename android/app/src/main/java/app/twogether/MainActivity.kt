@@ -89,6 +89,9 @@ class MainActivity : ComponentActivity() {
 
     /** The screen being shared in the call, and the page's end of its message channel. */
     private var screen: ScreenShare? = null
+    /** Whether the call goes to picture-in-picture while the screen is shared: the page asks before
+     *  each share (off unless chosen, as the window would be in the shared screen too). */
+    @Volatile private var pipWhileSharing = true
     private var screenPort: WebMessagePort? = null
     /** What the others draw on the shared screen. */
     private val pointer by lazy { Pointer(this) }
@@ -500,7 +503,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (inGroup || inCall) {
+        if ((inGroup || inCall) && (screen == null || pipWhileSharing)) {
             enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build())
         }
     }
@@ -752,6 +755,12 @@ class MainActivity : ComponentActivity() {
             if (fromServer()) runOnUiThread {
                 if (inCall && screen == null) askScreen.launch(screenCaptureIntent())
             }
+        }
+
+        /** Before a share: whether the others stay in a small window meanwhile ([pipWhileSharing]). */
+        @JavascriptInterface
+        fun setSharingPip(on: Boolean) {
+            if (fromServer()) pipWhileSharing = on
         }
 
         @JavascriptInterface

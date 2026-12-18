@@ -299,6 +299,21 @@
   </form>
 </dialog>
 
+<dialog id="share-dialog" class="dialog" aria-labelledby="share-title" aria-describedby="share-text">
+  <form method="dialog" class="dialog-form">
+    <h2 id="share-title"></h2>
+    <p id="share-text">They see everything on your screen until you stop sharing.</p>
+    <label id="share-pip-row" class="settings-row" for="share-pip">
+      <span class="row-main"><span id="share-pip-label"></span><span id="share-pip-hint" class="row-hint">If on, it shows in your shared screen too</span></span>
+      <input id="share-pip" class="switch" type="checkbox" role="switch" aria-describedby="share-pip-hint">
+    </label>
+    <div class="dialog-actions">
+      <button type="button" class="btn ghost" id="share-cancel">Cancel</button>
+      <button value="ok" class="btn primary" id="share-ok">Show my screen</button>
+    </div>
+  </form>
+</dialog>
+
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 <div id="announcer" class="sr-only" aria-live="assertive"></div>
 </body>

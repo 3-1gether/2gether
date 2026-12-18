@@ -2400,8 +2400,45 @@ $('share-screen').onclick = async () => {
         stopScreenShare();
         return;
     }
+    // The app asks first (the small window); a browser's own picker is enough.
+    if(window.TwogetherNative && !await shareDialog(c, t('Share your screen')))
+        return;
+    startSharing(c);
+};
+
+/**
+ * Before sharing from the app, or when asked to: what they'll see, and whether the others stay in
+ * a small window (picture-in-picture) while the screen is shared, off unless chosen: the window
+ * would be in the shared screen too. Only the app (1.9.2+) can leave it out; browsers have none.
+ */
+function shareDialog(c, title) {
+    let d = $('share-dialog'), n = window.TwogetherNative;
+    let pip = !!n && typeof n.setSharingPip === 'function';
+    let others = (c.members || []).filter(m => m.username !== me);
+    $('share-title').textContent = title;
+    $('share-pip-row').hidden = !pip;
+    $('share-pip').checked = false;
+    $('share-pip-label').textContent = others.length > 1 ? t("Show the others' cameras in a small window") :
+        t("Show {name}'s camera in a small window", {name: shown(c.name, c.peer)});
+    d.returnValue = '';
+    d.showModal();
+    $('share-cancel').focus();
+    return new Promise(resolve => d.addEventListener('close', () => {
+        let yes = d.returnValue === 'ok';
+        if(yes && pip)
+            native('setSharingPip', $('share-pip').checked);
+        resolve(yes);
+    }, {once: true}));
+}
+
+$('share-cancel').onclick = () => $('share-dialog').close('cancel');
+
+/** Android asks the user, then sends the screen (see 'twogether-screen'); a browser shows its picker. */
+async function startSharing(c) {
+    if(current !== c || c.state !== 'active' || c.screen)
+        return;
     if(window.TwogetherNative) {
-        native('startScreenShare'); // Android asks the user, then sends the screen: see 'twogether-screen'
+        native('startScreenShare');
         return;
     }
     let stream;
@@ -2549,12 +2586,10 @@ async function askedForScreen(username) {
         reply('cannot');
         return;
     }
-    let yes = await confirmDialog(t('{name} wants to see your screen', {name}),
-        t('They see everything on your screen until you stop sharing.'), t('Show my screen'), true);
-    if(!yes)
+    if(!await shareDialog(c, t('{name} wants to see your screen', {name})))
         reply('declined');
-    else if(current === c && !c.screen)
-        $('share-screen').onclick(); // Android, or the browser, asks once more
+    else
+        startSharing(c); // Android, or the browser, asks once more
 }
 
 /** Android shows the others' drawing over every app only once 2gether may display over other

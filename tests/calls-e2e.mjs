@@ -677,6 +677,7 @@ try {
           }, 100);
         },
         stopScreenShare: () => { bridgeCalls.push(['stopScreenShare']); clearInterval(window.screenTimer); },
+        setSharingPip: (on) => bridgeCalls.push(['setSharingPip', on]),
         canDrawOnScreen: () => !!window.drawAllowed,
         allowDrawOnScreen: () => bridgeCalls.push(['allowDrawOnScreen']),
         drawOnScreen: (p, start) => { if (!window.drawAllowed) return false; drawn.push([JSON.parse(p), start]); return true; },
@@ -694,9 +695,13 @@ try {
     await alice.waitFor(inMenu('#ask-screen'), "alice can ask for bob's screen");
     await fromMenu(alice, '#ask-screen');
     const confirmTitle = (s) => `(document.getElementById('confirm-dialog').open && ${text('#confirm-title')} === ${JSON.stringify(s)})`;
-    await bob.waitFor(confirmTitle(`${ALICE} wants to see your screen`), 'bob is asked');
+    // Asked, with the small window off unless he turns it on (it would be in his shared screen).
+    const shareAsked = (title) => `(document.getElementById('share-dialog').open && ${text('#share-title')} === ${JSON.stringify(title)})`;
+    const pipOff = `(${visible('#share-pip-row')} && !document.getElementById('share-pip').checked && ${text('#share-pip-label')} === ${JSON.stringify(`Show ${ALICE}'s camera in a small window`)})`;
+    await bob.waitFor(`${shareAsked(`${ALICE} wants to see your screen`)} && ${pipOff}`, 'bob is asked, the small window off');
     await bob.shot('screen-asked-phone');
-    await bob.click('#confirm-ok');
+    await bob.click('#share-ok');
+    await bob.waitFor(`bridgeCalls.map((c) => c.join(':')).join().includes('setSharingPip:false,startScreenShare')`, 'no small window, then sharing');
     // Sharing from the app: may alice's drawing show over his apps? Not yet.
     await bob.waitFor(confirmTitle(`Let ${ALICE} point at things on your screen?`), 'bob asked about drawing');
     await bob.shot('draw-allow-phone');
@@ -729,12 +734,22 @@ try {
     // Asked again, bob says not now.
     await alice.waitFor(inMenu('#ask-screen'), 'alice can ask again');
     await fromMenu(alice, '#ask-screen');
-    await bob.waitFor(confirmTitle(`${ALICE} wants to see your screen`), 'bob is asked again');
-    await bob.click('#confirm-cancel');
+    await bob.waitFor(shareAsked(`${ALICE} wants to see your screen`), 'bob is asked again');
+    await bob.click('#share-cancel');
     await alice.waitFor(toast(`${BOB} said not now`), 'alice told not now');
+    // Bob shares by himself, keeping alice in a small window this time.
+    await fromMenu(bob, '#share-screen');
+    await bob.waitFor(`${shareAsked('Share your screen')} && ${pipOff}`, 'bob asked first, the small window off');
+    await bob.click('#share-pip');
+    await bob.click('#share-ok');
+    await bob.waitFor(`bridgeCalls.map((c) => c.join(':')).join().endsWith('setSharingPip:true,startScreenShare') && ${pressed} === 'true'`, 'small window on, then sharing');
+    await fromMenu(bob, '#share-screen');
+    await bob.waitFor(`bridgeCalls.at(-1)[0] === 'stopScreenShare' && ${pressed} === 'false'`, 'bob stopped again');
     await alice.waitFor(`!document.getElementById('call').classList.contains('has-screen') && !document.querySelector('#grid .tile')`, 'the screen is gone for alice');
     // Stopped from Android's own controls: 'end' on the port.
     await fromMenu(bob, '#share-screen');
+    await bob.waitFor(shareAsked('Share your screen'), 'bob asked first');
+    await bob.click('#share-ok');
     await alice.waitFor(sees, 'shared again', 20000);
     await bob.ev(`screenPort.postMessage('end'); true`);
     await bob.waitFor(`${pressed} === 'false'`, 'bob stopped by Android');
