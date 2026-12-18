@@ -1553,8 +1553,8 @@ function updateControls() {
     $('mute').setAttribute('aria-pressed', muted);
     $('mute').setAttribute('aria-label', t(muted ? 'Unmute microphone' : 'Mute microphone'));
     setIcon($('mute').querySelector('svg'), muted ? 'mic-off' : 'mic');
-    let cameraOff = !!video && !video.enabled;
-    $('camera').hidden = !video;
+    // A voice call has no camera yet: the button turns it on (addCamera).
+    let cameraOff = !video || !video.enabled;
     $('flip').hidden = !video || cameraOff;
     $('add-person').hidden = c.state !== 'active' || !c.id;
     let share = $('share-screen');
@@ -1720,7 +1720,8 @@ function joinCall() {
             publish(conn);
             publishScreen(conn);
             // A shared screen reaches voice calls too.
-            conn.request({'': c.video ? ['audio', 'video'] : ['audio'], screenshare: ['video']});
+            // Video in a voice call too: it comes once someone turns their camera on.
+            conn.request({'': ['audio', 'video'], screenshare: ['video']});
             sendCamera(conn);
         }
     };
@@ -2217,13 +2218,47 @@ $('mute').onclick = () => {
     updateControls();
 };
 
-$('camera').onclick = () => {
-    let t = localStream && localStream.getVideoTracks()[0];
-    if(t)
-        t.enabled = !t.enabled;
+$('camera').onclick = async () => {
+    let v = localStream && localStream.getVideoTracks()[0];
+    if(v)
+        v.enabled = !v.enabled;
+    else if(!await addCamera())
+        return;
     sendCamera(sc);
     updateControls();
 };
+
+/** A voice call's camera, turned on: sent from now on (the connection renegotiates by itself, and
+ *  a reconnection publishes it with the rest), and the sound goes from the earpiece to the
+ *  speaker, as in a video call. */
+async function addCamera() {
+    let c = current;
+    if(!c || !localStream)
+        return false;
+    let v;
+    try {
+        let s = await navigator.mediaDevices.getUserMedia({video: {facingMode: 'user', width: {ideal: 1280}, height: {ideal: 720}}});
+        v = s.getVideoTracks()[0];
+    } catch(e) {
+        toast(t("Couldn't use the camera: {error}", {error: e.message}));
+        return false;
+    }
+    if(current !== c || !localStream) {
+        v.stop();
+        return false;
+    }
+    localStream.addTrack(v);
+    motion(v);
+    c.facing = 'user';
+    let up = sc && Object.values(sc.up).find(u => u.label === 'camera');
+    if(up)
+        preferBestVideo(up.pc.addTransceiver(v, {direction: 'sendonly', streams: [localStream]}));
+    native('callState', 'incall', true);
+    let routes = audioRoutes, speaker = routes && routes.routes.find(r => r.type === 'speaker');
+    if(speaker && routes.routes.find(r => r.id === routes.current)?.type === 'earpiece')
+        native('setAudioRoute', speaker.id);
+    return true;
+}
 
 $('flip').onclick = async () => {
     let c = current;

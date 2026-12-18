@@ -257,6 +257,7 @@ const FA = {
     'Calls need a secure (https) connection to use the microphone.':
         'برای استفاده از میکروفون، تماس به اتصال امن (https) نیاز دارد.',
     "Couldn't use the microphone: {error}": 'استفاده از میکروفون ممکن نشد: {error}',
+    "Couldn't use the camera: {error}": 'استفاده از دوربین ممکن نشد: {error}',
     "Couldn't use the camera; this is a voice call.": 'استفاده از دوربین ممکن نشد؛ این یک تماس صوتی است.',
     '{name} is on another call': '{name} در تماس دیگری است',
     "Couldn't join the call: {error}": 'پیوستن به تماس ممکن نشد: {error}',

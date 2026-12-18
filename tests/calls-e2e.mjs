@@ -597,7 +597,7 @@ try {
     await alice.waitFor(`[...document.querySelectorAll('#history .row')].find((r) => r.dataset.id === ${JSON.stringify(groupCallId)})?.querySelector('.row-title').textContent.includes(${JSON.stringify(`+ ${CAROL}`)})`, 'Recent names carol');
   });
 
-  await step('voice call: audio both ways, no camera', async () => {
+  await step('voice call: audio both ways, the camera off until turned on, then seen by the other side', async () => {
     await bob.ev(`${contactButton(ALICE, 'call-voice')}.click(); true`, true);
     await alice.waitFor(ringingFrom(BOB) + ` && ${text('#incoming-kind')} === 'Incoming voice call'`, 'alice rings');
     await alice.click('#accept-voice');
@@ -606,11 +606,21 @@ try {
     for (const t of [alice, bob]) {
       const r = await mediaFlows(t, ['audio']);
       if (r.video) throw new Error(`${t.name}: video in a voice call`);
-      const s = await t.ev(`({ local: localStream.getVideoTracks().length, cam: ${visible('#camera')}, avatar: ${visible('#call-avatar')}, remote: document.getElementById('call').classList.contains('remote-video') })`);
-      if (s.local || s.cam || !s.avatar || s.remote) throw new Error(`${t.name}: ${JSON.stringify(s)}`);
+      const s = await t.ev(`({ local: localStream.getVideoTracks().length, cam: ${visible('#camera')}, off: document.getElementById('camera').getAttribute('aria-pressed') === 'true', avatar: ${visible('#call-avatar')}, remote: document.getElementById('call').classList.contains('remote-video') })`);
+      if (s.local || !s.cam || !s.off || !s.avatar || s.remote) throw new Error(`${t.name}: ${JSON.stringify(s)}`);
     }
     if (!(await bob.ev(`bridgeCalls.map((c) => c.join(':'))`)).includes('callState:incall:false')) throw new Error('bridge: voice call not flagged');
     await bob.shot('voice-call-phone');
+    // Bob turns his camera on: alice sees him; his app is told the call has video now.
+    await bob.click('#camera');
+    await bob.waitFor(`localStream.getVideoTracks().length === 1 && document.getElementById('camera').getAttribute('aria-pressed') === 'false' && document.getElementById('call').classList.contains('local-video')`, 'bob camera on');
+    await mediaFlows(alice, ['audio', 'video']);
+    await alice.waitFor(`document.getElementById('call').classList.contains('remote-video')`, 'alice sees bob');
+    if (!(await bob.ev(`bridgeCalls.map((c) => c.join(':'))`)).includes('callState:incall:true')) throw new Error('bridge: video not flagged');
+    await alice.shot('voice-call-their-camera-on');
+    // Off again: alice sees his picture instead of black video.
+    await bob.click('#camera');
+    await alice.waitFor(`document.getElementById('call').classList.contains('peer-camera-off')`, 'alice: his camera off');
     await bob.click('#hangup');
     await alice.waitFor(idle, 'alice idle');
     await bob.waitFor(idle, 'bob idle');
