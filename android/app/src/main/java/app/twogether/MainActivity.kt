@@ -335,6 +335,8 @@ class MainActivity : ComponentActivity() {
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             MeetingService.stop(this)
+            // The call or meeting is over: close the small window, as phone apps do.
+            if (isInPictureInPictureMode) moveTaskToBack(false)
         }
     }
 
@@ -565,6 +567,9 @@ class MainActivity : ComponentActivity() {
         }
 
         web.webChromeClient = object : WebChromeClient() {
+            // A blank one: the default is a grey play button over each video until it starts.
+            override fun getDefaultVideoPoster(): Bitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
+
             override fun onPermissionRequest(request: PermissionRequest) {
                 runOnUiThread { askFor(request) }
             }
