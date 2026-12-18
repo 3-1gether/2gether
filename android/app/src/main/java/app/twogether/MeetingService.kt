@@ -15,17 +15,13 @@ import android.os.IBinder
 import androidx.core.content.ContextCompat
 
 /**
- * Keeps an ongoing meeting or call alive while the app is in the background: Android stops camera
+ * Keeps an ongoing call alive while the app is in the background: Android stops camera
  * and microphone access for background apps unless a foreground service of that type runs.
  */
 class MeetingService : Service() {
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
-        if (intent?.hasExtra(EXTRA_TITLE) == true) {
-            title = intent.getStringExtra(EXTRA_TITLE)
-            text = intent.getStringExtra(EXTRA_TEXT)
-        }
         // Only the types whose permission we hold may be claimed; audio playback always.
         var types = ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PLAYBACK
         // The camera and microphone types exist from Android 11; Android 10 needs only media playback.
@@ -37,8 +33,8 @@ class MeetingService : Service() {
         startForeground(
             NOTIFICATION_ID,
             notification(
-                title ?: getString(R.string.in_meeting),
-                if (projecting) getString(R.string.sharing_screen) else text,
+                getString(R.string.in_call),
+                if (projecting) getString(R.string.sharing_screen) else null,
             ),
             types,
         )
@@ -81,23 +77,16 @@ class MeetingService : Service() {
     }
 
     companion object {
-        private const val CHANNEL = "meeting"
+        private const val CHANNEL = "meeting" // the id phones already have (their settings for it)
         private const val NOTIFICATION_ID = 1
-        private const val EXTRA_TITLE = "title"
-        private const val EXTRA_TEXT = "text"
-        private var title: String? = null
-        private var text: String? = null
         private var running = false
         private var projecting = false
         private var onProjecting: (() -> Unit)? = null
 
-        /** "In a meeting" with the group's name, or "In a call". */
-        fun start(context: Context, title: String, text: String?) {
+        /** "In a call". */
+        fun start(context: Context) {
             running = true
-            ContextCompat.startForegroundService(
-                context,
-                Intent(context, MeetingService::class.java).putExtra(EXTRA_TITLE, title).putExtra(EXTRA_TEXT, text),
-            )
+            ContextCompat.startForegroundService(context, Intent(context, MeetingService::class.java))
         }
 
         /** Re-claims service types after the user granted camera or microphone. */

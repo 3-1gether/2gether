@@ -1,15 +1,16 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name" translatable="false">2gether</string>
-    <string name="setup_hint">2gether has no central server: calls go through one that you, or someone you trust, run. Enter its address; whoever invited you can tell you what it is. A Galène server\'s address works too, for meetings.</string>
+    <string name="setup_hint">2gether has no central server: calls go through one that you, or someone you trust, run. Enter its address; whoever invited you can tell you what it is.</string>
     <string name="setup_guide">How to set up a server</string>
     <string name="server_hint" translatable="false">meet.example.com:8443</string>
     <string name="connect">Connect</string>
     <string name="switch_server_title">Connect to %1$s?</string>
     <string name="switch_server">A link asks the app to use this server from now on. Only connect if you know it.</string>
     <string name="bad_address">That doesn\'t look like a server address.</string>
+    <string name="not_twogether">This address isn\'t a 2gether server.</string>
     <string name="cannot_reach">Couldn\'t reach the server: %1$s</string>
-    <string name="untrusted_certificate">This server\'s certificate isn\'t signed by a trusted authority (Galène servers often use a self-signed one).\n\nTrust it only if this fingerprint matches the server\'s data/cert.pem:\n\n%1$s</string>
+    <string name="untrusted_certificate">This server\'s certificate isn\'t signed by a trusted authority (servers run at home often use a self-signed one).\n\nTrust it only if this fingerprint matches the server\'s data/cert.pem:\n\n%1$s</string>
     <string name="changed_certificate">This server\'s certificate CHANGED since you last trusted it. This may mean someone is intercepting the connection.\n\nNew fingerprint:\n\n%1$s</string>
     <string name="trust">Trust</string>
     <string name="certificate_rejected">Certificate not trusted.</string>
@@ -17,10 +18,7 @@
     <string name="downloading">Downloading %1$s</string>
     <string name="saved">Saved %1$s to Downloads</string>
     <string name="save_failed">Couldn\'t save %1$s</string>
-    <string name="channel_name">Ongoing meeting or call</string>
-    <string name="in_meeting">In a meeting</string>
-    <string name="leave_meeting">Leave the meeting?</string>
-    <string name="leave">Leave</string>
+    <string name="channel_name">Ongoing call</string>
     <string name="in_call">In a call</string>
     <string name="ringing_channel">Incoming calls</string>
     <string name="loud_ringing_channel">Incoming calls, rung louder by the caller</string>

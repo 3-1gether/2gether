@@ -1,13 +1,14 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="setup_hint">2gether سرور مرکزی ندارد: تماس‌ها از سروری می‌گذرند که خودتان یا کسی که به او اعتماد دارید اداره می‌کند. نشانی آن را وارد کنید؛ کسی که شما را دعوت کرده نشانی را می‌داند. نشانی سرور Galène هم برای جلسه‌ها کار می‌کند.</string>
+    <string name="setup_hint">2gether سرور مرکزی ندارد: تماس‌ها از سروری می‌گذرند که خودتان یا کسی که به او اعتماد دارید اداره می‌کند. نشانی آن را وارد کنید؛ کسی که شما را دعوت کرده نشانی را می‌داند.</string>
     <string name="setup_guide">راه‌اندازی سرور</string>
     <string name="connect">اتصال</string>
     <string name="switch_server_title">اتصال به %1$s؟</string>
     <string name="switch_server">پیوندی از برنامه می‌خواهد از این پس از این سرور استفاده کند. فقط اگر آن را می‌شناسید وصل شوید.</string>
     <string name="bad_address">این شبیه نشانی سرور نیست.</string>
+    <string name="not_twogether">این نشانی سرور 2gether نیست.</string>
     <string name="cannot_reach">دسترسی به سرور ممکن نشد: %1$s</string>
-    <string name="untrusted_certificate">گواهی این سرور را مرجع معتبری امضا نکرده است (سرورهای Galène اغلب گواهی خودامضا دارند).\n\nفقط اگر این اثر انگشت با data/cert.pem سرور یکی است به آن اعتماد کنید:\n\n%1$s</string>
+    <string name="untrusted_certificate">گواهی این سرور را مرجع معتبری امضا نکرده است (سرورهایی که در خانه اجرا می‌شوند اغلب گواهی خودامضا دارند).\n\nفقط اگر این اثر انگشت با data/cert.pem سرور یکی است به آن اعتماد کنید:\n\n%1$s</string>
     <string name="changed_certificate">گواهی این سرور از آخرین باری که به آن اعتماد کردید تغییر کرده است. ممکن است کسی اتصال را شنود کند.\n\nاثر انگشت جدید:\n\n%1$s</string>
     <string name="trust">اعتماد</string>
     <string name="certificate_rejected">گواهی مورد اعتماد نیست.</string>
@@ -15,10 +16,7 @@
     <string name="downloading">در حال دریافت %1$s</string>
     <string name="saved">%1$s در «Downloads» ذخیره شد</string>
     <string name="save_failed">ذخیرهٔ %1$s ممکن نشد</string>
-    <string name="channel_name">جلسه یا تماس در جریان</string>
-    <string name="in_meeting">در جلسه</string>
-    <string name="leave_meeting">از جلسه خارج می‌شوید؟</string>
-    <string name="leave">خروج</string>
+    <string name="channel_name">تماس در جریان</string>
     <string name="in_call">در تماس</string>
     <string name="ringing_channel">تماس‌های ورودی</string>
     <string name="loud_ringing_channel">تماس‌های ورودی، با صدای بلندتر به درخواست تماس‌گیرنده</string>

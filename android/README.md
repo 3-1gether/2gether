@@ -1,9 +1,9 @@
 # 2gether for Android
 
-A thin native shell around the server's web UI (2gether or any Galène server). It opens the
-server's calls app (`/calls/`, one-to-one video and voice calls, see
-[../docs/calls-api.md](../docs/calls-api.md)), or the front page of a Galène server, which has
-none. The web page does the call or meeting; the app adds what a browser tab lacks on a phone:
+A thin native shell around a 2gether server's calls app (`/calls/`, video and voice calls with up
+to six people, see [../docs/calls-api.md](../docs/calls-api.md)); an address without one gets
+"This address isn't a 2gether server." The web page does the call; the app adds what a browser
+tab lacks on a phone:
 
 - asks Android for camera and microphone when the page wants them;
 - incoming calls ring while the app is closed (Firebase Cloud Messaging, through the server's
@@ -13,12 +13,11 @@ none. The web page does the call or meeting; the app adds what a browser tab lac
 - shares the screen (view only); the others can point at things by drawing on it, shown over
   every app once the user allows "Display over other apps";
 - updates itself from the server, which offers its APK (docs/calls-api.md, Android app updates);
-- keeps the call alive in the background (foreground service with an "In a meeting" or
-  "In a call" notification), keeps the screen on, and turns it off at your ear during voice
-  calls;
-- picture-in-picture when you leave the app during a meeting or call;
-- file transfer and recordings save to Downloads; file pickers work;
-- self-signed certificates (Galène's default): shows the SHA-256 fingerprint, and once you
+- keeps the call alive in the background (foreground service with an "In a call"
+  notification), keeps the screen on, and turns it off at your ear during voice calls;
+- picture-in-picture when you leave the app during a call;
+- downloads save to Downloads; file pickers work;
+- self-signed certificates (a server's default without a certificate of its own): shows the SHA-256 fingerprint, and once you
   trust it, pins it for that host and warns if it ever changes;
 - opens `twogether://host:port/…` links (as `https://host:port/…`), asking first when the link
   names a server other than the saved one; https links stay in the browser;

@@ -391,8 +391,8 @@ message to the app (`webkit.messageHandlers.twogether`) and returns at once, so 
   and calls the page's `appShown()`, which rings again as below.
 - Android's back button (1.9.2+): the app first calls the page's `closeTopDialog()`, which closes the
   dialog opened last as its ✕ does and returns true; with none open (false, or a page without it),
-  back never leaves a call (only its red button hangs up), asks before leaving a meeting, and
-  otherwise goes back a page or out of the app.
+  back never leaves a call (only its red button hangs up), and otherwise goes back a page or out
+  of the app.
 - `TwogetherNative.ring(id)` and `stopRinging()` (Android, 1.8+): the page shows an incoming call
   and the app rings for it, as the push does from the background (the ringtone at the ring volume,
   silent on silent, vibrating unless silent, nothing on Do Not Disturb), without a notification;

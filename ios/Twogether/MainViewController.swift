@@ -31,8 +31,6 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
     /// Connecting from the server picker: a failure shows it again.
     private var fromPicker = false
     private var failedUrl: URL?
-    /// Set when /calls/ is missing (a Galène server): its front page is shown instead.
-    private var noCallsApp = false
     private var downloads: [ObjectIdentifier: URL] = [:]
     /// Certificate prompts waiting for the user, by pin and fingerprint: one prompt for all of a page's requests.
     private var trustWaiters: [String: [(Bool) -> Void]] = [:]
@@ -287,14 +285,13 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         DispatchQueue.main.async { [self] in (presentedViewController ?? self).present(alert, animated: true) }
     }
 
-    // MARK: Calls and meetings
+    // MARK: Calls
 
-    /// Group pages and calls keep the screen on; a swipe back would leave them.
+    /// A call keeps the screen on; a swipe back would leave it.
     private func pageChanged(_ url: URL?) {
         if onScreen { showing(url) }
-        let busy = inCall || url?.path.hasPrefix("/group/") == true
-        UIApplication.shared.isIdleTimerDisabled = busy
-        web.allowsBackForwardNavigationGestures = !busy
+        UIApplication.shared.isIdleTimerDisabled = inCall
+        web.allowsBackForwardNavigationGestures = !inCall
     }
 
     /// The app is on screen with `url`. The calls page rings by itself, and the server doesn't
@@ -411,7 +408,8 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         let http = response.response as? HTTPURLResponse
         if response.isForMainFrame, http?.statusCode == 404, let url = http?.url,
            URLComponents(url: url, resolvingAgainstBaseURL: false)?.path == "/" + Self.calls {
-            noCallsApp = true
+            decisionHandler(.cancel)
+            return showSetup(L("not_twogether"))
         }
         let attachment = http?.value(forHTTPHeaderField: "Content-Disposition")?.lowercased().hasPrefix("attachment") == true
         decisionHandler(attachment || !response.canShowMIMEType ? .download : .allow)
@@ -423,11 +421,6 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         fromPicker = false
-        if noCallsApp {
-            noCallsApp = false
-            // Replaces the 404 in the history, so back doesn't land on it again.
-            webView.evaluateJavaScript("location.replace('/')", completionHandler: nil)
-        }
         pageChanged(webView.url)
     }
 
@@ -453,7 +446,7 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         decisionHandler(sameOrigin(Self.origin(origin), server) ? .grant : .prompt)
     }
 
-    /// Galène servers often run with a self-signed certificate. The user may trust one after
+    /// Servers run at home often have a self-signed certificate. The user may trust one after
     /// seeing its fingerprint; it is then pinned for that host, and a different certificate later
     /// is reported instead of silently accepted.
     func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge,

@@ -114,9 +114,6 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** Set when /calls/ is missing (a Galène server): its front page is shown instead. */
-    private var noCallsApp = false
-
     /** The web page's pending camera/microphone request, while Android asks the user. */
     private var pendingPermission: PermissionRequest? = null
     private var pendingFiles: ValueCallback<Array<Uri>>? = null
@@ -272,28 +269,15 @@ class MainActivity : ComponentActivity() {
     }
 
     /** Back when no dialog of the page is open: never out of a call (only its red button hangs up);
-     *  leaving a meeting asks first; otherwise back a page. */
+     *  otherwise back a page. */
     private fun pageBack() {
-        when {
-            inCall -> {}
-            inGroup -> AlertDialog.Builder(this)
-                .setMessage(R.string.leave_meeting)
-                .setPositiveButton(R.string.leave) { _, _ -> leave() }
-                .setNegativeButton(android.R.string.cancel, null)
-                .show()
-            else -> back()
-        }
+        if (!inCall) back()
     }
 
     /** Back through the page history; from the first page, out of the app, as other apps do.
      *  The server picker only comes with signing out (TwogetherNative.signedOut). */
     private fun back() {
         if (web.canGoBack()) web.goBack() else moveTaskToBack(true)
-    }
-
-    /** Leaves the meeting. */
-    private fun leave() {
-        if (web.canGoBack()) web.goBack() else load(prefs.getString(KEY_SERVER, "") + CALLS)
     }
 
     private fun load(url: String) {
@@ -328,28 +312,20 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private val inGroup: Boolean
-        get() = Uri.parse(web.url ?: "").path?.startsWith("/group/") == true
-
-    /** Group pages and calls keep the screen on and the call alive in the background. */
+    /** A call keeps the screen on and stays alive in the background. */
     private fun onPageChanged(url: String?) {
         pageUrl = url
         // On the calls page the keys set how loud calls ring; elsewhere, Android's default (media).
         val server = prefs.getString(KEY_SERVER, null)
         volumeControlStream = if (server != null && isCallsPage(url, server)) AudioManager.STREAM_RING else AudioManager.USE_DEFAULT_STREAM_TYPE
         if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) showing(url)
-        val path = Uri.parse(url ?: "").path ?: ""
-        if (path.startsWith("/group/") || inCall) {
+        if (inCall) {
             window.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
-            if (inCall) {
-                MeetingService.start(this, getString(R.string.in_call), null)
-            } else {
-                MeetingService.start(this, getString(R.string.in_meeting), path.removePrefix("/group/").trimEnd('/'))
-            }
+            MeetingService.start(this)
         } else {
             window.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON)
             MeetingService.stop(this)
-            // The call or meeting is over: close the small window, as phone apps do.
+            // The call is over: close the small window, as phone apps do.
             if (isInPictureInPictureMode) moveTaskToBack(false)
         }
     }
@@ -511,7 +487,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if ((inGroup || inCall) && (screen == null || pipWhileSharing)) {
+        if (inCall && (screen == null || pipWhileSharing)) {
             enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build())
         }
     }
@@ -556,16 +532,11 @@ class MainActivity : ComponentActivity() {
                     fromPicker = false
                     view.clearHistory() // back never returns to the previous server's pages
                 }
-                if (noCallsApp) {
-                    noCallsApp = false
-                    // Replaces the 404 in the history, so back doesn't land on it again.
-                    view.evaluateJavascript("location.replace('/')", null)
-                }
                 onPageChanged(url)
             }
 
             override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
-                if (request.isForMainFrame && response.statusCode == 404 && request.url.path == "/$CALLS") noCallsApp = true
+                if (request.isForMainFrame && response.statusCode == 404 && request.url.path == "/$CALLS") showSetup(getString(R.string.not_twogether))
             }
 
             override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) = onPageChanged(url)
@@ -650,7 +621,7 @@ class MainActivity : ComponentActivity() {
         ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
 
     /**
-     * Galène servers often run with a self-signed certificate. The user may trust one after
+     * Servers run at home often have a self-signed certificate. The user may trust one after
      * seeing its fingerprint; it is then pinned for that host, and a different certificate
      * later is reported instead of silently accepted.
      */
