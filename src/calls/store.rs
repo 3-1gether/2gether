@@ -136,7 +136,12 @@ pub struct Quality {
 impl Quality {
     pub fn add(&mut self, up: &Value, down: &Value) {
         // Of the two directions, the worse.
-        let worst = |k: &str| [up, down].iter().filter_map(|s| s[k].as_f64()).fold(0.0, f64::max);
+        let worst = |k: &str| {
+            [up, down]
+                .iter()
+                .filter_map(|s| s[k].as_f64())
+                .fold(0.0, f64::max)
+        };
         self.samples += 1.0;
         self.up += up["bitrate"].as_f64().unwrap_or(0.0);
         self.down += down["bitrate"].as_f64().unwrap_or(0.0);
@@ -150,7 +155,12 @@ impl Quality {
                 *n += 1.0;
             }
         }
-        for c in [up, down].into_iter().filter_map(|s| s["codecs"].as_array()).flatten().filter_map(Value::as_str) {
+        for c in [up, down]
+            .into_iter()
+            .filter_map(|s| s["codecs"].as_array())
+            .flatten()
+            .filter_map(Value::as_str)
+        {
             if !self.codecs.iter().any(|x| x == c) {
                 self.codecs.push(c.to_owned());
             }
@@ -206,7 +216,8 @@ impl Call {
     /// Ringing for `user` (unanswered, or an add), or `user` ringing someone with it: busy for
     /// any other call then. Someone in an answered call can still be rung (call waiting).
     pub fn rings(&self, user: &str) -> bool {
-        (self.answered.is_none() && (self.caller == user || self.callee == user)) || self.ringing_added().any(|a| a.user == user)
+        (self.answered.is_none() && (self.caller == user || self.callee == user))
+            || self.ringing_added().any(|a| a.user == user)
     }
 }
 
@@ -265,15 +276,22 @@ fn write_json(path: &Path, v: &impl Serialize) {
 }
 
 fn secs(var: &str, default: u64) -> Duration {
-    Duration::from_secs(std::env::var(var).ok().and_then(|v| v.parse().ok()).unwrap_or(default))
+    Duration::from_secs(
+        std::env::var(var)
+            .ok()
+            .and_then(|v| v.parse().ok())
+            .unwrap_or(default),
+    )
 }
 
 impl State {
     pub fn new(dir: &Path) -> State {
-        let mut sessions: HashMap<String, Session> = read_json(&dir.join("var").join("call-sessions.json"));
+        let mut sessions: HashMap<String, Session> =
+            read_json(&dir.join("var").join("call-sessions.json"));
         let now = OffsetDateTime::now_utc();
         sessions.retain(|_, s| s.expires > now);
-        let mut invites: HashMap<String, Invite> = read_json(&dir.join("var").join("call-invites.json"));
+        let mut invites: HashMap<String, Invite> =
+            read_json(&dir.join("var").join("call-invites.json"));
         invites.retain(|_, i| i.expires > now);
         State {
             dir: dir.to_owned(),
@@ -289,11 +307,18 @@ impl State {
     }
 
     fn user_file(&self, name: &str) -> PathBuf {
-        self.dir.join("var").join("calls").join(format!("{name}.json"))
+        self.dir
+            .join("var")
+            .join("calls")
+            .join(format!("{name}.json"))
     }
 
     pub fn avatar_file(&self, name: &str) -> PathBuf {
-        self.dir.join("var").join("calls").join("avatars").join(format!("{name}.jpg"))
+        self.dir
+            .join("var")
+            .join("calls")
+            .join("avatars")
+            .join(format!("{name}.jpg"))
     }
 
     /// What others see of a user: their name and picture version.
@@ -303,11 +328,17 @@ impl State {
     }
 
     pub fn save_invites(&self) {
-        write_json(&self.dir.join("var").join("call-invites.json"), &self.invites);
+        write_json(
+            &self.dir.join("var").join("call-invites.json"),
+            &self.invites,
+        );
     }
 
     pub fn save_sessions(&self) {
-        write_json(&self.dir.join("var").join("call-sessions.json"), &self.sessions);
+        write_json(
+            &self.dir.join("var").join("call-sessions.json"),
+            &self.sessions,
+        );
     }
 
     /// A user's data, read from disk the first time.  Calls that were ringing or active
@@ -342,8 +373,17 @@ impl State {
     /// Usernames with a data file (for push token moves).
     pub fn known_users(&self) -> Vec<String> {
         let dir = self.dir.join("var").join("calls");
-        let Ok(rd) = std::fs::read_dir(dir) else { return vec![] };
-        rd.filter_map(|e| e.ok()?.file_name().to_str()?.strip_suffix(".json").map(str::to_owned)).collect()
+        let Ok(rd) = std::fs::read_dir(dir) else {
+            return vec![];
+        };
+        rd.filter_map(|e| {
+            e.ok()?
+                .file_name()
+                .to_str()?
+                .strip_suffix(".json")
+                .map(str::to_owned)
+        })
+        .collect()
     }
 
     pub fn add_history(&mut self, name: &str, e: Entry) {
@@ -370,8 +410,12 @@ impl State {
     /// Removes the sessions matching `pred`, with their push tokens, and closes their
     /// event sockets.
     pub fn revoke(&mut self, pred: impl Fn(&str, &Session) -> bool) {
-        let gone: Vec<(String, String)> =
-            self.sessions.iter().filter(|(h, s)| pred(h, s)).map(|(h, s)| (h.clone(), s.username.clone())).collect();
+        let gone: Vec<(String, String)> = self
+            .sessions
+            .iter()
+            .filter(|(h, s)| pred(h, s))
+            .map(|(h, s)| (h.clone(), s.username.clone()))
+            .collect();
         if gone.is_empty() {
             return;
         }
@@ -383,7 +427,13 @@ impl State {
             if push.len() != n {
                 self.save_user(user);
             }
-            for c in self.conns.get(user).into_iter().flatten().filter(|c| c.session == *h) {
+            for c in self
+                .conns
+                .get(user)
+                .into_iter()
+                .flatten()
+                .filter(|c| c.session == *h)
+            {
                 let _ = c.tx.send(None);
             }
         }

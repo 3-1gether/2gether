@@ -23,11 +23,15 @@ pub struct Endpoints {
     pub token: Option<String>,
 }
 
-pub static ENDPOINTS: RwLock<Endpoints> = RwLock::new(Endpoints { fcm: String::new(), token: None });
+pub static ENDPOINTS: RwLock<Endpoints> = RwLock::new(Endpoints {
+    fcm: String::new(),
+    token: None,
+});
 
 pub fn init() {
     *ENDPOINTS.write().unwrap() = Endpoints {
-        fcm: std::env::var("TWOGETHER_FCM_URL").unwrap_or_else(|_| "https://fcm.googleapis.com".into()),
+        fcm: std::env::var("TWOGETHER_FCM_URL")
+            .unwrap_or_else(|_| "https://fcm.googleapis.com".into()),
         token: std::env::var("TWOGETHER_FCM_TOKEN_URL").ok(),
     };
 }
@@ -60,18 +64,29 @@ fn key_path() -> Option<PathBuf> {
 /// Runs `f` on the service-account key, reloaded when its file changes.
 fn with_key<T>(f: impl FnOnce(&mut Key) -> T) -> Result<T, String> {
     let file = key_path().ok_or("push is not configured")?;
-    let mtime = std::fs::metadata(&file).and_then(|m| m.modified()).map_err(|e| format!("{}: {e}", file.display()))?;
+    let mtime = std::fs::metadata(&file)
+        .and_then(|m| m.modified())
+        .map_err(|e| format!("{}: {e}", file.display()))?;
     let mut key = KEY.lock().unwrap();
-    if !key.as_ref().is_some_and(|k| k.file == file && k.mtime == mtime) {
+    if !key
+        .as_ref()
+        .is_some_and(|k| k.file == file && k.mtime == mtime)
+    {
         let data = std::fs::read(&file).map_err(|e| e.to_string())?;
-        let k: KeyFile = serde_json::from_slice(&data).map_err(|e| format!("{}: {e}", file.display()))?;
-        let pk = rsa::PrivateKey::from_pkcs8_pem(&k.private_key).map_err(|e| format!("{}: private_key: {e}", file.display()))?;
+        let k: KeyFile =
+            serde_json::from_slice(&data).map_err(|e| format!("{}: {e}", file.display()))?;
+        let pk = rsa::PrivateKey::from_pkcs8_pem(&k.private_key)
+            .map_err(|e| format!("{}: private_key: {e}", file.display()))?;
         *key = Some(Key {
             file,
             mtime,
             project_id: k.project_id,
             client_email: k.client_email,
-            token_uri: if k.token_uri.is_empty() { "https://oauth2.googleapis.com/token".into() } else { k.token_uri },
+            token_uri: if k.token_uri.is_empty() {
+                "https://oauth2.googleapis.com/token".into()
+            } else {
+                k.token_uri
+            },
             signer: rsa::pkcs1v15::SigningKey::new(pk),
             access: None,
         });
@@ -92,10 +107,14 @@ pub fn app_ids() -> Option<Value> {
     let ids = serde_json::from_slice::<Value>(&data).ok().and_then(|v| {
         let mut apps = serde_json::Map::new();
         for c in v["client"].as_array()? {
-            let package = c["client_info"]["android_client_info"]["package_name"].as_str().unwrap_or_default();
-            if let (true, Some(id), Some(key)) =
-                (PACKAGES.contains(&package), c["client_info"]["mobilesdk_app_id"].as_str(), c["api_key"][0]["current_key"].as_str())
-            {
+            let package = c["client_info"]["android_client_info"]["package_name"]
+                .as_str()
+                .unwrap_or_default();
+            if let (true, Some(id), Some(key)) = (
+                PACKAGES.contains(&package),
+                c["client_info"]["mobilesdk_app_id"].as_str(),
+                c["api_key"][0]["current_key"].as_str(),
+            ) {
                 apps.insert(package.into(), json!({"appId": id, "apiKey": key}));
             }
         }
@@ -110,18 +129,31 @@ pub fn app_ids() -> Option<Value> {
         }))
     });
     if ids.is_none() {
-        log::info!("{}: no Android app {} in it", file.display(), PACKAGES.join(" or "));
+        log::info!(
+            "{}: no Android app {} in it",
+            file.display(),
+            PACKAGES.join(" or ")
+        );
     }
     ids
 }
 
 /// Whether a usable key is configured.
 pub fn configured() -> bool {
-    with_key(|_| ()).inspect_err(|e| if key_path().is_some() { log::info!("FCM: {e}") }).is_ok()
+    with_key(|_| ())
+        .inspect_err(|e| {
+            if key_path().is_some() {
+                log::info!("FCM: {e}")
+            }
+        })
+        .is_ok()
 }
 
 fn jwt(k: &Key, aud: &str) -> String {
-    let now = SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_secs();
+    let now = SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs();
     let claims = json!({
         "iss": k.client_email,
         "scope": "https://www.googleapis.com/auth/firebase.messaging",
@@ -129,7 +161,11 @@ fn jwt(k: &Key, aud: &str) -> String {
         "iat": now,
         "exp": now + 3600,
     });
-    let input = format!("{}.{}", URL_SAFE_NO_PAD.encode(br#"{"alg":"RS256","typ":"JWT"}"#), URL_SAFE_NO_PAD.encode(claims.to_string()));
+    let input = format!(
+        "{}.{}",
+        URL_SAFE_NO_PAD.encode(br#"{"alg":"RS256","typ":"JWT"}"#),
+        URL_SAFE_NO_PAD.encode(claims.to_string())
+    );
     let sig = k.signer.sign(input.as_bytes());
     format!("{input}.{}", URL_SAFE_NO_PAD.encode(sig.to_bytes()))
 }
@@ -139,8 +175,16 @@ fn access_token(agent: &ureq::Agent) -> Result<(String, String), String> {
     let token_url = ENDPOINTS.read().unwrap().token.clone();
     let (cached, assertion, url, project) = with_key(|k| {
         let url = token_url.unwrap_or_else(|| k.token_uri.clone());
-        let cached = k.access.as_ref().filter(|(_, exp)| *exp > Instant::now() + Duration::from_secs(60)).map(|(t, _)| t.clone());
-        let assertion = if cached.is_none() { jwt(k, &url) } else { String::new() };
+        let cached = k
+            .access
+            .as_ref()
+            .filter(|(_, exp)| *exp > Instant::now() + Duration::from_secs(60))
+            .map(|(t, _)| t.clone());
+        let assertion = if cached.is_none() {
+            jwt(k, &url)
+        } else {
+            String::new()
+        };
         (cached, assertion, url, k.project_id.clone())
     })?;
     if let Some(t) = cached {
@@ -155,7 +199,10 @@ fn access_token(agent: &ureq::Agent) -> Result<(String, String), String> {
         .header("Content-Type", "application/x-www-form-urlencoded")
         .send(body)
         .map_err(|e| format!("token: {e}"))?;
-    let text = res.body_mut().read_to_string().map_err(|e| format!("token: {e}"))?;
+    let text = res
+        .body_mut()
+        .read_to_string()
+        .map_err(|e| format!("token: {e}"))?;
     if !res.status().is_success() {
         return Err(format!("token: {} {text}", res.status()));
     }
@@ -190,23 +237,40 @@ struct Job {
 /// uninstalled (`UNREGISTERED`), or the token is of another Firebase project
 /// (`SENDER_ID_MISMATCH`, e.g. from before the server's key changed).
 fn dead_token(reply: &Value) -> Option<String> {
-    let codes = reply["error"]["details"].as_array().into_iter().flatten().filter_map(|d| d["errorCode"].as_str());
-    codes.into_iter().find(|c| matches!(*c, "UNREGISTERED" | "SENDER_ID_MISMATCH")).map(str::to_owned)
+    let codes = reply["error"]["details"]
+        .as_array()
+        .into_iter()
+        .flatten()
+        .filter_map(|d| d["errorCode"].as_str());
+    codes
+        .into_iter()
+        .find(|c| matches!(*c, "UNREGISTERED" | "SENDER_ID_MISMATCH"))
+        .map(str::to_owned)
 }
 
 /// Queues a data message (all values strings) to the given devices: FCM, or APNs for iOS.
 pub fn send(targets: Vec<Target>, data: Value, ttl: Option<String>) {
     static TX: OnceLock<Mutex<mpsc::Sender<Job>>> = OnceLock::new();
-    let (ios, targets): (Vec<Target>, Vec<Target>) = targets.into_iter().partition(|t| t.platform.starts_with("ios"));
-    super::apns::send(ios, data.clone(), ttl.as_deref().and_then(|t| t.trim_end_matches('s').parse().ok()));
+    let (ios, targets): (Vec<Target>, Vec<Target>) = targets
+        .into_iter()
+        .partition(|t| t.platform.starts_with("ios"));
+    super::apns::send(
+        ios,
+        data.clone(),
+        ttl.as_deref()
+            .and_then(|t| t.trim_end_matches('s').parse().ok()),
+    );
     if targets.is_empty() || key_path().is_none() {
         return;
     }
     let tx = TX.get_or_init(|| {
         let (tx, rx) = mpsc::channel::<Job>();
         std::thread::spawn(move || {
-            let agent: ureq::Agent =
-                ureq::Agent::config_builder().http_status_as_error(false).timeout_global(Some(Duration::from_secs(15))).build().into();
+            let agent: ureq::Agent = ureq::Agent::config_builder()
+                .http_status_as_error(false)
+                .timeout_global(Some(Duration::from_secs(15)))
+                .build()
+                .into();
             for job in rx {
                 deliver(&agent, job);
             }
@@ -224,8 +288,17 @@ fn deliver(agent: &ureq::Agent, job: Job) {
             return;
         }
     };
-    let url = format!("{}/v1/projects/{project}/messages:send", ENDPOINTS.read().unwrap().fcm.trim_end_matches('/'));
-    for Target { user, token, server, .. } in job.targets {
+    let url = format!(
+        "{}/v1/projects/{project}/messages:send",
+        ENDPOINTS.read().unwrap().fcm.trim_end_matches('/')
+    );
+    for Target {
+        user,
+        token,
+        server,
+        ..
+    } in job.targets
+    {
         let mut android = json!({"priority": "high"});
         if let Some(ttl) = &job.ttl {
             android["ttl"] = json!(ttl);
@@ -272,10 +345,23 @@ mod tests {
             let details = json!([{"@type": "type.googleapis.com/google.firebase.fcm.v1.FcmError", "errorCode": code}]);
             json!({"error": {"code": 403, "status": status, "details": details}})
         };
-        assert_eq!(super::dead_token(&reply("NOT_FOUND", "UNREGISTERED")).as_deref(), Some("UNREGISTERED"));
-        assert_eq!(super::dead_token(&reply("PERMISSION_DENIED", "SENDER_ID_MISMATCH")).as_deref(), Some("SENDER_ID_MISMATCH"));
-        assert_eq!(super::dead_token(&reply("UNAVAILABLE", "UNAVAILABLE")), None, "try again later");
-        assert_eq!(super::dead_token(&reply("INVALID_ARGUMENT", "INVALID_ARGUMENT")), None);
+        assert_eq!(
+            super::dead_token(&reply("NOT_FOUND", "UNREGISTERED")).as_deref(),
+            Some("UNREGISTERED")
+        );
+        assert_eq!(
+            super::dead_token(&reply("PERMISSION_DENIED", "SENDER_ID_MISMATCH")).as_deref(),
+            Some("SENDER_ID_MISMATCH")
+        );
+        assert_eq!(
+            super::dead_token(&reply("UNAVAILABLE", "UNAVAILABLE")),
+            None,
+            "try again later"
+        );
+        assert_eq!(
+            super::dead_token(&reply("INVALID_ARGUMENT", "INVALID_ARGUMENT")),
+            None
+        );
         assert_eq!(super::dead_token(&json!({"error": {"code": 500}})), None);
     }
 }

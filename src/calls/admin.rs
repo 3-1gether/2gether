@@ -12,11 +12,15 @@ fn fail(e: ApiError) -> Response {
 }
 
 pub(super) fn rfc3339(t: OffsetDateTime) -> String {
-    t.format(&time::format_description::well_known::Rfc3339).unwrap_or_default()
+    t.format(&time::format_description::well_known::Rfc3339)
+        .unwrap_or_default()
 }
 
 fn is_admin(desc: &galene_config::Description, user: &UserDescription) -> bool {
-    user.permissions.permissions(Some(desc)).iter().any(|p| p == "admin")
+    user.permissions
+        .permissions(Some(desc))
+        .iter()
+        .any(|p| p == "admin")
 }
 
 /// The administrator's username for a calls session, `None` for the admin API's credentials.
@@ -24,15 +28,25 @@ async fn check(headers: &HeaderMap) -> Result<Option<String>, Response> {
     let group = settings().group;
     let token = galene::web::bearer(headers);
     if token.is_empty() {
-        return galene::api::check_admin(headers, &group, "").await.map(|_| None);
+        return galene::api::check_admin(headers, &group, "")
+            .await
+            .map(|_| None);
     }
     let a = session_auth(&token).map_err(fail)?;
     let admin = config::store()
         .get_description(&group)
         .ok()
-        .is_some_and(|d| d.users.as_ref().and_then(|u| u.get(&a.user)).is_some_and(|u| is_admin(&d, u)));
+        .is_some_and(|d| {
+            d.users
+                .as_ref()
+                .and_then(|u| u.get(&a.user))
+                .is_some_and(|u| is_admin(&d, u))
+        });
     if !admin {
-        return Err(fail(err(StatusCode::FORBIDDEN, "this account is not an administrator")));
+        return Err(fail(err(
+            StatusCode::FORBIDDEN,
+            "this account is not an administrator",
+        )));
     }
     Ok(Some(a.user))
 }
@@ -41,7 +55,9 @@ async fn check(headers: &HeaderMap) -> Result<Option<String>, Response> {
 /// expiry), presence, last call and the phones that get its calls.
 pub(super) async fn accounts(headers: HeaderMap) -> AdminResult {
     check(&headers).await?;
-    let desc = config::store().get_description(&settings().group).map_err(|e| fail(internal(e)))?;
+    let desc = config::store()
+        .get_description(&settings().group)
+        .map_err(|e| fail(internal(e)))?;
     let mut st = lock();
     let t = now();
     let list: Vec<Value> = desc
@@ -72,7 +88,10 @@ pub(super) async fn accounts(headers: HeaderMap) -> AdminResult {
 const INVITE_DAYS: i64 = 90;
 
 fn new_invite(st: &mut State, user: &str) -> store::Invite {
-    let i = store::Invite { code: random(16), expires: now() + time::Duration::days(INVITE_DAYS) };
+    let i = store::Invite {
+        code: random(16),
+        expires: now() + time::Duration::days(INVITE_DAYS),
+    };
     st.invites.insert(user.to_owned(), i.clone());
     st.save_invites();
     i
@@ -88,25 +107,38 @@ const FIRST_ADMIN: &str = "admin";
 pub fn first_run(data_dir: &Path) -> Option<String> {
     let file = data_dir.join("config.json");
     if !file.exists() {
-        match std::fs::create_dir_all(data_dir).and_then(|()| std::fs::write(&file, "{\"writableGroups\": true}\n")) {
-            Ok(()) => log::info!("Calls: created {} (the back office may add accounts)", file.display()),
+        match std::fs::create_dir_all(data_dir)
+            .and_then(|()| std::fs::write(&file, "{\"writableGroups\": true}\n"))
+        {
+            Ok(()) => log::info!(
+                "Calls: created {} (the back office may add accounts)",
+                file.display()
+            ),
             Err(e) => log::info!("Calls: create {}: {e}", file.display()),
         }
     }
     let group = settings().group;
     let desc = config::store().get_description(&group).ok()?;
     let users = desc.users.clone().unwrap_or_default();
-    if users.values().any(|u| is_admin(&desc, u) && !u.password.kind.is_empty()) {
+    if users
+        .values()
+        .any(|u| is_admin(&desc, u) && !u.password.kind.is_empty())
+    {
         return None;
     }
     match users.get(FIRST_ADMIN) {
         Some(u) if !is_admin(&desc, u) => {
-            log::info!("Calls: no administrator yet; give an account the \"admin\" permission in the group {group}");
+            log::info!(
+                "Calls: no administrator yet; give an account the \"admin\" permission in the group {group}"
+            );
             return None;
         }
         Some(_) => {}
         None => {
-            let admin = UserDescription { password: Password::default(), permissions: Permissions::List(vec!["admin".into()]) };
+            let admin = UserDescription {
+                password: Password::default(),
+                permissions: Permissions::List(vec!["admin".into()]),
+            };
             if let Err(e) = config::store().update_user(&group, FIRST_ADMIN, false, "", &admin) {
                 log::info!("Calls: create the account {FIRST_ADMIN}: {e}");
                 return None;
@@ -115,7 +147,11 @@ pub fn first_run(data_dir: &Path) -> Option<String> {
     }
     let i = new_invite(&mut lock(), FIRST_ADMIN);
     let proxy = config::conf().proxy_url;
-    let base = if proxy.is_empty() { "https://<this server's address>" } else { proxy.trim_end_matches('/') };
+    let base = if proxy.is_empty() {
+        "https://<this server's address>"
+    } else {
+        proxy.trim_end_matches('/')
+    };
     log::info!(
         "Calls: no administrator yet. Within {INVITE_DAYS} days, open {base}/invite/{FIRST_ADMIN}?code={} to choose the \
          password of the account {FIRST_ADMIN}; the back office is then at {base}/admin/",
@@ -143,10 +179,17 @@ pub(super) async fn create(headers: HeaderMap, body: Bytes) -> AdminResult {
         return Err(fail(err(StatusCode::BAD_REQUEST, "invalid username")));
     }
     if !config::writable_groups() {
-        return Err(fail(err(StatusCode::FORBIDDEN, "the server's groups are not writable")));
+        return Err(fail(err(
+            StatusCode::FORBIDDEN,
+            "the server's groups are not writable",
+        )));
     }
-    let name = clean_name(&n.name)
-        .ok_or_else(|| fail(err(StatusCode::BAD_REQUEST, "the name can have at most 64 characters, without control characters")))?;
+    let name = clean_name(&n.name).ok_or_else(|| {
+        fail(err(
+            StatusCode::BAD_REQUEST,
+            "the name can have at most 64 characters, without control characters",
+        ))
+    })?;
     let (g, u) = (settings().group, n.username.clone());
     blocking(move || config::store().update_user(&g, &u, false, "", &UserDescription::default()))
         .await
@@ -155,7 +198,11 @@ pub(super) async fn create(headers: HeaderMap, body: Bytes) -> AdminResult {
             ConfError::TagMismatch => fail(err(StatusCode::CONFLICT, "this username is taken")),
             e => fail(internal(e)),
         })?;
-    log::info!("Calls: {} added {}", by.as_deref().unwrap_or("the admin"), n.username);
+    log::info!(
+        "Calls: {} added {}",
+        by.as_deref().unwrap_or("the admin"),
+        n.username
+    );
     let mut st = lock();
     st.forget(&n.username); // a deleted account's leftovers never reach a new one
     if !name.is_empty() {
@@ -175,16 +222,27 @@ struct InviteOptions {
 
 /// The invite code of an account without a password (its current one, or a new one valid for
 /// 90 days); with `reset`, a new code for an account that has one, whose password goes.
-pub(super) async fn invite(headers: HeaderMap, UrlPath(user): UrlPath<String>, body: Bytes) -> AdminResult {
+pub(super) async fn invite(
+    headers: HeaderMap,
+    UrlPath(user): UrlPath<String>,
+    body: Bytes,
+) -> AdminResult {
     let by = check(&headers).await?;
-    let o: InviteOptions = if body.is_empty() { InviteOptions::default() } else { parse(&body).map_err(fail)? };
+    let o: InviteOptions = if body.is_empty() {
+        InviteOptions::default()
+    } else {
+        parse(&body).map_err(fail)?
+    };
     let group = settings().group;
     let Some(account) = account(&group, &user) else {
         return Err(fail(err(StatusCode::NOT_FOUND, "no such user")));
     };
     let has_password = !account.password.kind.is_empty();
     if has_password && !o.reset {
-        return Err(fail(err(StatusCode::CONFLICT, "this account has a password")));
+        return Err(fail(err(
+            StatusCode::CONFLICT,
+            "this account has a password",
+        )));
     }
     if has_password {
         let (g, u) = (group.clone(), user.clone());
@@ -193,7 +251,10 @@ pub(super) async fn invite(headers: HeaderMap, UrlPath(user): UrlPath<String>, b
             .map_err(fail)?
             .map_err(|e| fail(internal(e)))?;
         lock().revoke(|_, s| s.username == user);
-        log::info!("Calls: {} reset the password of {user}", by.as_deref().unwrap_or("the admin"));
+        log::info!(
+            "Calls: {} reset the password of {user}",
+            by.as_deref().unwrap_or("the admin")
+        );
     }
     let mut st = lock();
     let i = match st.invites.get(&user) {
@@ -211,12 +272,19 @@ struct NewPassword {
 /// Sets an account's password. Its phones stay signed in (a reset, `POST admin/invites` with
 /// `reset`, signs them out); a pending invite or sign-in link stops working: with a password, an
 /// invite's code would sign in like a sign-in link.
-pub(super) async fn set_password(headers: HeaderMap, UrlPath(user): UrlPath<String>, body: Bytes) -> AdminResult {
+pub(super) async fn set_password(
+    headers: HeaderMap,
+    UrlPath(user): UrlPath<String>,
+    body: Bytes,
+) -> AdminResult {
     let by = check(&headers).await?;
     let p: NewPassword = parse(&body).map_err(fail)?;
     check_password(&p.password).map_err(fail)?;
     if !config::writable_groups() {
-        return Err(fail(err(StatusCode::FORBIDDEN, "the server's groups are not writable")));
+        return Err(fail(err(
+            StatusCode::FORBIDDEN,
+            "the server's groups are not writable",
+        )));
     }
     let group = settings().group;
     let Some(old) = account(&group, &user).map(|a| fingerprint(&a.password)) else {
@@ -224,21 +292,31 @@ pub(super) async fn set_password(headers: HeaderMap, UrlPath(user): UrlPath<Stri
     };
     let pw = hash_password(p.password).await.map_err(fail)?;
     let (g, u, pp) = (group, user.clone(), pw.clone());
-    blocking(move || config::store().set_user_password(&g, &u, false, pp)).await.map_err(fail)?.map_err(|e| match e {
-        ConfError::NotFound => fail(err(StatusCode::NOT_FOUND, "no such user")),
-        e => fail(internal(e)),
-    })?;
+    blocking(move || config::store().set_user_password(&g, &u, false, pp))
+        .await
+        .map_err(fail)?
+        .map_err(|e| match e {
+            ConfError::NotFound => fail(err(StatusCode::NOT_FOUND, "no such user")),
+            e => fail(internal(e)),
+        })?;
     let mut st = lock();
     // Only the sessions that were valid: not those a change elsewhere (galenectl, the file) ended.
     let new = fingerprint(&pw);
-    for s in st.sessions.values_mut().filter(|s| s.username == user && s.password == old) {
+    for s in st
+        .sessions
+        .values_mut()
+        .filter(|s| s.username == user && s.password == old)
+    {
         s.password = new.clone();
     }
     st.save_sessions();
     if st.invites.remove(&user).is_some() {
         st.save_invites();
     }
-    log::info!("Calls: {} set the password of {user}", by.as_deref().unwrap_or("the admin"));
+    log::info!(
+        "Calls: {} set the password of {user}",
+        by.as_deref().unwrap_or("the admin")
+    );
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -246,24 +324,40 @@ const SIGN_IN_HOURS: i64 = 24;
 
 /// A link that signs an account with a password in once, without it (`POST sign-in`): kept with
 /// the invites, which only accounts without a password have. Replaces an earlier link.
-pub(super) async fn sign_in_link(headers: HeaderMap, UrlPath(user): UrlPath<String>) -> AdminResult {
+pub(super) async fn sign_in_link(
+    headers: HeaderMap,
+    UrlPath(user): UrlPath<String>,
+) -> AdminResult {
     let by = check(&headers).await?;
     let Some(account) = account(&settings().group, &user) else {
         return Err(fail(err(StatusCode::NOT_FOUND, "no such user")));
     };
     if account.password.kind.is_empty() {
-        return Err(fail(err(StatusCode::CONFLICT, "this account has no password yet: send an invite")));
+        return Err(fail(err(
+            StatusCode::CONFLICT,
+            "this account has no password yet: send an invite",
+        )));
     }
-    let i = store::Invite { code: random(16), expires: now() + time::Duration::hours(SIGN_IN_HOURS) };
+    let i = store::Invite {
+        code: random(16),
+        expires: now() + time::Duration::hours(SIGN_IN_HOURS),
+    };
     let mut st = lock();
     st.invites.insert(user.clone(), i.clone());
     st.save_invites();
-    log::info!("Calls: {} made a sign-in link for {user}", by.as_deref().unwrap_or("the admin"));
+    log::info!(
+        "Calls: {} made a sign-in link for {user}",
+        by.as_deref().unwrap_or("the admin")
+    );
     Ok(invite_reply(StatusCode::OK, &i))
 }
 
 /// Sets an account's name, as the user can (`PUT name`).
-pub(super) async fn set_name(headers: HeaderMap, UrlPath(user): UrlPath<String>, body: Bytes) -> AdminResult {
+pub(super) async fn set_name(
+    headers: HeaderMap,
+    UrlPath(user): UrlPath<String>,
+    body: Bytes,
+) -> AdminResult {
     existing(&headers, &user).await?;
     rename(&user, &body).map_err(fail)
 }
@@ -277,12 +371,20 @@ async fn existing(headers: &HeaderMap, user: &str) -> Result<(), Response> {
     Ok(())
 }
 
-pub(super) async fn set_settings(headers: HeaderMap, UrlPath(user): UrlPath<String>, body: Bytes) -> AdminResult {
+pub(super) async fn set_settings(
+    headers: HeaderMap,
+    UrlPath(user): UrlPath<String>,
+    body: Bytes,
+) -> AdminResult {
     existing(&headers, &user).await?;
     change_settings(&user, &body).map_err(fail)
 }
 
-pub(super) async fn set_avatar(headers: HeaderMap, UrlPath(user): UrlPath<String>, body: Bytes) -> AdminResult {
+pub(super) async fn set_avatar(
+    headers: HeaderMap,
+    UrlPath(user): UrlPath<String>,
+    body: Bytes,
+) -> AdminResult {
     existing(&headers, &user).await?;
     store_avatar(&user, &body).map_err(fail)
 }
@@ -292,12 +394,18 @@ pub(super) async fn del_avatar(headers: HeaderMap, UrlPath(user): UrlPath<String
     remove_avatar(&user).map_err(fail)
 }
 
-pub(super) async fn add_contact(headers: HeaderMap, UrlPath((user, contact)): UrlPath<(String, String)>) -> AdminResult {
+pub(super) async fn add_contact(
+    headers: HeaderMap,
+    UrlPath((user, contact)): UrlPath<(String, String)>,
+) -> AdminResult {
     existing(&headers, &user).await?;
     add_contact_of(&user, &contact).map_err(fail)
 }
 
-pub(super) async fn del_contact(headers: HeaderMap, UrlPath((user, contact)): UrlPath<(String, String)>) -> AdminResult {
+pub(super) async fn del_contact(
+    headers: HeaderMap,
+    UrlPath((user, contact)): UrlPath<(String, String)>,
+) -> AdminResult {
     existing(&headers, &user).await?;
     del_contact_of(&user, &contact).map_err(fail)
 }
@@ -308,42 +416,79 @@ struct Role {
 }
 
 /// Gives or takes the `admin` permission; an administrator keeps their own.
-pub(super) async fn set_role(headers: HeaderMap, UrlPath(user): UrlPath<String>, body: Bytes) -> AdminResult {
+pub(super) async fn set_role(
+    headers: HeaderMap,
+    UrlPath(user): UrlPath<String>,
+    body: Bytes,
+) -> AdminResult {
     let by = check(&headers).await?;
     let r: Role = parse(&body).map_err(fail)?;
     if !r.admin && by.as_deref() == Some(user.as_str()) {
-        return Err(fail(err(StatusCode::CONFLICT, "you can't remove your own admin role")));
+        return Err(fail(err(
+            StatusCode::CONFLICT,
+            "you can't remove your own admin role",
+        )));
     }
     let (g, u) = (settings().group, user.clone());
     blocking(move || {
         let store = config::store();
         let desc = store.get_description(&g)?;
-        let old = desc.users.as_ref().and_then(|us| us.get(&u)).ok_or(ConfError::NotFound)?;
+        let old = desc
+            .users
+            .as_ref()
+            .and_then(|us| us.get(&u))
+            .ok_or(ConfError::NotFound)?;
         let mut perms = old.permissions.permissions(Some(&desc));
         perms.retain(|p| p != "admin");
         if r.admin {
             perms.push("admin".into());
         }
-        let permissions = if perms.is_empty() { Permissions::Unset } else { Permissions::List(perms) };
+        let permissions = if perms.is_empty() {
+            Permissions::Unset
+        } else {
+            Permissions::List(perms)
+        };
         let etag = store.get_user_tag(&g, &u, false)?;
-        store.update_user(&g, &u, false, &etag, &UserDescription { password: Password::default(), permissions })
+        store.update_user(
+            &g,
+            &u,
+            false,
+            &etag,
+            &UserDescription {
+                password: Password::default(),
+                permissions,
+            },
+        )
     })
     .await
     .map_err(fail)?
     .map_err(|e| match e {
         ConfError::NotFound => fail(err(StatusCode::NOT_FOUND, "no such user")),
-        ConfError::TagMismatch => fail(err(StatusCode::CONFLICT, "the account changed meanwhile; try again")),
+        ConfError::TagMismatch => fail(err(
+            StatusCode::CONFLICT,
+            "the account changed meanwhile; try again",
+        )),
         e => fail(internal(e)),
     })?;
-    log::info!("Calls: {} made {user} {}", by.as_deref().unwrap_or("the admin"), if r.admin { "an admin" } else { "a user" });
+    log::info!(
+        "Calls: {} made {user} {}",
+        by.as_deref().unwrap_or("the admin"),
+        if r.admin { "an admin" } else { "a user" }
+    );
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
 /// Deletes an account with its sessions, data and picture; an administrator keeps their own.
-pub(super) async fn delete_account(headers: HeaderMap, UrlPath(user): UrlPath<String>) -> AdminResult {
+pub(super) async fn delete_account(
+    headers: HeaderMap,
+    UrlPath(user): UrlPath<String>,
+) -> AdminResult {
     let by = check(&headers).await?;
     if by.as_deref() == Some(user.as_str()) {
-        return Err(fail(err(StatusCode::CONFLICT, "you can't delete your own account")));
+        return Err(fail(err(
+            StatusCode::CONFLICT,
+            "you can't delete your own account",
+        )));
     }
     let (g, u) = (settings().group, user.clone());
     blocking(move || {
@@ -355,7 +500,10 @@ pub(super) async fn delete_account(headers: HeaderMap, UrlPath(user): UrlPath<St
     .map_err(fail)?
     .map_err(|e| match e {
         ConfError::NotFound => fail(err(StatusCode::NOT_FOUND, "no such user")),
-        ConfError::TagMismatch => fail(err(StatusCode::CONFLICT, "the account changed meanwhile; try again")),
+        ConfError::TagMismatch => fail(err(
+            StatusCode::CONFLICT,
+            "the account changed meanwhile; try again",
+        )),
         e => fail(internal(e)),
     })?;
     let mut st = lock();
@@ -364,25 +512,41 @@ pub(super) async fn delete_account(headers: HeaderMap, UrlPath(user): UrlPath<St
         st.save_invites();
     }
     st.forget(&user);
-    log::info!("Calls: {} deleted {user}", by.as_deref().unwrap_or("the admin"));
+    log::info!(
+        "Calls: {} deleted {user}",
+        by.as_deref().unwrap_or("the admin")
+    );
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
 /// A connection's tracks in one: total bitrate (bit/s), worst loss (0..1), jitter and
 /// round-trip time (ms, 0 if not measured).
 fn summary(conns: Option<&Value>) -> Value {
-    let tracks: Vec<&Value> =
-        conns.and_then(Value::as_array).into_iter().flatten().filter_map(|c| c["tracks"].as_array()).flatten().collect();
+    let tracks: Vec<&Value> = conns
+        .and_then(Value::as_array)
+        .into_iter()
+        .flatten()
+        .filter_map(|c| c["tracks"].as_array())
+        .flatten()
+        .collect();
     if tracks.is_empty() {
         return Value::Null;
     }
     let sum = |k: &str| tracks.iter().filter_map(|t| t[k].as_f64()).sum::<f64>();
-    let max = |k: &str| tracks.iter().filter_map(|t| t[k].as_f64()).fold(0.0, f64::max);
+    let max = |k: &str| {
+        tracks
+            .iter()
+            .filter_map(|t| t[k].as_f64())
+            .fold(0.0, f64::max)
+    };
     // Video first: "video/AV1", "audio/opus" → ["AV1", "opus"].
     let mut codecs: Vec<&str> = tracks.iter().filter_map(|t| t["codec"].as_str()).collect();
     codecs.sort_by_key(|c| !c.starts_with("video/"));
     codecs.dedup();
-    let codecs: Vec<&str> = codecs.iter().map(|c| c.split_once('/').map_or(*c, |(_, n)| n)).collect();
+    let codecs: Vec<&str> = codecs
+        .iter()
+        .map(|c| c.split_once('/').map_or(*c, |(_, n)| n))
+        .collect();
     json!({"bitrate": sum("bitrate"), "loss": max("loss"), "jitter": max("jitter"), "rtt": max("rtt"), "codecs": codecs})
 }
 
@@ -390,9 +554,14 @@ fn summary(conns: Option<&Value>) -> Value {
 /// them (`down`).
 async fn flows(group: &str) -> Vec<(String, Value, Value)> {
     let mut out = vec![];
-    for c in galene::group::get(group).map(|g| g.get_clients(None)).unwrap_or_default() {
+    for c in galene::group::get(group)
+        .map(|g| g.get_clients(None))
+        .unwrap_or_default()
+    {
         let Some(rx) = c.stats() else { continue };
-        let Ok(Ok(v)) = tokio::time::timeout(Duration::from_secs(2), rx).await else { continue };
+        let Ok(Ok(v)) = tokio::time::timeout(Duration::from_secs(2), rx).await else {
+            continue;
+        };
         out.push((c.username(), summary(v.get("up")), summary(v.get("down"))));
     }
     out
@@ -402,12 +571,21 @@ async fn flows(group: &str) -> Vec<(String, Value, Value)> {
 pub(super) async fn sample(id: &str, group: &str) {
     let flows = flows(group).await;
     let mut st = lock();
-    let Some(c) = st.calls.get_mut(id) else { return };
-    for (user, up, down) in flows.into_iter().filter(|(_, up, down)| !(up.is_null() && down.is_null())) {
-        let i = c.quality.iter().position(|(u, _)| *u == user).unwrap_or_else(|| {
-            c.quality.push((user, store::Quality::default()));
-            c.quality.len() - 1
-        });
+    let Some(c) = st.calls.get_mut(id) else {
+        return;
+    };
+    for (user, up, down) in flows
+        .into_iter()
+        .filter(|(_, up, down)| !(up.is_null() && down.is_null()))
+    {
+        let i = c
+            .quality
+            .iter()
+            .position(|(u, _)| *u == user)
+            .unwrap_or_else(|| {
+                c.quality.push((user, store::Quality::default()));
+                c.quality.len() - 1
+            });
         c.quality[i].1.add(&up, &down);
     }
 }
@@ -429,10 +607,15 @@ pub(super) fn log(st: &mut State, id: &str, c: &Call, status: &str, ended: Offse
 }
 
 /// Past calls, newest first; `?limit=` (default 100).
-pub(super) async fn past_calls(headers: HeaderMap, Query(q): Query<std::collections::HashMap<String, String>>) -> AdminResult {
+pub(super) async fn past_calls(
+    headers: HeaderMap,
+    Query(q): Query<std::collections::HashMap<String, String>>,
+) -> AdminResult {
     check(&headers).await?;
     let limit = match q.get("limit") {
-        Some(n) => n.parse().map_err(|_| fail(err(StatusCode::BAD_REQUEST, "bad limit")))?,
+        Some(n) => n
+            .parse()
+            .map_err(|_| fail(err(StatusCode::BAD_REQUEST, "bad limit")))?,
         None => 100,
     };
     let list: Vec<Value> = lock().log.iter().take(limit).cloned().collect();
@@ -443,7 +626,15 @@ pub(super) async fn past_calls(headers: HeaderMap, Query(q): Query<std::collecti
 /// (`up`) and sends them (`down`).
 pub(super) async fn calls(headers: HeaderMap) -> AdminResult {
     check(&headers).await?;
-    type Row = (String, String, String, String, bool, Option<OffsetDateTime>, Vec<Value>);
+    type Row = (
+        String,
+        String,
+        String,
+        String,
+        bool,
+        Option<OffsetDateTime>,
+        Vec<Value>,
+    );
     let list: Vec<Row> = lock()
         .calls
         .iter()
@@ -454,13 +645,24 @@ pub(super) async fn calls(headers: HeaderMap) -> AdminResult {
                 .filter(|a| a.state == "joined" || a.state == "ringing")
                 .map(|a| json!({"username": a.user, "state": a.state}))
                 .collect();
-            (id.clone(), c.group.clone(), c.caller.clone(), c.callee.clone(), c.video, c.answered, added)
+            (
+                id.clone(),
+                c.group.clone(),
+                c.caller.clone(),
+                c.callee.clone(),
+                c.video,
+                c.answered,
+                added,
+            )
         })
         .collect();
     let mut out = vec![];
     for (id, group, caller, callee, video, answered, added) in list {
-        let people: Vec<Value> =
-            flows(&group).await.into_iter().map(|(u, up, down)| json!({"username": u, "up": up, "down": down})).collect();
+        let people: Vec<Value> = flows(&group)
+            .await
+            .into_iter()
+            .map(|(u, up, down)| json!({"username": u, "up": up, "down": down}))
+            .collect();
         out.push(json!({
             "id": id, "caller": caller, "callee": callee, "video": video, "added": added,
             "answered": answered.map(rfc3339), "people": people,

@@ -56,23 +56,47 @@ struct Key {
 
 impl Key {
     fn new(settings: Settings, file: PathBuf, mtime: SystemTime, pem: &str) -> Result<Key, String> {
-        let b64: String = pem.lines().filter(|l| !l.starts_with("-----")).map(str::trim).collect();
-        let der = STANDARD.decode(b64).map_err(|e| format!("{}: {e}", file.display()))?;
-        let pair = EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &der, &SystemRandom::new())
+        let b64: String = pem
+            .lines()
+            .filter(|l| !l.starts_with("-----"))
+            .map(str::trim)
+            .collect();
+        let der = STANDARD
+            .decode(b64)
             .map_err(|e| format!("{}: {e}", file.display()))?;
-        Ok(Key { file, mtime, settings, pair, jwt: None })
+        let pair =
+            EcdsaKeyPair::from_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &der, &SystemRandom::new())
+                .map_err(|e| format!("{}: {e}", file.display()))?;
+        Ok(Key {
+            file,
+            mtime,
+            settings,
+            pair,
+            jwt: None,
+        })
     }
 
     /// The provider token. Apple refuses one older than an hour, and new ones more often than
     /// every 20 minutes.
     fn token(&mut self) -> Result<String, String> {
-        if let Some((t, _)) = self.jwt.as_ref().filter(|(_, made)| made.elapsed() < Duration::from_secs(40 * 60)) {
+        if let Some((t, _)) = self
+            .jwt
+            .as_ref()
+            .filter(|(_, made)| made.elapsed() < Duration::from_secs(40 * 60))
+        {
             return Ok(t.clone());
         }
         let header = json!({"alg": "ES256", "kid": self.settings.key_id});
         let claims = json!({"iss": self.settings.team_id, "iat": unix_now()});
-        let input = format!("{}.{}", URL_SAFE_NO_PAD.encode(header.to_string()), URL_SAFE_NO_PAD.encode(claims.to_string()));
-        let sig = self.pair.sign(&SystemRandom::new(), input.as_bytes()).map_err(|e| format!("signing: {e}"))?;
+        let input = format!(
+            "{}.{}",
+            URL_SAFE_NO_PAD.encode(header.to_string()),
+            URL_SAFE_NO_PAD.encode(claims.to_string())
+        );
+        let sig = self
+            .pair
+            .sign(&SystemRandom::new(), input.as_bytes())
+            .map_err(|e| format!("signing: {e}"))?;
         let t = format!("{input}.{}", URL_SAFE_NO_PAD.encode(sig.as_ref()));
         self.jwt = Some((t.clone(), Instant::now()));
         Ok(t)
@@ -85,9 +109,14 @@ static KEY: Mutex<Option<Key>> = Mutex::new(None);
 fn with_key<T>(f: impl FnOnce(&mut Key) -> T) -> Result<T, String> {
     let s = super::settings().apns.ok_or("APNs is not configured")?;
     let file = super::data_dir().join(&s.key);
-    let mtime = std::fs::metadata(&file).and_then(|m| m.modified()).map_err(|e| format!("{}: {e}", file.display()))?;
+    let mtime = std::fs::metadata(&file)
+        .and_then(|m| m.modified())
+        .map_err(|e| format!("{}: {e}", file.display()))?;
     let mut key = KEY.lock().unwrap();
-    if !key.as_ref().is_some_and(|k| k.file == file && k.mtime == mtime && k.settings == s) {
+    if !key
+        .as_ref()
+        .is_some_and(|k| k.file == file && k.mtime == mtime && k.settings == s)
+    {
         let pem = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
         *key = Some(Key::new(s, file, mtime, &pem)?);
     }
@@ -96,11 +125,20 @@ fn with_key<T>(f: impl FnOnce(&mut Key) -> T) -> Result<T, String> {
 
 /// Whether a usable key is configured.
 pub fn configured() -> bool {
-    with_key(|_| ()).inspect_err(|e| if super::settings().apns.is_some() { log::info!("APNs: {e}") }).is_ok()
+    with_key(|_| ())
+        .inspect_err(|e| {
+            if super::settings().apns.is_some() {
+                log::info!("APNs: {e}")
+            }
+        })
+        .is_ok()
 }
 
 fn unix_now() -> u64 {
-    SystemTime::now().duration_since(SystemTime::UNIX_EPOCH).unwrap_or_default().as_secs()
+    SystemTime::now()
+        .duration_since(SystemTime::UNIX_EPOCH)
+        .unwrap_or_default()
+        .as_secs()
 }
 
 struct Job {
@@ -119,15 +157,19 @@ pub fn send(targets: Vec<Target>, data: Value, ttl: Option<u64>) {
     let tx = TX.get_or_init(|| {
         let (tx, rx) = mpsc::channel::<Job>();
         std::thread::spawn(move || {
-            let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().expect("a runtime for APNs");
+            let rt = tokio::runtime::Builder::new_current_thread()
+                .enable_all()
+                .build()
+                .expect("a runtime for APNs");
             for job in rx {
-                let (jwt, topic) = match with_key(|k| k.token().map(|t| (t, k.settings.topic.clone()))) {
-                    Ok(Ok(t)) => t,
-                    Ok(Err(e)) | Err(e) => {
-                        log::info!("APNs: {e}");
-                        continue;
-                    }
-                };
+                let (jwt, topic) =
+                    match with_key(|k| k.token().map(|t| (t, k.settings.topic.clone()))) {
+                        Ok(Ok(t)) => t,
+                        Ok(Err(e)) | Err(e) => {
+                            log::info!("APNs: {e}");
+                            continue;
+                        }
+                    };
                 let over = std::env::var("TWOGETHER_APNS_URL").ok();
                 let (dead, refused) = rt.block_on(deliver(job, &jwt, &topic, over.as_deref()));
                 for (user, token) in dead {
@@ -145,11 +187,22 @@ pub fn send(targets: Vec<Target>, data: Value, ttl: Option<u64>) {
 
 /// Sends `job`. Returns the devices Apple will never deliver to again (user, token), and
 /// whether it refused the provider token.
-async fn deliver(job: Job, jwt: &str, topic: &str, over: Option<&str>) -> (Vec<(String, String)>, bool) {
+async fn deliver(
+    job: Job,
+    jwt: &str,
+    topic: &str,
+    over: Option<&str>,
+) -> (Vec<(String, String)>, bool) {
     let expiration = job.ttl.map_or(0, |s| unix_now() + s);
     let mut conns: Vec<(String, h2::client::SendRequest<Bytes>)> = Vec::new();
     let (mut dead, mut refused) = (Vec::new(), false);
-    for Target { user, token, server, platform } in job.targets {
+    for Target {
+        user,
+        token,
+        server,
+        platform,
+    } in job.targets
+    {
         let base = endpoint(&platform, over);
         let conn = match conns.iter().find(|(b, _)| *b == base) {
             Some((_, c)) => c.clone(),
@@ -181,9 +234,14 @@ async fn deliver(job: Job, jwt: &str, topic: &str, over: Option<&str>) -> (Vec<(
         match tokio::time::timeout(TIMEOUT, request(conn, req, data.to_string())).await {
             Ok(Ok((200, _))) => {}
             Ok(Ok((status, body))) => {
-                let reason = serde_json::from_str::<Value>(&body).ok().and_then(|v| v["reason"].as_str().map(str::to_owned)).unwrap_or_default();
+                let reason = serde_json::from_str::<Value>(&body)
+                    .ok()
+                    .and_then(|v| v["reason"].as_str().map(str::to_owned))
+                    .unwrap_or_default();
                 // 410: the app was uninstalled or its token replaced.
-                if status == 410 || matches!(reason.as_str(), "BadDeviceToken" | "DeviceTokenNotForTopic") {
+                if status == 410
+                    || matches!(reason.as_str(), "BadDeviceToken" | "DeviceTokenNotForTopic")
+                {
                     log::info!("APNs: dropping a token of {user} ({reason})");
                     dead.push((user, token));
                 } else {
@@ -198,7 +256,11 @@ async fn deliver(job: Job, jwt: &str, topic: &str, over: Option<&str>) -> (Vec<(
     (dead, refused)
 }
 
-async fn request(conn: h2::client::SendRequest<Bytes>, req: http::Request<()>, body: String) -> Result<(u16, String), h2::Error> {
+async fn request(
+    conn: h2::client::SendRequest<Bytes>,
+    req: http::Request<()>,
+    body: String,
+) -> Result<(u16, String), h2::Error> {
     let mut conn = conn.ready().await?;
     let (response, mut stream) = conn.send_request(req, false)?;
     stream.send_data(Bytes::from(body), true)?;
@@ -209,7 +271,10 @@ async fn request(conn: h2::client::SendRequest<Bytes>, req: http::Request<()>, b
         let _ = body.flow_control().release_capacity(chunk.len());
         out.extend_from_slice(&chunk);
     }
-    Ok((head.status.as_u16(), String::from_utf8_lossy(&out).into_owned()))
+    Ok((
+        head.status.as_u16(),
+        String::from_utf8_lossy(&out).into_owned(),
+    ))
 }
 
 // shortcut: a new connection per batch of pushes (a few a day); keep one open if calls get frequent, as Apple asks.
@@ -217,13 +282,17 @@ async fn connect(base: &str) -> Result<h2::client::SendRequest<Bytes>, String> {
     let url = url::Url::parse(base).map_err(|e| e.to_string())?;
     let host = url.host_str().ok_or("no host")?.to_owned();
     let port = url.port_or_known_default().ok_or("no port")?;
-    let tcp = tokio::net::TcpStream::connect((host.as_str(), port)).await.map_err(|e| e.to_string())?;
+    let tcp = tokio::net::TcpStream::connect((host.as_str(), port))
+        .await
+        .map_err(|e| e.to_string())?;
     if url.scheme() == "http" {
         return handshake(tcp).await;
     }
     static TLS: OnceLock<tokio_rustls::TlsConnector> = OnceLock::new();
     let tls = TLS.get_or_init(|| {
-        let roots = rustls::RootCertStore { roots: webpki_roots::TLS_SERVER_ROOTS.to_vec() };
+        let roots = rustls::RootCertStore {
+            roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
+        };
         #[allow(deprecated)] // as in main: the non-deprecated provider needs aws-lc
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         let mut c = rustls::ClientConfig::builder_with_provider(provider)
@@ -255,28 +324,53 @@ mod tests {
     use ring::signature::{ECDSA_P256_SHA256_FIXED, KeyPair, UnparsedPublicKey};
 
     fn settings() -> Settings {
-        Settings { key: "k.p8".into(), key_id: "KEY123".into(), team_id: "TEAM456".into(), topic: default_topic() }
+        Settings {
+            key: "k.p8".into(),
+            key_id: "KEY123".into(),
+            team_id: "TEAM456".into(),
+            topic: default_topic(),
+        }
     }
 
     #[test]
     fn provider_token() {
-        let pkcs8 = EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &SystemRandom::new()).unwrap();
-        let pem = format!("-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----\n", STANDARD.encode(pkcs8.as_ref()));
+        let pkcs8 =
+            EcdsaKeyPair::generate_pkcs8(&ECDSA_P256_SHA256_FIXED_SIGNING, &SystemRandom::new())
+                .unwrap();
+        let pem = format!(
+            "-----BEGIN PRIVATE KEY-----\n{}\n-----END PRIVATE KEY-----\n",
+            STANDARD.encode(pkcs8.as_ref())
+        );
         let mut k = Key::new(settings(), "k.p8".into(), SystemTime::now(), &pem).unwrap();
         let t = k.token().unwrap();
         assert_eq!(k.token().unwrap(), t, "reused, not signed again");
         let (input, sig) = t.rsplit_once('.').unwrap();
-        let part = |i: usize| serde_json::from_slice::<Value>(&URL_SAFE_NO_PAD.decode(input.split('.').nth(i).unwrap()).unwrap()).unwrap();
+        let part = |i: usize| {
+            serde_json::from_slice::<Value>(
+                &URL_SAFE_NO_PAD
+                    .decode(input.split('.').nth(i).unwrap())
+                    .unwrap(),
+            )
+            .unwrap()
+        };
         assert_eq!(part(0), json!({"alg": "ES256", "kid": "KEY123"}));
         assert_eq!(part(1)["iss"], "TEAM456");
-        let public = UnparsedPublicKey::new(&ECDSA_P256_SHA256_FIXED, k.pair.public_key().as_ref().to_vec());
-        public.verify(input.as_bytes(), &URL_SAFE_NO_PAD.decode(sig).unwrap()).expect("a valid ES256 signature");
+        let public = UnparsedPublicKey::new(
+            &ECDSA_P256_SHA256_FIXED,
+            k.pair.public_key().as_ref().to_vec(),
+        );
+        public
+            .verify(input.as_bytes(), &URL_SAFE_NO_PAD.decode(sig).unwrap())
+            .expect("a valid ES256 signature");
         assert!(Key::new(settings(), "k.p8".into(), SystemTime::now(), "not a key").is_err());
     }
 
     #[test]
     fn voip_pushes_and_dead_tokens() {
-        let rt = tokio::runtime::Builder::new_current_thread().enable_all().build().unwrap();
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .unwrap();
         rt.block_on(async {
             // Apple's server, over HTTP/2 without TLS (a connection per batch): every token but
             // "gone" is accepted.
@@ -344,7 +438,13 @@ mod tests {
     #[test]
     fn endpoints() {
         assert_eq!(endpoint("ios", None), "https://api.push.apple.com");
-        assert_eq!(endpoint("ios-sandbox", None), "https://api.sandbox.push.apple.com");
-        assert_eq!(endpoint("ios", Some("http://127.0.0.1:9/")), "http://127.0.0.1:9");
+        assert_eq!(
+            endpoint("ios-sandbox", None),
+            "https://api.sandbox.push.apple.com"
+        );
+        assert_eq!(
+            endpoint("ios", Some("http://127.0.0.1:9/")),
+            "http://127.0.0.1:9"
+        );
     }
 }

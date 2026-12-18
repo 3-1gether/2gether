@@ -51,7 +51,13 @@ async fn calls_page(req: Request) -> Response {
 /// Calls (docs/calls-api.md): better video codecs and audio redundancy (for lossy links). The web
 /// app offers them best first; the answer keeps the offer's order.
 fn codecs(group: &str) -> Vec<String> {
-    if calls::is_call_group(group) { ["av1", "vp9", "vp8", "red", "opus"].map(String::from).to_vec() } else { vec![] }
+    if calls::is_call_group(group) {
+        ["av1", "vp9", "vp8", "red", "opus"]
+            .map(String::from)
+            .to_vec()
+    } else {
+        vec![]
+    }
 }
 
 fn main() {

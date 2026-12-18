@@ -54,7 +54,13 @@ pub struct Settings {
 
 impl Default for Settings {
     fn default() -> Self {
-        Settings { group: "calls".into(), registration: false, fcm: None, apns: None, backups: backup::Settings::default() }
+        Settings {
+            group: "calls".into(),
+            registration: false,
+            fcm: None,
+            apns: None,
+            backups: backup::Settings::default(),
+        }
     }
 }
 
@@ -71,7 +77,8 @@ fn lock() -> MutexGuard<'static, State> {
 
 /// A call's group: a subgroup of the calls group (calls/<id>).
 pub fn is_call_group(name: &str) -> bool {
-    name.strip_prefix(&settings().group).is_some_and(|rest| rest.starts_with('/'))
+    name.strip_prefix(&settings().group)
+        .is_some_and(|rest| rest.starts_with('/'))
 }
 
 pub fn settings() -> Settings {
@@ -99,14 +106,18 @@ pub fn init(data_dir: &Path, groups_dir: &Path) {
     backup::start(groups_dir);
     let group = settings().group;
     match config::store().get_description(&group) {
-        Ok(d) if !d.auto_subgroups => log::info!("Calls: group {group} needs \"auto-subgroups\": true"),
+        Ok(d) if !d.auto_subgroups => {
+            log::info!("Calls: group {group} needs \"auto-subgroups\": true")
+        }
         Ok(_) => {}
         Err(_) if galene::group::valid_group_name(&group) => {
             let file = groups_dir.join(format!("{group}.json"));
             let r = file
                 .parent()
                 .map_or(Ok(()), std::fs::create_dir_all)
-                .and_then(|()| std::fs::write(&file, "{\"auto-subgroups\": true, \"users\": {}}\n"));
+                .and_then(|()| {
+                    std::fs::write(&file, "{\"auto-subgroups\": true, \"users\": {}}\n")
+                });
             match r {
                 Ok(()) => log::info!("Calls: created {}", file.display()),
                 Err(e) => log::info!("Calls: create {}: {e}", file.display()),
@@ -118,7 +129,13 @@ pub fn init(data_dir: &Path, groups_dir: &Path) {
 
 /// A user entry of the calls group.
 fn account(group: &str, user: &str) -> Option<UserDescription> {
-    config::store().get_description(group).ok()?.users.as_ref()?.get(user).cloned()
+    config::store()
+        .get_description(group)
+        .ok()?
+        .users
+        .as_ref()?
+        .get(user)
+        .cloned()
 }
 
 fn fingerprint(pw: &Password) -> String {
@@ -146,7 +163,8 @@ pub fn valid_username(u: &str) -> bool {
 /// bidirectional overrides (which could make a name display as something else).
 fn clean_name(n: &str) -> Option<String> {
     let n = n.trim();
-    let bad = |c: char| c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    let bad =
+        |c: char| c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
     (n.chars().count() <= 64 && !n.chars().any(bad)).then(|| n.to_owned())
 }
 
@@ -169,7 +187,15 @@ fn internal(e: impl std::fmt::Display) -> ApiError {
 }
 
 fn reply(code: StatusCode, v: Value) -> Response {
-    (code, [(header::CONTENT_TYPE, "application/json"), (header::CACHE_CONTROL, "no-store")], v.to_string()).into_response()
+    (
+        code,
+        [
+            (header::CONTENT_TYPE, "application/json"),
+            (header::CACHE_CONTROL, "no-store"),
+        ],
+        v.to_string(),
+    )
+        .into_response()
 }
 
 impl IntoResponse for ApiError {
@@ -189,10 +215,13 @@ fn no_content() -> ApiResult {
 }
 
 fn parse<T: DeserializeOwned>(body: &Bytes) -> Result<T, ApiError> {
-    serde_json::from_slice(body).map_err(|e| err(StatusCode::BAD_REQUEST, format!("bad request: {e}")))
+    serde_json::from_slice(body)
+        .map_err(|e| err(StatusCode::BAD_REQUEST, format!("bad request: {e}")))
 }
 
-async fn blocking<T: Send + 'static>(f: impl FnOnce() -> T + Send + 'static) -> Result<T, ApiError> {
+async fn blocking<T: Send + 'static>(
+    f: impl FnOnce() -> T + Send + 'static,
+) -> Result<T, ApiError> {
     tokio::task::spawn_blocking(f).await.map_err(internal)
 }
 
@@ -213,12 +242,16 @@ fn session_auth(token: &str) -> Result<Auth, ApiError> {
     let hash = hex(&Sha256::digest(token.as_bytes()));
     let mut st = lock();
     let s = st.sessions.get(&hash).cloned().ok_or_else(unauthorised)?;
-    let valid = s.expires > now() && account(&group, &s.username).is_some_and(|u| fingerprint(&u.password) == s.password);
+    let valid = s.expires > now()
+        && account(&group, &s.username).is_some_and(|u| fingerprint(&u.password) == s.password);
     if !valid {
         st.revoke(|h, _| h == hash);
         return Err(unauthorised());
     }
-    Ok(Auth { user: s.username, session: hash })
+    Ok(Auth {
+        user: s.username,
+        session: hash,
+    })
 }
 
 fn auth(headers: &HeaderMap) -> Result<Auth, ApiError> {
@@ -230,15 +263,23 @@ fn new_session(user: &str, pw: &Password) -> String {
     let mut st = lock();
     let t = now();
     st.sessions.retain(|_, s| s.expires > t);
-    let s = Session { username: user.into(), expires: t + time::Duration::days(SESSION_DAYS), password: fingerprint(pw) };
-    st.sessions.insert(hex(&Sha256::digest(token.as_bytes())), s);
+    let s = Session {
+        username: user.into(),
+        expires: t + time::Duration::days(SESSION_DAYS),
+        password: fingerprint(pw),
+    };
+    st.sessions
+        .insert(hex(&Sha256::digest(token.as_bytes())), s);
     st.save_sessions();
     token
 }
 
 fn check_password(pw: &str) -> Result<(), ApiError> {
     if pw.chars().count() < 8 {
-        return Err(err(StatusCode::BAD_REQUEST, "the password must have at least 8 characters"));
+        return Err(err(
+            StatusCode::BAD_REQUEST,
+            "the password must have at least 8 characters",
+        ));
     }
     // bcrypt's limit
     if pw.len() > 72 {
@@ -248,7 +289,9 @@ fn check_password(pw: &str) -> Result<(), ApiError> {
 }
 
 async fn hash_password(pw: String) -> Result<Password, ApiError> {
-    blocking(move || Password::bcrypt(&pw, 8)).await?.map_err(internal)
+    blocking(move || Password::bcrypt(&pw, 8))
+        .await?
+        .map_err(internal)
 }
 
 // ---------- routes ----------
@@ -270,8 +313,14 @@ pub fn router() -> Router {
         .route("/admin/names/{username}", put(admin::set_name))
         .route("/admin/roles/{username}", put(admin::set_role))
         .route("/admin/settings/{username}", put(admin::set_settings))
-        .route("/admin/avatars/{username}", put(admin::set_avatar).delete(admin::del_avatar))
-        .route("/admin/contacts/{username}/{contact}", put(admin::add_contact).delete(admin::del_contact))
+        .route(
+            "/admin/avatars/{username}",
+            put(admin::set_avatar).delete(admin::del_avatar),
+        )
+        .route(
+            "/admin/contacts/{username}/{contact}",
+            put(admin::add_contact).delete(admin::del_contact),
+        )
         .route("/admin/calls", get(admin::calls))
         .route("/admin/history", get(admin::past_calls))
         .route("/claim", post(claim))
@@ -292,7 +341,8 @@ pub fn router() -> Router {
 
 async fn get_config() -> ApiResult {
     let registration = settings().registration && config::writable_groups();
-    let (push, firebase) = blocking(|| (push::configured() || apns::configured(), push::app_ids())).await?;
+    let (push, firebase) =
+        blocking(|| (push::configured() || apns::configured(), push::app_ids())).await?;
     let mut config = json!({"registration": registration, "push": push});
     if let Some(ids) = firebase {
         config["firebase"] = ids;
@@ -330,14 +380,29 @@ async fn register(body: Bytes) -> ApiResult {
     })?;
     log::info!("Calls: registered {}", c.username);
     let session = new_session(&c.username, &pw);
-    Ok(reply(StatusCode::CREATED, json!({"session": session, "username": c.username})))
+    Ok(reply(
+        StatusCode::CREATED,
+        json!({"session": session, "username": c.username}),
+    ))
 }
 
 /// Checks a password against the account, delaying failures as Galène does.
 async fn verify(group: &str, user: &str, password: String) -> Result<Password, ApiError> {
-    let entry = if valid_username(user) { account(group, user) } else { None };
+    let entry = if valid_username(user) {
+        account(group, user)
+    } else {
+        None
+    };
     let good = match entry {
-        Some(u) => blocking(move || u.password.matches(&password).unwrap_or(false).then_some(u.password)).await?,
+        Some(u) => {
+            blocking(move || {
+                u.password
+                    .matches(&password)
+                    .unwrap_or(false)
+                    .then_some(u.password)
+            })
+            .await?
+        }
         None => None,
     };
     if good.is_none() {
@@ -384,7 +449,10 @@ async fn set_settings(headers: HeaderMap, body: Bytes) -> ApiResult {
 
 fn change_settings(user: &str, body: &Bytes) -> ApiResult {
     let s: SettingsChange = parse(body)?;
-    if s.lang.as_deref().is_some_and(|l| !["system", "en", "fa"].contains(&l)) {
+    if s.lang
+        .as_deref()
+        .is_some_and(|l| !["system", "en", "fa"].contains(&l))
+    {
         return Err(err(StatusCode::BAD_REQUEST, "unknown language"));
     }
     let mut st = lock();
@@ -417,8 +485,12 @@ async fn set_name(headers: HeaderMap, body: Bytes) -> ApiResult {
 
 fn rename(user: &str, body: &Bytes) -> ApiResult {
     let n: NameChange = parse(body)?;
-    let name = clean_name(&n.name)
-        .ok_or_else(|| err(StatusCode::BAD_REQUEST, "the name can have at most 64 characters, without control characters"))?;
+    let name = clean_name(&n.name).ok_or_else(|| {
+        err(
+            StatusCode::BAD_REQUEST,
+            "the name can have at most 64 characters, without control characters",
+        )
+    })?;
     let mut st = lock();
     st.user(user).name = name;
     st.save_user(user);
@@ -439,10 +511,17 @@ async fn claim(body: Bytes) -> ApiResult {
     check_password(&c.password)?;
     let group = settings().group;
     let valid = |st: &State| {
-        st.invites.get(&c.username).is_some_and(|i| i.code == c.code && i.expires > now())
+        st.invites
+            .get(&c.username)
+            .is_some_and(|i| i.code == c.code && i.expires > now())
             && account(&group, &c.username).is_some_and(|a| a.password.kind.is_empty())
     };
-    let gone = || err(StatusCode::GONE, "this invite link has expired or was already used");
+    let gone = || {
+        err(
+            StatusCode::GONE,
+            "this invite link has expired or was already used",
+        )
+    };
     if !valid(&lock()) {
         tokio::time::sleep(Duration::from_millis(200)).await;
         return Err(gone());
@@ -458,7 +537,9 @@ async fn claim(body: Bytes) -> ApiResult {
         st.save_invites();
     }
     let (g, u, p) = (group.clone(), c.username.clone(), pw.clone());
-    blocking(move || config::store().set_user_password(&g, &u, false, p)).await?.map_err(internal)?;
+    blocking(move || config::store().set_user_password(&g, &u, false, p))
+        .await?
+        .map_err(internal)?;
     log::info!("Calls: {} chose a password", c.username);
     let session = new_session(&c.username, &pw);
     let (name, avatar) = lock().profile(&c.username);
@@ -479,7 +560,13 @@ async fn sign_in(body: Bytes) -> ApiResult {
         let mut st = lock();
         let pw = account(&group, &c.username)
             .map(|a| a.password)
-            .filter(|p| !p.kind.is_empty() && st.invites.get(&c.username).is_some_and(|i| i.code == c.code && i.expires > now()));
+            .filter(|p| {
+                !p.kind.is_empty()
+                    && st
+                        .invites
+                        .get(&c.username)
+                        .is_some_and(|i| i.code == c.code && i.expires > now())
+            });
         if pw.is_some() {
             st.invites.remove(&c.username);
             st.save_invites();
@@ -488,7 +575,10 @@ async fn sign_in(body: Bytes) -> ApiResult {
     };
     let Some(pw) = pw else {
         tokio::time::sleep(Duration::from_millis(200)).await;
-        return Err(err(StatusCode::GONE, "this sign-in link has expired or was already used"));
+        return Err(err(
+            StatusCode::GONE,
+            "this sign-in link has expired or was already used",
+        ));
     };
     log::info!("Calls: {} signed in with a link", c.username);
     let session = new_session(&c.username, &pw);
@@ -507,7 +597,10 @@ async fn set_avatar(headers: HeaderMap, body: Bytes) -> ApiResult {
 
 fn store_avatar(user: &str, body: &Bytes) -> ApiResult {
     if body.len() > MAX_AVATAR {
-        return Err(err(StatusCode::PAYLOAD_TOO_LARGE, "the picture is too large"));
+        return Err(err(
+            StatusCode::PAYLOAD_TOO_LARGE,
+            "the picture is too large",
+        ));
     }
     if !(body.starts_with(&[0xff, 0xd8, 0xff]) && body.ends_with(&[0xff, 0xd9])) {
         return Err(err(StatusCode::BAD_REQUEST, "the picture must be a JPEG"));
@@ -548,12 +641,20 @@ async fn get_avatar(headers: HeaderMap, UrlPath(name): UrlPath<String>) -> ApiRe
         return Err(none());
     }
     let file = lock().avatar_file(&name);
-    let data = blocking(move || std::fs::read(file)).await?.map_err(|_| none())?;
+    let data = blocking(move || std::fs::read(file))
+        .await?
+        .map_err(|_| none())?;
     let headers = [
         (header::CONTENT_TYPE, "image/jpeg"),
-        (header::CACHE_CONTROL, "private, max-age=31536000, immutable"),
+        (
+            header::CACHE_CONTROL,
+            "private, max-age=31536000, immutable",
+        ),
         (header::X_CONTENT_TYPE_OPTIONS, "nosniff"),
-        (header::CONTENT_SECURITY_POLICY, "default-src 'none'; sandbox"),
+        (
+            header::CONTENT_SECURITY_POLICY,
+            "default-src 'none'; sandbox",
+        ),
     ];
     Ok((headers, data).into_response())
 }
@@ -579,13 +680,20 @@ async fn change_password(headers: HeaderMap, body: Bytes) -> ApiResult {
     let p: PasswordChange = parse(&body)?;
     check_password(&p.new)?;
     let group = settings().group;
-    verify(&group, &a.user, p.old).await.map_err(|_| err(StatusCode::BAD_REQUEST, "wrong password"))?;
+    verify(&group, &a.user, p.old)
+        .await
+        .map_err(|_| err(StatusCode::BAD_REQUEST, "wrong password"))?;
     if !config::writable_groups() {
-        return Err(err(StatusCode::FORBIDDEN, "accounts can't be changed on this server"));
+        return Err(err(
+            StatusCode::FORBIDDEN,
+            "accounts can't be changed on this server",
+        ));
     }
     let pw = hash_password(p.new).await?;
     let (g, u, pp) = (group, a.user.clone(), pw.clone());
-    blocking(move || config::store().set_user_password(&g, &u, false, pp)).await?.map_err(internal)?;
+    blocking(move || config::store().set_user_password(&g, &u, false, pp))
+        .await?
+        .map_err(internal)?;
     let mut st = lock();
     st.revoke(|h, s| s.username == a.user && h != a.session);
     if let Some(s) = st.sessions.get_mut(&a.session) {
@@ -692,8 +800,15 @@ async fn add_push(headers: HeaderMap, body: Bytes) -> ApiResult {
     if p.token.is_empty() || p.token.len() > 4096 {
         return Err(err(StatusCode::BAD_REQUEST, "bad token"));
     }
-    let version = clean_name(&p.version).filter(|v| v.chars().count() <= 32).ok_or_else(|| err(StatusCode::BAD_REQUEST, "bad version"))?;
-    if p.device.len() > 64 || !p.device.bytes().all(|b| b.is_ascii_alphanumeric() || b == b'-') {
+    let version = clean_name(&p.version)
+        .filter(|v| v.chars().count() <= 32)
+        .ok_or_else(|| err(StatusCode::BAD_REQUEST, "bad version"))?;
+    if p.device.len() > 64
+        || !p
+            .device
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b == b'-')
+    {
         return Err(err(StatusCode::BAD_REQUEST, "bad device"));
     }
     let mut st = lock();
@@ -702,15 +817,22 @@ async fn add_push(headers: HeaderMap, body: Bytes) -> ApiResult {
     for u in st.known_users() {
         let d = st.user(&u);
         let n = d.push.len();
-        d.push.retain(|t| t.token != p.token && (p.device.is_empty() || t.device != p.device));
+        d.push
+            .retain(|t| t.token != p.token && (p.device.is_empty() || t.device != p.device));
         if d.push.len() != n {
             st.save_user(&u);
         }
     }
-    let platform = if p.platform.is_empty() { "android".into() } else { p.platform };
+    let platform = if p.platform.is_empty() {
+        "android".into()
+    } else {
+        p.platform
+    };
     // An APNs token goes into the URL path of the push request.
     let hex = p.token.bytes().all(|b| b.is_ascii_hexdigit());
-    if !matches!(platform.as_str(), "android" | "ios" | "ios-sandbox") || (platform != "android" && !hex) {
+    if !matches!(platform.as_str(), "android" | "ios" | "ios-sandbox")
+        || (platform != "android" && !hex)
+    {
         return Err(err(StatusCode::BAD_REQUEST, "bad token"));
     }
     let registered = (now().unix_timestamp_nanos() / 1_000_000) as u64;
@@ -719,9 +841,18 @@ async fn add_push(headers: HeaderMap, body: Bytes) -> ApiResult {
     // registers, the user's version-less entries are leftovers that would never check in again.
     // shortcut: a second phone still on 1.0 stops ringing until it's opened again; it needs reinstalling anyway.
     if platform == "android" && !version.is_empty() {
-        d.push.retain(|t| t.platform != "android" || !t.version.is_empty());
+        d.push
+            .retain(|t| t.platform != "android" || !t.version.is_empty());
     }
-    d.push.push(PushToken { token: p.token, platform, session: a.session, server: server_url(&headers), version, device: p.device, registered });
+    d.push.push(PushToken {
+        token: p.token,
+        platform,
+        session: a.session,
+        server: server_url(&headers),
+        version,
+        device: p.device,
+        registered,
+    });
     st.save_user(&a.user);
     no_content()
 }
@@ -756,7 +887,12 @@ fn push_targets(st: &mut State, user: &str, except: Option<&str>) -> Vec<push::T
         .push
         .iter()
         .filter(|p| valid.contains(&p.session) && Some(p.session.as_str()) != except)
-        .map(|p| push::Target { user: user.to_owned(), token: p.token.clone(), server: p.server.clone(), platform: p.platform.clone() })
+        .map(|p| push::Target {
+            user: user.to_owned(),
+            token: p.token.clone(),
+            server: p.server.clone(),
+            platform: p.platform.clone(),
+        })
         .collect()
 }
 
@@ -776,8 +912,13 @@ fn android_app() -> Result<(AndroidApp, PathBuf, u64), ApiError> {
     let none = || err(StatusCode::NOT_FOUND, "no app here");
     let meta = std::fs::read(dir.join("android.json")).map_err(|_| none())?;
     let apk = dir.join("android.apk");
-    let size = std::fs::metadata(&apk).ok().filter(|m| m.is_file()).ok_or_else(none)?.len();
-    let app = serde_json::from_slice(&meta).map_err(|e| internal(format!("app/android.json: {e}")))?;
+    let size = std::fs::metadata(&apk)
+        .ok()
+        .filter(|m| m.is_file())
+        .ok_or_else(none)?
+        .len();
+    let app =
+        serde_json::from_slice(&meta).map_err(|e| internal(format!("app/android.json: {e}")))?;
     Ok((app, apk, size))
 }
 
@@ -793,16 +934,30 @@ async fn android_apk(req: Request) -> Response {
         Ok(x) => x,
         Err(e) => return e.into_response(),
     };
-    let mut res = match tower_http::services::ServeFile::new(apk).try_call(req).await {
+    let mut res = match tower_http::services::ServeFile::new(apk)
+        .try_call(req)
+        .await
+    {
         Ok(r) => r.into_response(),
         Err(e) => return internal(e).into_response(),
     };
-    let name: String = app.version_name.chars().map(|c| if c.is_ascii_alphanumeric() || "._-".contains(c) { c } else { '_' }).collect();
+    let name: String = app
+        .version_name
+        .chars()
+        .map(|c| {
+            if c.is_ascii_alphanumeric() || "._-".contains(c) {
+                c
+            } else {
+                '_'
+            }
+        })
+        .collect();
     if let Ok(v) = HeaderValue::from_str(&format!("attachment; filename=\"2gether-{name}.apk\"")) {
         res.headers_mut().insert(header::CONTENT_DISPOSITION, v);
     }
     // The URL stays the same from one version to the next.
-    res.headers_mut().insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
+    res.headers_mut()
+        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
     res
 }
 
@@ -819,13 +974,18 @@ fn make_token(group: &str, user: &str) -> Result<String, ApiError> {
         issued_at: Some(t),
         ..Default::default()
     };
-    config::tokens().update(tok, "").map(|t| t.token).map_err(internal)
+    config::tokens()
+        .update(tok, "")
+        .map(|t| t.token)
+        .map_err(internal)
 }
 
 fn revoke_token(token: &str) {
     // The store's ETag changes with every write; retry if another write slipped in.
     for _ in 0..5 {
-        let Ok((_, etag)) = config::tokens().get(token) else { return };
+        let Ok((_, etag)) = config::tokens().get(token) else {
+            return;
+        };
         match config::tokens().delete(token, &etag) {
             Err(ConfError::TagMismatch) => continue,
             Err(e) => log::info!("Calls: revoke token: {e}"),
@@ -836,13 +996,21 @@ fn revoke_token(token: &str) {
 }
 
 fn server_url(headers: &HeaderMap) -> String {
-    galene::web::request_base_url(headers).map(|b| b.to_string().trim_end_matches('/').to_owned()).unwrap_or_default()
+    galene::web::request_base_url(headers)
+        .map(|b| b.to_string().trim_end_matches('/').to_owned())
+        .unwrap_or_default()
 }
 
 /// Every byte but the unreserved ones percent-encoded, for any part of a URL.
 fn url_encode(s: &str) -> String {
     s.bytes()
-        .map(|b| if b.is_ascii_alphanumeric() || b"-._~".contains(&b) { (b as char).to_string() } else { format!("%{b:02X}") })
+        .map(|b| {
+            if b.is_ascii_alphanumeric() || b"-._~".contains(&b) {
+                (b as char).to_string()
+            } else {
+                format!("%{b:02X}")
+            }
+        })
         .collect()
 }
 
@@ -850,7 +1018,11 @@ fn url_encode(s: &str) -> String {
 /// tappable, unlike `twogether://`.  A phone's browser is sent straight on to the app with an
 /// `intent:` URL (allowed because a tap started the navigation), or to the web page if the app
 /// isn't installed; anything else, including in-app web views (`; wv)`), gets the web page.
-pub async fn invite(headers: HeaderMap, UrlPath(user): UrlPath<String>, Query(q): Query<std::collections::HashMap<String, String>>) -> Response {
+pub async fn invite(
+    headers: HeaderMap,
+    UrlPath(user): UrlPath<String>,
+    Query(q): Query<std::collections::HashMap<String, String>>,
+) -> Response {
     if !valid_username(&user) {
         return galene::web::not_found();
     }
@@ -858,12 +1030,19 @@ pub async fn invite(headers: HeaderMap, UrlPath(user): UrlPath<String>, Query(q)
     // An invite code (accounts without a password, `claim`) or a sign-in code (`sign-in`) rides along.
     let mut u = url_encode(&user);
     for k in ["code", "signin"] {
-        if let Some(c) = q.get(k).filter(|c| (1..=64).contains(&c.len()) && c.bytes().all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))) {
+        if let Some(c) = q.get(k).filter(|c| {
+            (1..=64).contains(&c.len())
+                && c.bytes()
+                    .all(|b| b.is_ascii_alphanumeric() || b"-_".contains(&b))
+        }) {
             u += &format!("&{k}={c}");
         }
     }
     let page = format!("{base}/calls/#u={u}");
-    let ua = headers.get(header::USER_AGENT).and_then(|v| v.to_str().ok()).unwrap_or_default();
+    let ua = headers
+        .get(header::USER_AGENT)
+        .and_then(|v| v.to_str().ok())
+        .unwrap_or_default();
     let target = match base.strip_prefix("https://") {
         // The app opens twogether://x as https://x, so only for an https server.  The fragment
         // can't go in an intent: URL, hence ?u=.  No package: the APK and the Play app have
@@ -874,7 +1053,14 @@ pub async fn invite(headers: HeaderMap, UrlPath(user): UrlPath<String>, Query(q)
         ),
         _ => page,
     };
-    (StatusCode::FOUND, [(header::LOCATION, target), (header::CACHE_CONTROL, "no-store".to_owned())]).into_response()
+    (
+        StatusCode::FOUND,
+        [
+            (header::LOCATION, target),
+            (header::CACHE_CONTROL, "no-store".to_owned()),
+        ],
+    )
+        .into_response()
 }
 
 #[derive(Deserialize)]
@@ -941,7 +1127,10 @@ async fn new_call(headers: HeaderMap, body: Bytes) -> ApiResult {
     let data = incoming_push_data(&id, &a.user, &name, avatar, c.video);
     push::send(targets, data, Some(format!("{}s", ring.as_secs())));
     tokio::spawn(ring_timer(id.clone(), ring));
-    Ok(reply(StatusCode::CREATED, json!({"id": id, "group": call_group, "token": token})))
+    Ok(reply(
+        StatusCode::CREATED,
+        json!({"id": id, "group": call_group, "token": token}),
+    ))
 }
 
 /// The FCM data of an incoming call. FCM rejects reserved keys (`from`, `message_type`,
@@ -965,9 +1154,16 @@ fn missed_push_data(st: &mut State, id: &str, caller: &str, video: bool) -> Valu
 #[test]
 fn incoming_push_data_has_no_reserved_keys() {
     let data = incoming_push_data("id", "alice", "Alice A.", 0, true);
-    let keys: Vec<&str> = data.as_object().unwrap().keys().map(String::as_str).collect();
+    let keys: Vec<&str> = data
+        .as_object()
+        .unwrap()
+        .keys()
+        .map(String::as_str)
+        .collect();
     for k in &keys {
-        let reserved = ["from", "message_type", "notification"].contains(k) || k.starts_with("google") || k.starts_with("gcm");
+        let reserved = ["from", "message_type", "notification"].contains(k)
+            || k.starts_with("google")
+            || k.starts_with("gcm");
         assert!(!reserved, "reserved FCM data key {k}");
     }
     assert_eq!(data["caller"], "alice");
@@ -987,7 +1183,11 @@ async fn ring_timer(id: String, ring: Duration) {
 fn finish(mut st: MutexGuard<'_, State>, id: &str, status: &str, event: &str, by: Option<&str>) {
     let Some(c) = st.calls.remove(id) else { return };
     let t = now();
-    let mut ended: Vec<String> = [&c.caller, &c.callee].into_iter().filter(|u| !c.left.contains(u)).cloned().collect();
+    let mut ended: Vec<String> = [&c.caller, &c.callee]
+        .into_iter()
+        .filter(|u| !c.left.contains(u))
+        .cloned()
+        .collect();
     for a in c.added.iter().filter(|a| a.state == "joined") {
         if !ended.contains(&a.user) {
             ended.push(a.user.clone());
@@ -1003,7 +1203,11 @@ fn finish(mut st: MutexGuard<'_, State>, id: &str, status: &str, event: &str, by
     }
     let mut pushes = vec![];
     if c.answered.is_none() {
-        let data = if status == "declined" { json!({"type": "cancelled", "id": id}) } else { missed_push_data(&mut st, id, &c.caller, c.video) };
+        let data = if status == "declined" {
+            json!({"type": "cancelled", "id": id})
+        } else {
+            missed_push_data(&mut st, id, &c.caller, c.video)
+        };
         pushes.push((push_targets(&mut st, &c.callee, by), data));
     }
     for a in c.ringing_added() {
@@ -1051,12 +1255,26 @@ async fn watch(id: String, group: String, grace: Duration) {
     }
 }
 
-async fn call_action(headers: HeaderMap, UrlPath((id, action)): UrlPath<(String, String)>, body: Bytes) -> ApiResult {
+async fn call_action(
+    headers: HeaderMap,
+    UrlPath((id, action)): UrlPath<(String, String)>,
+    body: Bytes,
+) -> ApiResult {
     let a = auth(&headers)?;
     let mut st = lock();
     // Answering a waiting call: they leave the call they're in, as with `end` there.
-    if action == "accept" && st.calls.get(&id).is_some_and(|c| c.ringing_added().any(|x| x.user == a.user) || (c.callee == a.user && c.answered.is_none())) {
-        let others: Vec<String> = st.calls.iter().filter(|(cid, c)| **cid != id && c.joined().contains(&a.user)).map(|(cid, _)| cid.clone()).collect();
+    if action == "accept"
+        && st.calls.get(&id).is_some_and(|c| {
+            c.ringing_added().any(|x| x.user == a.user)
+                || (c.callee == a.user && c.answered.is_none())
+        })
+    {
+        let others: Vec<String> = st
+            .calls
+            .iter()
+            .filter(|(cid, c)| **cid != id && c.joined().contains(&a.user))
+            .map(|(cid, _)| cid.clone())
+            .collect();
         for other in others {
             leave(st, &other, &a.user);
             st = lock();
@@ -1065,10 +1283,16 @@ async fn call_action(headers: HeaderMap, UrlPath((id, action)): UrlPath<(String,
     let c = st
         .calls
         .get(&id)
-        .filter(|c| c.caller == a.user || c.callee == a.user || c.added.iter().any(|x| x.user == a.user))
+        .filter(|c| {
+            c.caller == a.user || c.callee == a.user || c.added.iter().any(|x| x.user == a.user)
+        })
         .ok_or_else(|| err(StatusCode::NOT_FOUND, "no such call"))?;
     let callee = c.callee == a.user;
-    let added = c.added.iter().find(|x| x.user == a.user).map(|x| x.state.clone());
+    let added = c
+        .added
+        .iter()
+        .find(|x| x.user == a.user)
+        .map(|x| x.state.clone());
     let ringing_for_me = match &added {
         Some(s) => s == "ringing",
         None => callee && c.answered.is_none(),
@@ -1076,9 +1300,13 @@ async fn call_action(headers: HeaderMap, UrlPath((id, action)): UrlPath<(String,
     let in_call = c.joined().contains(&a.user);
     let conflict = |m: &str| -> ApiResult { Err(err(StatusCode::CONFLICT, m)) };
     match action.as_str() {
-        "accept" | "decline" if !callee && added.is_none() => conflict("only the callee can do that"),
+        "accept" | "decline" if !callee && added.is_none() => {
+            conflict("only the callee can do that")
+        }
         "accept" | "decline" if !ringing_for_me => conflict("the call is not ringing"),
-        "cancel" if a.user != c.caller || added.is_some() => conflict("only the caller can do that"),
+        "cancel" if a.user != c.caller || added.is_some() => {
+            conflict("only the caller can do that")
+        }
         "cancel" if c.answered.is_some() => conflict("the call is not ringing"),
         "end" | "add" if c.answered.is_none() => conflict("the call has not been answered"),
         "end" | "add" if !in_call => conflict("you are not in the call"),
@@ -1103,7 +1331,9 @@ async fn call_action(headers: HeaderMap, UrlPath((id, action)): UrlPath<(String,
         "add" => add(st, &id, &a, &body),
         "ringer" if !callee || !ringing_for_me => conflict("the call is not ringing"),
         "ringer" => ringer(st, &id, &body),
-        "louder" if a.user != c.caller || added.is_some() => conflict("only the caller can do that"),
+        "louder" if a.user != c.caller || added.is_some() => {
+            conflict("only the caller can do that")
+        }
         "louder" if c.answered.is_some() => conflict("the call is not ringing"),
         "louder" => louder(st, &id, &a),
         _ => Err(err(StatusCode::NOT_FOUND, "no such action")),
@@ -1130,7 +1360,10 @@ fn ringer(mut st: MutexGuard<'_, State>, id: &str, body: &Bytes) -> ApiResult {
         return Err(err(StatusCode::BAD_REQUEST, "unknown ringer"));
     };
     let c = st.calls.get_mut(id).expect("checked by call_action");
-    if c.ringer.as_ref().is_some_and(|old| old["ringer"].as_str().and_then(rank).unwrap_or(0) > new) {
+    if c.ringer
+        .as_ref()
+        .is_some_and(|old| old["ringer"].as_str().and_then(rank).unwrap_or(0) > new)
+    {
         return no_content();
     }
     let v = json!({"ringer": r.ringer, "volume": r.volume.map(|v| v.min(100)), "dnd": r.dnd});
@@ -1146,12 +1379,20 @@ fn louder(mut st: MutexGuard<'_, State>, id: &str, a: &Auth) -> ApiResult {
     let c = &st.calls[id];
     let (callee, video, started) = (c.callee.clone(), c.video, c.started);
     if !st.user(&callee).contacts.contains(&a.user) {
-        return Err(err(StatusCode::FORBIDDEN, "only their contacts can make their phone ring louder"));
+        return Err(err(
+            StatusCode::FORBIDDEN,
+            "only their contacts can make their phone ring louder",
+        ));
     }
     let (name, avatar) = st.profile(&a.user);
     // The Android app does it; an iPhone's VoIP push must always start a call.
-    let targets: Vec<push::Target> = push_targets(&mut st, &callee, None).into_iter().filter(|t| t.platform == "android").collect();
-    let left = st.ring_timeout.saturating_sub((now() - started).try_into().unwrap_or_default());
+    let targets: Vec<push::Target> = push_targets(&mut st, &callee, None)
+        .into_iter()
+        .filter(|t| t.platform == "android")
+        .collect();
+    let left = st
+        .ring_timeout
+        .saturating_sub((now() - started).try_into().unwrap_or_default());
     drop(st);
     let mut data = incoming_push_data(id, &a.user, &name, avatar, video);
     data["loud"] = json!("1");
@@ -1161,14 +1402,22 @@ fn louder(mut st: MutexGuard<'_, State>, id: &str, a: &Auth) -> ApiResult {
 
 /// Usernames with their names, for events.
 fn people(st: &mut State, users: &[String]) -> Value {
-    json!(users.iter().map(|u| json!({"username": u, "name": st.profile(u).0})).collect::<Vec<_>>())
+    json!(
+        users
+            .iter()
+            .map(|u| json!({"username": u, "name": st.profile(u).0}))
+            .collect::<Vec<_>>()
+    )
 }
 
 /// Tells everyone in a call who is in it, and who is ringing for it.
 fn members(st: &mut State, id: &str) {
     let Some(c) = st.calls.get(id) else { return };
     let joined = c.joined();
-    let ringing: Vec<(String, String)> = c.ringing_added().map(|a| (a.user.clone(), a.by.clone())).collect();
+    let ringing: Vec<(String, String)> = c
+        .ringing_added()
+        .map(|a| (a.user.clone(), a.by.clone()))
+        .collect();
     let mut list = vec![];
     for u in &joined {
         let (name, avatar) = st.profile(u);
@@ -1176,7 +1425,9 @@ fn members(st: &mut State, id: &str) {
     }
     for (u, by) in &ringing {
         let (name, avatar) = st.profile(u);
-        list.push(json!({"username": u, "name": name, "avatar": avatar, "state": "ringing", "by": by}));
+        list.push(
+            json!({"username": u, "name": name, "avatar": avatar, "state": "ringing", "by": by}),
+        );
     }
     let ev = json!({"type": "members", "id": id, "members": list});
     for u in &joined {
@@ -1195,7 +1446,11 @@ fn leave(mut st: MutexGuard<'_, State>, id: &str, user: &str) {
     }
     let group = c.group.clone();
     let c = st.calls.get_mut(id).expect("checked above");
-    match c.added.iter_mut().find(|a| a.user == user && a.state == "joined") {
+    match c
+        .added
+        .iter_mut()
+        .find(|a| a.user == user && a.state == "joined")
+    {
         Some(a) => a.state = "left".into(),
         None => c.left.push(user.to_owned()),
     }
@@ -1208,7 +1463,11 @@ fn leave(mut st: MutexGuard<'_, State>, id: &str, user: &str) {
     members(&mut st, id);
     drop(st);
     if let Some(g) = galene::group::get(&group) {
-        for client in g.get_clients(None).into_iter().filter(|c| c.username() == user) {
+        for client in g
+            .get_clients(None)
+            .into_iter()
+            .filter(|c| c.username() == user)
+        {
             client.kick("", None, "you left the call");
         }
     }
@@ -1244,7 +1503,11 @@ fn add(mut st: MutexGuard<'_, State>, id: &str, a: &Auth, body: &Bytes) -> ApiRe
     let with: Vec<String> = joined.into_iter().filter(|u| *u != a.user).collect();
     let c = st.calls.get_mut(id).expect("checked above");
     c.added.retain(|x| x.user != p.to);
-    c.added.push(Added { user: p.to.clone(), by: a.user.clone(), state: "ringing".into() });
+    c.added.push(Added {
+        user: p.to.clone(),
+        by: a.user.clone(),
+        state: "ringing".into(),
+    });
     st.user(&p.to).history.retain(|e| e.id != id);
     let entry = Entry {
         id: id.into(),
@@ -1267,7 +1530,11 @@ fn add(mut st: MutexGuard<'_, State>, id: &str, a: &Auth, body: &Bytes) -> ApiRe
     let ring = st.ring_timeout;
     drop(st);
     log::info!("Calls: {} added {} to a call", a.user, p.to);
-    push::send(targets, incoming_push_data(id, &a.user, &name, avatar, video), Some(format!("{}s", ring.as_secs())));
+    push::send(
+        targets,
+        incoming_push_data(id, &a.user, &name, avatar, video),
+        Some(format!("{}s", ring.as_secs())),
+    );
     tokio::spawn(ring_added(id.to_owned(), p.to, ring));
     no_content()
 }
@@ -1275,14 +1542,24 @@ fn add(mut st: MutexGuard<'_, State>, id: &str, a: &Auth, body: &Bytes) -> ApiRe
 async fn ring_added(id: String, user: String, ring: Duration) {
     tokio::time::sleep(ring).await;
     let st = lock();
-    if st.calls.get(&id).is_some_and(|c| c.ringing_added().any(|a| a.user == user)) {
+    if st
+        .calls
+        .get(&id)
+        .is_some_and(|c| c.ringing_added().any(|a| a.user == user))
+    {
         not_joining(st, &id, &user, "missed", None);
     }
 }
 
 /// Someone added who didn't join (`declined` or `missed`): their phones stop ringing, the
 /// others are told, and a call left with one person and nobody ringing ends.
-fn not_joining(mut st: MutexGuard<'_, State>, id: &str, user: &str, status: &str, by: Option<&str>) {
+fn not_joining(
+    mut st: MutexGuard<'_, State>,
+    id: &str,
+    user: &str,
+    status: &str,
+    by: Option<&str>,
+) {
     let c = st.calls.get_mut(id).expect("checked by the caller");
     let mut adder = String::new();
     if let Some(a) = c.added.iter_mut().find(|a| a.user == user) {
@@ -1299,7 +1576,11 @@ fn not_joining(mut st: MutexGuard<'_, State>, id: &str, user: &str, status: &str
     st.emit(user, &json!({"type": status, "id": id}));
     let targets = push_targets(&mut st, user, by);
     // Declined: only their other devices, which just stop ringing.
-    let data = if status == "missed" { missed_push_data(&mut st, id, &adder, video) } else { json!({"type": "cancelled", "id": id}) };
+    let data = if status == "missed" {
+        missed_push_data(&mut st, id, &adder, video)
+    } else {
+        json!({"type": "cancelled", "id": id})
+    };
     if alone {
         finish(st, id, "completed", "ended", None);
     } else {
@@ -1354,7 +1635,10 @@ fn accept(mut st: MutexGuard<'_, State>, id: &str, a: &Auth) -> ApiResult {
             e.answered = Some(t);
         });
     }
-    st.emit(&caller, &json!({"type": "accepted", "id": id, "group": group}));
+    st.emit(
+        &caller,
+        &json!({"type": "accepted", "id": id, "group": group}),
+    );
     // To all the callee's sockets: a client ignores it for the call it is accepting.
     st.emit(&callee, &json!({"type": "answered-elsewhere", "id": id}));
     let targets = push_targets(&mut st, &callee, Some(&a.session));
@@ -1403,7 +1687,10 @@ async fn events(Query(q): Query<EventsQuery>, req: Request) -> Response {
 
 /// `{"session": "<session>"}`, the first message of an event socket, within 10 s.
 async fn first_message_auth(ws: &mut WebSocket) -> Option<Auth> {
-    let m = tokio::time::timeout(Duration::from_secs(10), ws.recv()).await.ok()??.ok()?;
+    let m = tokio::time::timeout(Duration::from_secs(10), ws.recv())
+        .await
+        .ok()??
+        .ok()?;
     let Message::Text(text) = m else { return None };
     let v: Value = serde_json::from_str(&text).ok()?;
     session_auth(v["session"].as_str()?).ok()
@@ -1424,19 +1711,29 @@ fn connect(a: &Auth, tx: tokio::sync::mpsc::UnboundedSender<Option<String>>) -> 
                 return Some((cid.clone(), c.caller.clone(), c.video, vec![]));
             }
             let x = c.ringing_added().find(|x| x.user == a.user)?;
-            Some((cid.clone(), x.by.clone(), c.video, c.joined().into_iter().filter(|u| *u != x.by).collect()))
+            Some((
+                cid.clone(),
+                x.by.clone(),
+                c.video,
+                c.joined().into_iter().filter(|u| *u != x.by).collect(),
+            ))
         })
         .collect();
     for (cid, caller, video, with) in ringing {
         let (name, avatar) = st.profile(&caller);
-        let mut call = json!({"id": cid, "from": caller, "name": name, "avatar": avatar, "video": video});
+        let mut call =
+            json!({"id": cid, "from": caller, "name": name, "avatar": avatar, "video": video});
         if !with.is_empty() {
             call["with"] = people(&mut st, &with);
         }
         let _ = tx.send(Some(json!({"type": "incoming", "call": call}).to_string()));
     }
     let first = !st.conns.contains_key(&a.user);
-    st.conns.entry(a.user.clone()).or_default().push(Conn { id, session: a.session.clone(), tx });
+    st.conns.entry(a.user.clone()).or_default().push(Conn {
+        id,
+        session: a.session.clone(),
+        tx,
+    });
     if first {
         presence(&mut st, &a.user, true);
     }
@@ -1445,7 +1742,9 @@ fn connect(a: &Auth, tx: tokio::sync::mpsc::UnboundedSender<Option<String>>) -> 
 
 fn disconnect(user: &str, id: u64) {
     let mut st = lock();
-    let Some(list) = st.conns.get_mut(user) else { return };
+    let Some(list) = st.conns.get_mut(user) else {
+        return;
+    };
     list.retain(|c| c.id != id);
     if list.is_empty() {
         st.conns.remove(user);
@@ -1459,7 +1758,11 @@ fn disconnect(user: &str, id: u64) {
 
 fn presence(st: &mut State, user: &str, online: bool) {
     let seen = st.user(user).seen;
-    tell_contacts_of(st, user, &json!({"type": "presence", "username": user, "online": online, "seen": seen}));
+    tell_contacts_of(
+        st,
+        user,
+        &json!({"type": "presence", "username": user, "online": online, "seen": seen}),
+    );
 }
 
 /// Sends an event to the online users who have `user` as a contact.
