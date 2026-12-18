@@ -22,8 +22,8 @@ android {
         minSdk = 29
         targetSdk = 36
         // Raise both for every APK put on the server: phones update to a higher versionCode.
-        versionCode = 12
-        versionName = "1.9.2"
+        versionCode = 13
+        versionName = "1.9.3"
         // Updates from the server (Updater); the Play build gets them from Play instead.
         buildConfigField("boolean", "SELF_UPDATE", "true")
     }

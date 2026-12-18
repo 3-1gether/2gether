@@ -12,6 +12,8 @@ Android and iOS apps in `android/` and `ios/`.
 **Running a server for your family and friends:** [docs/server-setup.md](docs/server-setup.md)
 (Docker Compose, Raspberry Pi, Kubernetes; ports, HTTPS, the first administrator, ringing).
 
+**What changed in each version:** [CHANGELOG.md](CHANGELOG.md)
+
 ## Run
 
 ```sh

@@ -389,7 +389,7 @@ message to the app (`webkit.messageHandlers.twogether`) and returns at once, so 
   the page doesn't ring for an incoming call (it would at the media volume, even on silent): the
   phone rings, from the push. When the app comes to the front during the ringing, it stops that
   and calls the page's `appShown()`, which rings again as below.
-- Android's back button (1.9.2+): the app first calls the page's `closeTopDialog()`, which closes the
+- Android's back button (1.9.3+): the app first calls the page's `closeTopDialog()`, which closes the
   dialog opened last as its ✕ does and returns true; with none open (false, or a page without it),
   back never leaves a call (only its red button hangs up), and otherwise goes back a page or out
   of the app.
