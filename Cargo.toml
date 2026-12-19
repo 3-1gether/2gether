@@ -24,8 +24,8 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11.3"
 time = { version = "0.3", features = ["formatting", "parsing", "serde"] }
-tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 tokio = { version = "1", features = ["fs", "macros", "rt-multi-thread", "net", "signal", "sync", "time"] }
+tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 # the Android app's APK download (streamed, with ranges); already built for galene
 tower-http = { version = "0.7", features = ["fs"] }
 ureq = "3.6.0"
