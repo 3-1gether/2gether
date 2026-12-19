@@ -114,7 +114,7 @@ async function tab(name, { bridge = false } = {}) {
   });
   if (bridge)
     await page.call('Page.addScriptToEvaluateOnNewDocument', {
-      source: `window.bridgeCalls = []; window.TwogetherNative = {
+      source: `window.bridgeCalls = []; window.pipShapes = []; window.TwogetherNative = {
         registerPush: (server, session) => bridgeCalls.push(['registerPush', server, session]),
         unregisterPush: () => {
           // like the app, which DELETEs its push token with the session (synchronously)
@@ -125,6 +125,7 @@ async function tab(name, { bridge = false } = {}) {
           bridgeCalls.push(['unregisterPush', x.status]);
         },
         callState: (s, video) => bridgeCalls.push(['callState', s, video]),
+        setPipShape: (w, h) => pipShapes.push([w, h]), // apart: it comes whenever a video changes size
         setTheme: (t) => bridgeCalls.push(['setTheme', t]),
         signedOut: () => bridgeCalls.push(['signedOut']),
         // The app rings at the phone's ring volume and says how (1.8+).
@@ -235,6 +236,10 @@ async function mediaFlows(t, kinds) {
 // ---------- tests ----------
 
 const results = [];
+// The shape the page last gave the Android app's small window (bob's fake bridge): JS expressions.
+const pipIs = (w, h) => `(() => { const p = pipShapes.at(-1); return !!p && p[0] === ${w} && p[1] === ${h}; })()`;
+const pipIsHers = `document.getElementById('remote-video').videoWidth > 0 && ${pipIs(`document.getElementById('remote-video').videoWidth`, `document.getElementById('remote-video').videoHeight`)}`;
+
 async function step(name, f) {
   const t0 = Date.now();
   try {
@@ -431,6 +436,7 @@ try {
     if (pip.shown.length || pip.remote === 'none') throw new Error(`picture-in-picture: ${JSON.stringify(pip)}`);
     await alice.waitFor(`(async () => { for (const d of Object.values(sc.down)) { const s = await d.pc.getStats(); let ok = false; s.forEach((r) => { if (r.type === 'inbound-rtp' && r.kind === 'audio' && r.totalSamplesReceived > 48000 && r.concealedSamples < r.totalSamplesReceived / 4) ok = true; }); if (ok) return true; } return false; })()`, 'RED audio decoded');
     await bob.waitFor(`document.getElementById('call').classList.contains('remote-video') && ${visible('#call-timer')} && /^\\d+:\\d\\d$/.test(${text('#call-timer')})`, 'remote video and a running timer');
+    await bob.waitFor(pipIsHers, "the app's small window in the shape of her video");
     // Remote video full screen, self view in a corner, controls on screen.
     const layout = await bob.ev(`(() => {
       const r = (id) => document.getElementById(id).getBoundingClientRect();
@@ -472,10 +478,12 @@ try {
     // Bob sees alice's picture, not black video, and is told her camera is off.
     const call = (cls) => `document.getElementById('call').classList.contains('${cls}')`;
     await bob.waitFor(`${call('peer-camera-off')} && !${call('remote-video')} && ${visible('#call-avatar')} && ${visible('#call-camera-off')} && ${text('#call-camera-off')} === 'Camera off'`, 'bob sees her picture');
+    await bob.waitFor(pipIs(0, 0), 'no video: the small window in its usual shape');
     await bob.shot('peer-camera-off-phone');
     await alice.click('#camera');
     await alice.waitFor(`localStream.getVideoTracks()[0].enabled && ${visible('#local-video')}`, 'camera on');
     await bob.waitFor(`${call('remote-video')} && !${call('peer-camera-off')} && !${visible('#call-camera-off')}`, 'bob sees her video again');
+    await bob.waitFor(pipIsHers, "the small window in her video's shape again");
     await alice.click('#flip');
     // One fake camera: it says so and keeps sending video.
     await alice.waitFor(`${toast('no other camera')} || current.facing === 'environment'`, 'camera switched or explained');
@@ -497,6 +505,7 @@ try {
       return at && a.height > innerHeight / 2 && b.width < innerWidth * .4 && s.querySelector('video').videoWidth === 640 && f.querySelector('video').videoWidth > 0 && !f.classList.contains('no-video')
         && !${visible('#grid .tile.float .tile-name')} && getComputedStyle(f).translate === 'none'; })()`;
     await bob.waitFor(floating('tr'), "alice's screen fills bob's phone, her camera small in the corner, no self view", 20000);
+    await bob.waitFor(pipIs(640, 360), "the small window in her screen's shape");
     await bob.shot('screen-share-video-phone');
     // Her camera can be moved off what she shows, like the self view (and the drag doesn't hide the buttons).
     const fromF = await bob.ev(`(() => { const r = document.querySelector('#grid .tile.float').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
@@ -506,6 +515,7 @@ try {
     await bob.waitFor(floating('bl'), 'her camera in the bottom left corner');
     await alice.ev(`stopScreenShare(); clearInterval(fakeScreen); true`);
     await bob.waitFor(`!${call('has-screen')} && !${call('group')} && ${call('remote-video')} && ${visible('#local-video')}`, 'her camera full screen again, the self view back');
+    await bob.waitFor(pipIsHers, "the small window in her camera's shape again");
   });
 
   await step('end: both sides leave, history says completed', async () => {

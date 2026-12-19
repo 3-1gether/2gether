@@ -64,6 +64,7 @@ import androidx.lifecycle.Lifecycle
 import java.io.File
 import java.net.URI
 import kotlin.concurrent.thread
+import kotlin.math.roundToInt
 import org.json.JSONArray
 
 /**
@@ -99,6 +100,8 @@ class MainActivity : ComponentActivity() {
     /** Whether the call goes to picture-in-picture while the screen is shared: the page asks before
      *  each share (off unless chosen, as the window would be in the shared screen too). */
     @Volatile private var pipWhileSharing = true
+    /** The small window's shape: the video the page shows ([CallsBridge.setPipShape]), else 16:9. */
+    private var pipRatio = Rational(16, 9)
     private var screenPort: WebMessagePort? = null
     /** What the others draw on the shared screen. */
     private val pointer by lazy { Pointer(this) }
@@ -548,7 +551,7 @@ class MainActivity : ComponentActivity() {
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         if (inCall && (screen == null || pipWhileSharing)) {
-            enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(Rational(16, 9)).build())
+            enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(pipRatio).build())
         }
     }
 
@@ -800,6 +803,17 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun setSharingPip(on: Boolean) {
             if (fromServer()) pipWhileSharing = on
+        }
+
+        /** The video the small window shows, in pixels (portrait from a phone held upright); 0×0 for none. */
+        @JavascriptInterface
+        fun setPipShape(width: Int, height: Int) {
+            if (fromServer()) runOnUiThread {
+                // Android takes 2.39:1 to 1:2.39 and crashes the app beyond (PictureInPictureParams.Builder).
+                val ratio = if (width > 0 && height > 0) (width.toFloat() / height).coerceIn(0.42f, 2.39f) else 16f / 9
+                pipRatio = Rational((ratio * 1000).roundToInt(), 1000)
+                if (isInPictureInPictureMode) setPictureInPictureParams(PictureInPictureParams.Builder().setAspectRatio(pipRatio).build())
+            }
         }
 
         @JavascriptInterface

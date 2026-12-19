@@ -5,6 +5,12 @@ and on the server (the calls app and back office come from the server, so a serv
 every phone without a new app). The iOS app is source only, not built or released yet; it carries
 the same version.
 
+## Unreleased
+
+- The small window (picture-in-picture) takes the video's shape: upright when the other phone is
+  held upright, the shape of a shared screen while one is shown, and wide as before when there's
+  no video. It follows when they turn their phone. Needs the new app and the server update.
+
 ## 1.9.4 (2026-12-19)
 
 - The Google Play app suggests a new version when you open it, with Play's own dialog (at most
