@@ -98,8 +98,6 @@ class MainActivity : ComponentActivity() {
     /** Whether the call goes to picture-in-picture while the screen is shared: the page asks before
      *  each share (off unless chosen, as the window would be in the shared screen too). */
     @Volatile private var pipWhileSharing = true
-    /** The video the small window shows, in pixels ([CallsBridge.setPipShape]); 0×0 for none. */
-    private var pipVideo = 0 to 0
     private var screenPort: WebMessagePort? = null
     /** What the others draw on the shared screen. */
     private val pointer by lazy { Pointer(this) }
@@ -499,11 +497,9 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** The small window in the video's shape; with none (a voice call), the screen's, as the phone is held. */
+    /** The small window in this phone's shape, as it's held: upright on a phone held upright. */
     private fun pipParams(): PictureInPictureParams {
-        val (w, h) = pipVideo.takeIf { it.first > 0 && it.second > 0 }
-            // The whole screen even while in the small window (the activity's own size is the window then).
-            ?: if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) windowManager.maximumWindowMetrics.bounds.let { it.width() to it.height() }
+        val (w, h) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) windowManager.maximumWindowMetrics.bounds.let { it.width() to it.height() }
             else resources.displayMetrics.let { it.widthPixels to it.heightPixels }
         // Android takes 2.39:1 to 1:2.39 and crashes the app beyond (PictureInPictureParams.Builder).
         val ratio = (w.toFloat() / h).coerceIn(0.42f, 2.39f)
@@ -758,15 +754,6 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun setSharingPip(on: Boolean) {
             if (fromServer()) pipWhileSharing = on
-        }
-
-        /** The video the small window shows, in pixels (portrait from a phone held upright); 0×0 for none. */
-        @JavascriptInterface
-        fun setPipShape(width: Int, height: Int) {
-            if (fromServer()) runOnUiThread {
-                pipVideo = width to height
-                if (isInPictureInPictureMode) setPictureInPictureParams(pipParams())
-            }
         }
 
         @JavascriptInterface

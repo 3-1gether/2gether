@@ -1619,24 +1619,7 @@ function updateControls() {
     let peerVideo = c.state === 'active' && !!rv && rv.getVideoTracks().length > 0;
     call.classList.toggle('remote-video', peerVideo && !c.peerCameraOff);
     call.classList.toggle('peer-camera-off', peerVideo && !!c.peerCameraOff);
-    reportPipShape();
 }
-
-/** The Android app's small window takes the shape of the video it shows: a shared screen, else the
- *  other's camera in a call of two (upright from a phone held upright).  0×0: no video, so the
- *  app uses its screen's shape, as the phone is held. */
-let pipShape = null;
-function reportPipShape() {
-    let call = $('call');
-    let v = call.classList.contains('has-screen') ? document.querySelector('#grid .tile.screen video')
-        : call.classList.contains('remote-video') && !call.classList.contains('group') ? $('remote-video') : null;
-    let [w, h] = v && v.videoWidth ? [v.videoWidth, v.videoHeight] : [0, 0];
-    if(pipShape === `${w}x${h}`)
-        return;
-    pipShape = `${w}x${h}`;
-    native('setPipShape', w, h);
-}
-$('remote-video').addEventListener('resize', reportPipShape);
 
 function stopStream(s) {
     if(s)
@@ -1954,7 +1937,6 @@ function renderStage() {
             let video = el('video');
             video.autoplay = true;
             video.playsInline = true;
-            video.addEventListener('resize', reportPipShape);
             let pic = el('span', 'avatar tile-avatar');
             pic.setAttribute('aria-hidden', 'true');
             tile.append(video, pic, el('span', 'tile-name'));

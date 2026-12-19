@@ -16,10 +16,8 @@ the same version.
   only: it has no updater of its own any more, and the server, the calls page and the back
   office no longer offer an APK (the back office's "app on offer" line and amber "outdated"
   light are gone with it).
-- The small window (picture-in-picture) takes the video's shape: upright when the other phone is
-  held upright, and the shape of a shared screen while one is shown. It follows when they turn
-  their phone. With no video (a voice call, their camera off) it takes your screen's shape, so
-  upright on a phone held upright, no longer wide. Needs the new app and the server update.
+- The small window (picture-in-picture) takes your phone's shape, as you hold it: upright on a
+  phone held upright, no longer wide, whatever the others send.
 
 ## 1.9.4 (2026-12-19)
 
