@@ -6,14 +6,15 @@
 //
 // The server must have writable groups (accounts are users of the calls group) and a
 // short ring timeout, e.g. with a fresh data directory D:
-//   D/data/config.json: {"writableGroups": true}
+//   D/data/config.json: {"writableGroups": true, "users": {"admin": {"password": "adminpw", "permissions": "admin"}}}
 //   TWOGETHER_RING_TIMEOUT_SECS=8 twogether -insecure -http 127.0.0.1:8530 -data D/data -groups D/groups -turn ""
 // (the calls group, groups/calls.json, is created at startup).
 //
 // Run:  BASE_URL=http://127.0.0.1:8530 DATA_DIR=D/data node tests/calls-e2e.mjs
 // Env:  BASE_URL and DATA_DIR (required; data/calls.json is rewritten to switch
 //       registration on and off), RING_TIMEOUT=8 (the server's), CHROMIUM=/usr/bin/chromium,
-//       HEADFUL=1 to watch, SCREENSHOTS=<dir> to save screenshots.
+//       HEADFUL=1 to watch, SCREENSHOTS=<dir> to save screenshots, ADMIN_USER=admin and
+//       ADMIN_PASS=adminpw (a global admin in data/config.json, to name the server).
 //
 // Side effects: accounts alice-<run>, bob-<run> and carol-<run> are created.
 
@@ -944,6 +945,24 @@ try {
     await alice.waitFor(`${text('#settings-name')} === ${JSON.stringify(ALICE)}`, 'alice unnamed');
     await alice.click('#settings-back');
     await bob.waitFor(`${aliceRow('title')} === ${JSON.stringify(ALICE)} && ${aliceRow('sub')} === 'Online'`, 'bob sees the username again');
+  });
+
+  await step("the server's name from the back office: in Settings, live, and when the page opens", async () => {
+    const admin = 'Basic ' + Buffer.from(`${process.env.ADMIN_USER || 'admin'}:${process.env.ADMIN_PASS || 'adminpw'}`).toString('base64');
+    const name = (n) => fetch(`${BASE}/calls-api/v1/admin/server`, { method: 'PUT', headers: { Authorization: admin, 'Content-Type': 'application/json' }, body: JSON.stringify({ name: n }) });
+    await alice.click('#settings-button');
+    await alice.waitFor(`${visible('#settings')} && !${visible('#server-row')}`, 'no name yet, no row');
+    if ((await name('Test family')).status !== 204) throw new Error('naming the server refused');
+    await alice.waitFor(`${visible('#server-row')} && ${text('#server-value')} === 'Test family'`, 'shown at once');
+    await alice.shot('server-name-phone');
+    await name('Home server');
+    await alice.waitFor(`${text('#server-value')} === 'Home server'`, 'renamed while open');
+    await alice.goto(APP);
+    await alice.waitFor(`${visible('#home')} && !!${contactRow(BOB)} && ${contactRow(BOB)}.querySelector('.row-sub').textContent === 'Online'`, 'home again, loaded');
+    await alice.click('#settings-button');
+    await alice.waitFor(`${visible('#server-row')} && ${text('#server-value')} === 'Home server'`, 'there when the page opens');
+    await alice.click('#settings-back');
+    await alice.waitFor(visible('#home'), 'back home');
   });
 
   await step('photo: chosen in the settings, seen by contacts and when ringing, removed', async () => {

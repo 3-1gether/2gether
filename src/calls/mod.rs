@@ -322,6 +322,7 @@ pub fn router() -> Router {
             put(admin::add_contact).delete(admin::del_contact),
         )
         .route("/admin/calls", get(admin::calls))
+        .route("/admin/server", get(admin::server).put(admin::set_server))
         .route("/admin/history", get(admin::past_calls))
         .route("/claim", post(claim))
         .route("/sign-in", post(sign_in))
@@ -428,7 +429,10 @@ async fn me(headers: HeaderMap) -> ApiResult {
     let mut st = lock();
     let (name, avatar) = st.profile(&a.user);
     let d = st.user(&a.user);
-    ok(json!({"username": a.user, "name": name, "avatar": avatar, "settings": d.settings()}))
+    let settings = d.settings();
+    ok(
+        json!({"username": a.user, "name": name, "avatar": avatar, "settings": settings, "server": st.server_name}),
+    )
 }
 
 #[derive(Deserialize)]

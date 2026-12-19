@@ -64,6 +64,7 @@ const FA = {
     'Light': 'روشن',
     'Dark': 'تیره',
     'Language': 'زبان',
+    'Server': 'سرور',
     'Sign out': 'خروج از حساب',
     'Privacy policy': 'حریم خصوصی',
     'Website': 'وب‌سایت',

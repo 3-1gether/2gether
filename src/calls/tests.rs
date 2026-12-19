@@ -189,7 +189,7 @@ async fn sessions() {
         (code, v),
         (
             StatusCode::OK,
-            json!({"username": "alice", "name": "", "avatar": 0, "settings": {"simple": false, "lang": "", "voice": false}})
+            json!({"username": "alice", "name": "", "avatar": 0, "settings": {"simple": false, "lang": "", "voice": false}, "server": ""})
         )
     );
     let (code, _) = api("GET", "me", "", Value::Null).await;
@@ -2104,6 +2104,85 @@ async fn admin_passwords() {
         StatusCode::GONE
     );
     login("dave", "dave-password").await;
+}
+
+/// The server's name: set by an administrator, required (never blank), shown to every app.
+#[tokio::test]
+async fn server_name() {
+    let _serial = galene::SERIAL.lock().await;
+    let env = setup(false);
+    let (a, b) = (
+        login("alice", "alice-pw").await,
+        login("bob", "bob-pw-1").await,
+    );
+    let group = settings().group;
+    let etag = config::store()
+        .get_user_tag(&group, "alice", false)
+        .unwrap();
+    let desc = UserDescription {
+        permissions: galene_config::Permissions::List(vec!["admin".into()]),
+        ..Default::default()
+    };
+    config::store()
+        .update_user(&group, "alice", false, &etag, &desc)
+        .unwrap();
+    let mut eb = listen(&b);
+
+    // None yet: the back office asks for one; the apps show none.
+    assert_eq!(
+        api("GET", "admin/server", &a, Value::Null).await,
+        (StatusCode::OK, json!({"name": ""}))
+    );
+    assert_eq!(api("GET", "me", &b, Value::Null).await.1["server"], "");
+    // Only administrators.
+    assert_eq!(
+        api("GET", "admin/server", &b, Value::Null).await.0,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(
+        api("PUT", "admin/server", &b, json!({"name": "Mine"}))
+            .await
+            .0,
+        StatusCode::FORBIDDEN
+    );
+    // Never blank, never too long or with control characters.
+    for bad in ["", "   ", &"x".repeat(65), "a\nb"] {
+        assert_eq!(
+            api("PUT", "admin/server", &a, json!({"name": bad})).await.0,
+            StatusCode::BAD_REQUEST,
+            "{bad:?}"
+        );
+    }
+    assert_eq!(
+        api(
+            "PUT",
+            "admin/server",
+            &a,
+            json!({"name": "  Home server  "})
+        )
+        .await
+        .0,
+        StatusCode::NO_CONTENT
+    );
+    // Open apps hear of it at once; the others read it from GET me.
+    assert_eq!(
+        eb.wait("server").await,
+        json!({"type": "server", "name": "Home server"})
+    );
+    assert_eq!(
+        api("GET", "me", &b, Value::Null).await.1["server"],
+        "Home server"
+    );
+    assert_eq!(
+        api("GET", "admin/server", &a, Value::Null).await.1,
+        json!({"name": "Home server"})
+    );
+    // Kept across a restart.
+    init(env.data.path(), env._groups.path());
+    assert_eq!(
+        api("GET", "admin/server", &a, Value::Null).await.1,
+        json!({"name": "Home server"})
+    );
 }
 
 /// The back office sets up someone's phone: their contacts, photo, simple mode and language.

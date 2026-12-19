@@ -2,7 +2,7 @@
 //! password and sign-in links for accounts with one (`data/var/call-invites.json`), per-user name, contacts,
 //! history and push tokens (`data/var/calls/<username>.json`) and picture
 //! (`data/var/calls/avatars/<username>.jpg`), the back office's log of finished calls
-//! (`data/var/call-log.json`), ringing and active calls, and open event sockets.  Everything sits behind one lock; files are small and rewritten whole.
+//! (`data/var/call-log.json`), the server's name (`data/var/call-server.json`), ringing and active calls, and open event sockets.  Everything sits behind one lock; files are small and rewritten whole.
 
 use std::collections::HashMap;
 use std::path::{Path, PathBuf};
@@ -237,9 +237,18 @@ pub struct State {
     pub calls: HashMap<String, Call>,
     /// Finished calls for the back office, newest first.
     pub log: Vec<Value>,
+    /// The server's name, set in the back office; empty until then.
+    pub server_name: String,
     pub conns: HashMap<String, Vec<Conn>>,
     pub ring_timeout: Duration,
     pub grace: Duration,
+}
+
+/// `data/var/call-server.json`.
+#[derive(Default, Serialize, Deserialize)]
+#[serde(default)]
+struct ServerFile {
+    name: String,
 }
 
 fn read_json<T: serde::de::DeserializeOwned + Default>(path: &Path) -> T {
@@ -300,6 +309,7 @@ impl State {
             users: HashMap::new(),
             calls: HashMap::new(),
             log: read_json(&dir.join("var").join("call-log.json")),
+            server_name: read_json::<ServerFile>(&dir.join("var").join("call-server.json")).name,
             conns: HashMap::new(),
             ring_timeout: secs("TWOGETHER_RING_TIMEOUT_SECS", 45),
             grace: secs("TWOGETHER_CALL_GRACE_SECS", 30),
@@ -331,6 +341,15 @@ impl State {
         write_json(
             &self.dir.join("var").join("call-invites.json"),
             &self.invites,
+        );
+    }
+
+    pub fn save_server(&self) {
+        write_json(
+            &self.dir.join("var").join("call-server.json"),
+            &ServerFile {
+                name: self.server_name.clone(),
+            },
         );
     }
 
@@ -443,6 +462,14 @@ impl State {
     pub fn emit(&self, user: &str, ev: &Value) {
         let text = ev.to_string();
         for c in self.conns.get(user).into_iter().flatten() {
+            let _ = c.tx.send(Some(text.clone()));
+        }
+    }
+
+    /// To every open event socket, whoever's.
+    pub fn emit_all(&self, ev: &Value) {
+        let text = ev.to_string();
+        for c in self.conns.values().flatten() {
             let _ = c.tx.send(Some(text.clone()));
         }
     }

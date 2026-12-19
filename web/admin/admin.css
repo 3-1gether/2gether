@@ -3,6 +3,7 @@
 .office .topbar { flex-wrap: wrap; }
 .office-section { padding: 8px 16px; }
 .office-section h2 { font-size: 15px; margin: 12px 0 4px; color: var(--muted); }
+.server-name { margin: 0 0 4px; font-size: 17px; font-weight: 600; }
 .section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .office .row-sub span { white-space: normal; }
 .office .row { cursor: default; }

@@ -362,6 +362,38 @@ pub(super) async fn set_name(
     rename(&user, &body).map_err(fail)
 }
 
+/// The server's name, which the apps show in their settings (`GET me`). Required: the back office
+/// asks for one until it has it.
+pub(super) async fn server(headers: HeaderMap) -> AdminResult {
+    check(&headers).await?;
+    Ok(reply(StatusCode::OK, json!({"name": lock().server_name})))
+}
+
+#[derive(Deserialize)]
+struct ServerName {
+    name: String,
+}
+
+/// Renames the server; every open app gets a `server` event.
+pub(super) async fn set_server(headers: HeaderMap, body: Bytes) -> AdminResult {
+    check(&headers).await?;
+    let n: ServerName = parse(&body).map_err(fail)?;
+    let name = clean_name(&n.name)
+        .filter(|n| !n.is_empty())
+        .ok_or_else(|| {
+            fail(err(
+                StatusCode::BAD_REQUEST,
+                "the server's name needs 1 to 64 characters, without control characters",
+            ))
+        })?;
+    let mut st = lock();
+    st.server_name = name;
+    st.save_server();
+    st.emit_all(&json!({"type": "server", "name": st.server_name}));
+    log::info!("Calls: the server's name changed");
+    Ok(StatusCode::NO_CONTENT.into_response())
+}
+
 /// Setting up someone's phone from here: what they could do in the app themselves.
 async fn existing(headers: &HeaderMap, user: &str) -> Result<(), Response> {
     check(headers).await?;

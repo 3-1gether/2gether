@@ -13,7 +13,7 @@ const $ = id => document.getElementById(id);
 const t = (s, vars) => vars ? s.replace(/\{(\w+)\}/g, (m, k) => k in vars ? String(vars[k]) : m) : s;
 const digits = String;
 
-let session = null, me = '', accounts = [], timer = null, toastTimer = null, current = null;
+let session = null, me = '', accounts = [], serverName = null, timer = null, toastTimer = null, current = null;
 try {
     session = localStorage.getItem(SESSION_KEY);
 } catch(e) {
@@ -287,9 +287,11 @@ function renderPast(calls) {
 
 async function refresh() {
     try {
-        let [list, calls, past] = await Promise.all([api('GET', 'admin/accounts'), api('GET', 'admin/calls'),
-            api('GET', 'admin/history?limit=50')]);
+        let [list, calls, past, server] = await Promise.all([api('GET', 'admin/accounts'), api('GET', 'admin/calls'),
+            api('GET', 'admin/history?limit=50'), api('GET', 'admin/server')]);
         accounts = list;
+        serverName = server.name;
+        renderServer();
         renderAccounts();
         renderCalls(calls);
         renderPast(past);
@@ -352,6 +354,43 @@ $('auth-form').onsubmit = async e => {
 $('signout').onclick = () => signedOut('');
 
 /* ---------- actions ---------- */
+
+/** The server's name is required: until it has one, the back office asks for it and can't be
+ *  closed (refresh() opens it again if it was). */
+function renderServer() {
+    $('server-name').textContent = serverName || t('No name yet');
+    $('server-change').textContent = serverName ? t('Change') : t('Name it');
+    if(!serverName && !$('server-dialog').open)
+        openServerDialog();
+}
+
+function openServerDialog() {
+    $('server-dialog-title').textContent = serverName ? t('Change the server name') : t('Name this server');
+    $('server-input').value = serverName || '';
+    $('server-error').textContent = '';
+    $('server-close').hidden = !serverName;
+    $('server-dialog').showModal();
+}
+
+$('server-change').onclick = openServerDialog;
+$('server-dialog').addEventListener('cancel', e => {
+    if(!serverName)
+        e.preventDefault();
+});
+$('server-form').onsubmit = async e => {
+    e.preventDefault();
+    let name = $('server-input').value.trim();
+    try {
+        await api('PUT', 'admin/server', {name});
+    } catch(err) {
+        $('server-error').textContent = err.message;
+        return;
+    }
+    serverName = name;
+    $('server-dialog').close();
+    renderServer();
+    toast(t('The server is now called {name}', {name}));
+};
 
 for(let b of document.querySelectorAll('[data-close]'))
     b.onclick = () => b.closest('dialog').close();

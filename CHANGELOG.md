@@ -7,6 +7,9 @@ the same version.
 
 ## 1.9.5 (2026-12-19)
 
+- The server has a name, set in the back office and required there (it asks until it has
+  one), with a note on what to keep in mind. Everyone's app shows it in Settings, under the
+  account; a new name shows at once in open apps, and in the others when they next open.
 - The app from the server (app.twogether) is retired: 2gether comes from Google Play now
   (you.me.twogether). The server no longer offers the APK, so that app gets no more updates;
   remove it once the Play app is signed in, or both ring. The app updates through Google Play

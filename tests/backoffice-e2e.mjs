@@ -217,6 +217,34 @@ try {
     await boss.shot('office');
   });
 
+  await step("the server's name: asked for until it has one (no closing it), then changed; the apps get it", async () => {
+    const dialog = `document.getElementById('server-dialog')`;
+    await boss.waitFor(`${dialog}.open && !${visible('#server-close')} && ${text('#server-dialog-title')} === 'Name this server' && ${text('#server-name')} === 'No name yet'`, 'asked for a name');
+    const kept = await boss.ev(`(() => { const e = new Event('cancel', { cancelable: true }); ${dialog}.dispatchEvent(e); return e.defaultPrevented; })()`);
+    if (!kept) throw new Error('Escape would close it');
+    await boss.shot('server-name');
+    // Blank is refused by the server too.
+    await boss.fill('#server-input', '   ');
+    await boss.submit('#server-form');
+    await boss.waitFor(`${dialog}.open && ${text('#server-error')}.includes('1 to 64 characters')`, 'blank refused');
+    await boss.fill('#server-input', 'Test server');
+    await boss.submit('#server-form');
+    await boss.waitFor(`!${dialog}.open && ${text('#server-name')} === 'Test server' && ${text('#server-change')} === 'Change'`, 'named');
+    // Changing it: the same window, closable now, with the name in it.
+    await boss.click('#server-change');
+    await boss.waitFor(`${dialog}.open && ${visible('#server-close')} && ${text('#server-dialog-title')} === 'Change the server name' && document.getElementById('server-input').value === 'Test server'`, 'change window');
+    await boss.fill('#server-input', 'Home server');
+    await boss.submit('#server-form');
+    await boss.waitFor(`!${dialog}.open && ${text('#server-name')} === 'Home server'`, 'renamed');
+    const me = await call('GET', 'me', undefined, `Bearer ${patSession}`);
+    if (me.body?.server !== 'Home server') throw new Error(`GET me: ${JSON.stringify(me.body)}`);
+    // Still named after a reload: no window.
+    await boss.goto(OFFICE);
+    await boss.waitFor(`${visible('#office')} && ${text('#server-name')} === 'Home server'`, 'after a reload');
+    await sleep(1000);
+    if (await boss.ev(`${dialog}.open`)) throw new Error('asked again');
+  });
+
   await step('phones: their app and version, as each last reported it', async () => {
     const push = (version) => call('POST', 'push', { token: `pat-phone-${RUN}`, platform: 'android', version }, `Bearer ${patSession}`);
     if ((await push('1.3 (4)')).status !== 204) throw new Error('push registration refused');

@@ -51,6 +51,14 @@
     <button id="signout" class="btn ghost small" type="button">Sign out</button>
   </header>
 
+  <section class="office-section" aria-labelledby="server-title">
+    <div class="section-head">
+      <h2 id="server-title">Server name</h2>
+      <button id="server-change" class="btn small" type="button">Change</button>
+    </div>
+    <p id="server-name" class="server-name" dir="auto"></p>
+    <p class="muted">Everyone sees it in their 2gether app's Settings, so they know which server they're on.</p>
+  </section>
   <section class="office-section" aria-labelledby="live-title">
     <h2 id="live-title">Calls now</h2>
     <ul id="live" class="list"></ul>
@@ -83,6 +91,28 @@
 
 <div id="toast" class="toast" role="status" hidden></div>
 
+<dialog id="server-dialog" class="dialog" aria-labelledby="server-dialog-title">
+  <form id="server-form" class="dialog-form" method="dialog">
+    <button type="button" id="server-close" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+    <h2 id="server-dialog-title">Name this server</h2>
+    <p class="muted">Every server needs a name. It shows in everyone's 2gether app, in Settings, so
+      they know which server they're on: for example "Our family".</p>
+    <div class="field"><label for="server-input">Server name</label><input id="server-input" maxlength="64" autocomplete="off" dir="auto" required></div>
+    <div>
+      <p class="link-points-title">Keep in mind:</p>
+      <ul class="link-points">
+        <li>Everyone with an account here sees it, so put nothing private in it.</li>
+        <li>It's only a name: the server's address, and the invite and sign-in links you sent, stay the same.</li>
+        <li>Apps that are open show a new name right away; the others when they next open.</li>
+        <li>Nobody is told when it changes: if people know the old name, tell them yourself.</li>
+      </ul>
+    </div>
+    <p id="server-error" class="error" role="alert"></p>
+    <div class="dialog-actions">
+      <button type="submit" class="btn primary">Save</button>
+    </div>
+  </form>
+</dialog>
 <dialog id="add-dialog" class="dialog" aria-labelledby="add-title">
   <form id="add-form" class="dialog-form" method="dialog">
     <button type="button" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>

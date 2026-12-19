@@ -38,6 +38,7 @@ const ICONS = {
     'arrow-left': '<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>',
     'chevron-right': '<path d="m9 18 6-6-6-6"/>',
     moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
+    server: '<rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><path d="M6 6h.01"/><path d="M6 18h.01"/>',
     globe: '<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>',
     image: '<rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>',
     pencil: '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>',
@@ -689,7 +690,10 @@ function openEvents() {
         $('offline').hidden = true;
         refreshContacts();
         refreshHistory();
-        api('GET', 'me').then(r => applySettings(r.settings), () => {});
+        api('GET', 'me').then(r => {
+            applySettings(r.settings);
+            setServerName(r.server);
+        }, () => {});
     };
     ws.onmessage = e => {
         try {
@@ -797,6 +801,9 @@ function handleEvent(ev) {
         break;
     case 'settings':
         applySettings(ev.settings);
+        break;
+    case 'server': // renamed in the back office
+        setServerName(ev.name);
         break;
     case 'contacts': // changed on another device or in the back office
         refreshContacts();
@@ -3002,6 +3009,12 @@ window.addEventListener('pageshow', e => {
     }
 });
 
+/** The server's name, from its back office: in Settings, under the account (none from an older server). */
+function setServerName(name) {
+    $('server-value').textContent = name || '';
+    $('server-row').hidden = !name;
+}
+
 /* ---------- start ---------- */
 
 async function start() {
@@ -3022,6 +3035,7 @@ async function start() {
         try {
             let r = await api('GET', 'me');
             readInvite(); // dropped: already signed in
+            setServerName(r.server);
             signedIn(session, r.username, r.name, r.avatar);
             return;
         } catch(e) {
