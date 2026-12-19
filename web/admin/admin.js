@@ -119,16 +119,21 @@ function outdated(d) {
     return !code || Number(code[1]) < offer.versionCode;
 }
 
-/** "Android 1.3 (4)"; with details, when it last registered (the apps do on every start). */
+/** "Android 1.3 (4)"; with details, when it last registered (the apps do on every start). An
+ *  outdated app gets a small amber light before it, its title saying why, instead of a word. */
 function device(d, details) {
     let s = [PLATFORMS[d.platform] || d.platform, d.version].filter(Boolean).join(' ');
-    if(outdated(d))
-        s = t('{device}, outdated', {device: s});
     if(details && d.registered)
         s = t('{device}, registered {when}', {device: s, when: when(d.registered)});
-    return s;
+    if(!outdated(d))
+        return s;
+    let e = el('span', 'outdated');
+    e.title = t('Older than the app on offer, {version}', {version: `${offer.versionName} (${digits(offer.versionCode)})`});
+    e.append(el('span', 'light'), s, el('span', 'sr-only', t(', outdated')));
+    return e;
 }
 
+/** The account's state, its last call and its phones, as nodes (an outdated phone has a light). */
 function status(a, details) {
     let parts = [];
     if(!a.password)
@@ -141,7 +146,7 @@ function status(a, details) {
         parts.push(t('last call {when}', {when: when(Date.parse(a.lastCall))}));
     for(let d of a.devices)
         parts.push(device(d, details));
-    return parts.join(' · ');
+    return parts.flatMap((p, i) => i ? [' · ', p] : [p]);
 }
 
 /** Most recent first: online now, else the latest of last seen and last call. */
@@ -214,7 +219,9 @@ function renderAccounts() {
         if(a.admin)
             title.append(el('span', 'tag', t('Admin')));
         let sub = el('span', 'row-sub' + (a.online ? ' online' : ''));
-        sub.append(el('span', '', status(a)));
+        let state = el('span');
+        state.append(...status(a));
+        sub.append(state);
         main.append(title, sub);
         let more = el('button', 'btn ghost small', t('Manage'));
         more.type = 'button';
@@ -460,7 +467,7 @@ function fillAccount(username) {
     current = a;
     avatar($('account-avatar'), a);
     $('account-name').textContent = shown(a);
-    $('account-status').textContent = (a.name ? a.username + ' · ' : '') + status(a, true);
+    $('account-status').replaceChildren(...(a.name ? [a.username + ' · '] : []), ...status(a, true));
     $('account-signin').hidden = !a.password;
     $('account-password').textContent = a.password ? t('Change password') : t('Set password');
     $('account-reset').hidden = !a.password;

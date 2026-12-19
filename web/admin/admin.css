@@ -39,3 +39,8 @@
 .link-points-title { margin: 0 0 4px; font-weight: 600; font-size: 14px; }
 .link-points { margin: 0; padding-inline-start: 20px; color: var(--text-soft); font-size: 14px; line-height: 1.5; }
 .link-points li + li { margin-top: 2px; }
+
+/* A phone's app older than the one on offer: a small amber light before its version. */
+.outdated { white-space: nowrap; }
+.outdated .light { display: inline-block; width: 7px; height: 7px; margin-inline-end: 5px; border-radius: 50%; vertical-align: 1px;
+  background: #f2a51f; box-shadow: 0 0 0 2.5px rgb(242 165 31 / .22); }

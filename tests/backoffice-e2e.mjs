@@ -221,12 +221,12 @@ try {
   await step('phones: their app and version, outdated if older than the app on offer', async () => {
     const push = (version) => call('POST', 'push', { token: `pat-phone-${RUN}`, platform: 'android', version }, `Bearer ${patSession}`);
     if ((await push('1.3 (4)')).status !== 204) throw new Error('push registration refused');
-    await boss.waitFor(`${rowText(PAT)}.includes('Android 1.3 (4)') && !${rowText(PAT)}.includes('outdated') && !${visible('#app-offer')}`, "pat's phone", 12000);
+    await boss.waitFor(`${rowText(PAT)}.includes('Android 1.3 (4)') && !${row(PAT)}.querySelector('.outdated') && !${visible('#app-offer')}`, "pat's phone", 12000);
     if (!DATA) return console.log('     (no DATA_DIR: no app on offer)');
     mkdirSync(join(DATA, 'app'), { recursive: true });
     writeFileSync(join(DATA, 'app', 'android.apk'), Buffer.alloc(2_500_000, 7));
     writeFileSync(join(DATA, 'app', 'android.json'), JSON.stringify({ versionCode: 5, versionName: '1.4' }));
-    await boss.waitFor(`${text('#app-offer')} === 'Android app on offer: 1.4 (5), 2.5 MB' && ${rowText(PAT)}.includes('Android 1.3 (4), outdated')`, 'outdated', 12000);
+    await boss.waitFor(`${text('#app-offer')} === 'Android app on offer: 1.4 (5), 2.5 MB' && ${row(PAT)}.querySelector('.outdated .light') && ${row(PAT)}.querySelector('.outdated').title === 'Older than the app on offer, 1.4 (5)' && ${rowText(PAT)}.includes('Android 1.3 (4), outdated')`, 'outdated', 12000);
     // The version is the APK's link, to send to someone.
     await boss.waitFor(`${text('#app-offer a')} === '1.4 (5)' && document.querySelector('#app-offer a').href === ${JSON.stringify(`${API}app/android.apk`)}`, 'the version links to the APK');
     await boss.shot('outdated');
@@ -234,7 +234,7 @@ try {
     const disposition = apk.headers.get('content-disposition'), size = (await apk.arrayBuffer()).byteLength;
     if (apk.status !== 200 || disposition !== 'attachment; filename="2gether-1.4.apk"' || size !== 2_500_000) throw new Error(`APK: ${apk.status} ${disposition} ${size}`);
     await push('1.4 (5)');
-    await boss.waitFor(`${rowText(PAT)}.includes('Android 1.4 (5)') && !${rowText(PAT)}.includes('outdated')`, 'up to date', 12000);
+    await boss.waitFor(`${rowText(PAT)}.includes('Android 1.4 (5)') && !${row(PAT)}.querySelector('.outdated')`, 'up to date', 12000);
   });
 
   await step('add an account: an invite link that works once', async () => {
