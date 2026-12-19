@@ -833,26 +833,31 @@ function renderContacts() {
             lastCall.set(h.peer, t);
     }
     let called = c => lastCall.get(c.username) || 0;
-    // Simple mode: where they were put, never moving.
-    let sorted = simple ? contacts : [...contacts].sort((a, b) =>
-        (called(b) - called(a)) || shown(a.name, a.username).localeCompare(shown(b.name, b.username)));
+    // Those without an account yet always last; simple mode: where they were put, never moving.
+    let sorted = [...contacts].sort((a, b) => (joined(b) - joined(a)) || (simple ? 0 :
+        (called(b) - called(a)) || shown(a.name, a.username).localeCompare(shown(b.name, b.username))));
     for(let c of sorted) {
         let label = shown(c.name, c.username);
         if(simple) {
-            let li = el('li', 'big-contact');
+            let li = el('li', 'big-contact' + (joined(c) ? '' : ' not-joined'));
             li.dataset.username = c.username;
             let b = el('button');
             b.type = 'button';
-            b.setAttribute('aria-label', t(voiceTaps ? 'Voice call {name}' : 'Video call {name}', {name: label}));
             let hint = el('span', 'big-hint');
-            hint.append(icon(voiceTaps ? 'phone' : 'video'), el('span', '', t(voiceTaps ? 'Voice call' : 'Video call')));
+            if(joined(c)) {
+                b.setAttribute('aria-label', t(voiceTaps ? 'Voice call {name}' : 'Video call {name}', {name: label}));
+                hint.append(icon(voiceTaps ? 'phone' : 'video'), el('span', '', t(voiceTaps ? 'Voice call' : 'Video call')));
+                b.onclick = () => startCall(c.username, !voiceTaps, c);
+            } else {
+                b.disabled = true;
+                hint.append(el('span', '', presenceText(c)));
+            }
             b.append(avatar(label, c.username, c.avatar, c.online), el('span', 'big-name', label), hint);
-            b.onclick = () => startCall(c.username, !voiceTaps, c);
             li.append(b);
             ul.append(li);
             continue;
         }
-        let li = el('li', 'row');
+        let li = el('li', 'row' + (joined(c) ? '' : ' not-joined'));
         li.dataset.username = c.username;
         let main = el('span', 'row-main');
         let sub = el('span', 'row-sub' + (c.online ? ' online' : ''));
@@ -864,12 +869,15 @@ function renderContacts() {
         open.setAttribute('aria-haspopup', 'dialog');
         open.append(avatar(label, c.username, c.avatar, c.online), main);
         open.onclick = () => showContact(c.username);
+        li.append(open);
+        ul.append(li);
+        if(!joined(c))
+            continue;
         let voice = iconButton('phone', t('Voice call {name}', {name: label}), () => startCall(c.username, false, c));
         voice.classList.add('call-voice');
         let video = iconButton('video', t('Video call {name}', {name: label}), () => startCall(c.username, true, c));
         video.classList.add('call-video');
-        li.append(open, voice, video);
-        ul.append(li);
+        li.append(voice, video);
     }
     $('contacts-empty').hidden = contacts.length > 0;
     $('contacts-empty').textContent = t(simple ? 'No contacts yet.' : 'No contacts yet. Add someone by their exact username.');
@@ -879,6 +887,9 @@ function renderContacts() {
     if(focused)
         [...ul.querySelectorAll('button')].find(b => b.getAttribute('aria-label') === focused)?.focus();
 }
+
+/** Whether they made their account (an older server doesn't say: yes); until then nothing rings them. */
+const joined = c => c.joined !== false || !!c.online;
 
 /** A user changed their name or picture: us (on another device) or one of our contacts. */
 function profileChanged(username, name, avatar) {
@@ -905,6 +916,7 @@ function setPresence(username, online, seen) {
     let c = contacts.find(c => c.username === username);
     if(c && (c.online !== online || (seen && c.seen !== seen))) {
         c.online = online;
+        c.joined ||= online;
         if(seen)
             c.seen = seen;
         renderContacts();
@@ -923,6 +935,8 @@ function rowTitle(name, username) {
 function presenceText(c) {
     if(c.online)
         return t('Online');
+    if(!joined(c))
+        return t('No account yet');
     if(!c.seen)
         return t('Never seen');
     let d = new Date(c.seen), now = new Date();
@@ -1026,6 +1040,7 @@ function fillContact(username) {
     $('contact-username').hidden = !c.name;
     $('contact-presence').textContent = presenceText(c);
     $('contact-presence').classList.toggle('online', !!c.online);
+    $('contact-voice').hidden = $('contact-video').hidden = !joined(c);
     $('contact-voice').onclick = () => {
         card.close();
         startCall(c.username, false, c);
@@ -2170,7 +2185,7 @@ $('add-person').onclick = () => {
     if(!c || c.state !== 'active')
         return;
     let inCall = new Set([me, c.peer, ...(c.members || []).map(m => m.username)]);
-    let choices = contacts.filter(x => !inCall.has(x.username))
+    let choices = contacts.filter(x => joined(x) && !inCall.has(x.username))
         .sort((a, b) => (b.online - a.online) || shown(a.name, a.username).localeCompare(shown(b.name, b.username)));
     let ul = $('add-person-list');
     ul.textContent = '';

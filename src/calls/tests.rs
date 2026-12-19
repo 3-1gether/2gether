@@ -415,7 +415,7 @@ async fn contacts_and_presence() {
     let (_, v) = api("GET", "contacts", &a, Value::Null).await;
     assert_eq!(
         v,
-        json!([{"username": "bob", "name": "", "avatar": 0, "online": false, "seen": 0}, {"username": "carol", "name": "", "avatar": 0, "online": false, "seen": 0}])
+        json!([{"username": "bob", "name": "", "avatar": 0, "online": false, "seen": 0, "joined": true}, {"username": "carol", "name": "", "avatar": 0, "online": false, "seen": 0, "joined": true}])
     );
 
     let mut ea = listen(&a);
@@ -427,7 +427,7 @@ async fn contacts_and_presence() {
     let (_, v) = api("GET", "contacts", &a, Value::Null).await;
     assert_eq!(
         v[0],
-        json!({"username": "bob", "name": "", "avatar": 0, "online": true, "seen": 0})
+        json!({"username": "bob", "name": "", "avatar": 0, "online": true, "seen": 0, "joined": true})
     );
     let eb2 = listen(&b);
     assert!(ea.pending().is_empty(), "already online");
@@ -457,7 +457,7 @@ async fn contacts_and_presence() {
     let (_, v) = api("GET", "contacts", &a, Value::Null).await;
     assert_eq!(
         v,
-        json!([{"username": "carol", "name": "", "avatar": 0, "online": false, "seen": 0}])
+        json!([{"username": "carol", "name": "", "avatar": 0, "online": false, "seen": 0, "joined": true}])
     );
     // Deleted accounts disappear from the list.
     let etag = config::store()
@@ -467,6 +467,18 @@ async fn contacts_and_presence() {
         .delete_user("calls", "carol", false, &etag)
         .unwrap();
     assert_eq!(api("GET", "contacts", &a, Value::Null).await.1, json!([]));
+    // An account made by the admin, not yet joined (no password).
+    config::store()
+        .update_user("calls", "dave", false, "", &UserDescription::default())
+        .unwrap();
+    assert_eq!(
+        api("PUT", "contacts/dave", &a, Value::Null).await.0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        api("GET", "contacts", &a, Value::Null).await.1[0]["joined"],
+        false
+    );
 }
 
 fn creds(token: &str) -> ClientCredentials {
@@ -1002,7 +1014,7 @@ async fn names() {
     );
     assert_eq!(
         api("GET", "contacts", &b, Value::Null).await.1,
-        json!([{"username": "alice", "name": "Alice Liddell", "avatar": 0, "online": true, "seen": 0}])
+        json!([{"username": "alice", "name": "Alice Liddell", "avatar": 0, "online": true, "seen": 0, "joined": true}])
     );
     let (_, v) = api(
         "POST",

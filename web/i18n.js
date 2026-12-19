@@ -143,6 +143,7 @@ const FA = {
     'Voice call': 'تماس صوتی',
     'Online': 'آنلاین',
     'Never seen': 'تاکنون دیده نشده',
+    'No account yet': 'هنوز حساب ندارد',
     'Camera off': 'دوربین خاموش',
     'Call details': 'جزئیات تماس',
     'You': 'شما',

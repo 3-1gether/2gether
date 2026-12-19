@@ -365,6 +365,18 @@ try {
     await alice.waitFor(`${contactRow(CAROL)}.querySelector('.row-sub').textContent === 'Online'`, 'carol back online');
     const labels = await alice.ev(`[...${contactRow(BOB)}.querySelectorAll('button')].map((b) => b.getAttribute('aria-label'))`);
     if (!labels.includes(`Video call ${BOB}`) || !labels.includes(`Voice call ${BOB}`)) throw new Error(`buttons: ${labels}`);
+    // Someone who hasn't made their account yet (as GET contacts says): last, grey, nothing to call.
+    const NEW = `aaa-${RUN}`;
+    await alice.ev(`contacts.push({ username: ${JSON.stringify(NEW)}, name: '', avatar: 0, online: false, seen: 0, joined: false }); renderContacts(); true`);
+    const row = await alice.ev(`(() => { const r = ${contactRow(NEW)}; return { last: r === document.querySelector('#contacts .row:last-child'), grey: r.classList.contains('not-joined'), buttons: r.querySelectorAll('.call-voice, .call-video').length, sub: r.querySelector('.row-sub').textContent }; })()`);
+    if (!row.last || !row.grey || row.buttons || row.sub !== 'No account yet') throw new Error(`not joined: ${JSON.stringify(row)}`);
+    await alice.ev(`showContact(${JSON.stringify(NEW)}); true`);
+    await alice.waitFor(`document.getElementById('contact-dialog').open && !${visible('#contact-voice')} && !${visible('#contact-video')}`, 'no call buttons on their card');
+    await alice.click('#contact-dialog .dialog-close');
+    await alice.ev(`showContact(${JSON.stringify(BOB)}); true`);
+    await alice.waitFor(`${visible('#contact-voice')} && ${visible('#contact-video')}`, "bob's card can call");
+    await alice.click('#contact-dialog .dialog-close');
+    await alice.ev(`contacts = contacts.filter((c) => c.username !== ${JSON.stringify(NEW)}); renderContacts(); true`);
   });
 
   let videoCallId;

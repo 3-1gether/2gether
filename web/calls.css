@@ -103,6 +103,11 @@ label.settings-row, .settings-row label { cursor: pointer; color: var(--text); f
 .row-sub svg { width: 14px; height: 14px; }
 .row-sub.online { color: var(--ok); }
 .row.missed .row-title, .row.missed .row-sub { color: var(--danger-text); }
+/* No account yet: grey, nothing to call */
+.not-joined .avatar { filter: grayscale(1); opacity: .5; }
+.not-joined .row-title, .not-joined .big-name { color: var(--muted); }
+.big-contact.not-joined button { cursor: default; }
+.big-contact.not-joined .big-hint { color: var(--muted); font-weight: 400; }
 
 .icon-btn { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; color: var(--accent); flex: none; }
 .icon-btn:hover { background: var(--surface-2); }

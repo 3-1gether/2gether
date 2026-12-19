@@ -101,7 +101,7 @@ Failed logins are delayed 200 ms, as Galène does for passwords.
 | `DELETE avatar` | → 204. Sends a `profile` event if there was one. |
 | `GET avatars/<username>` | → the picture, `image/jpeg`, cacheable for a year (ask with `?v=<version>`); 404 if none. Any signed-in user may fetch any picture, as with names. |
 | `POST password` | `{"old", "new"}` → 204; 400 if `old` is wrong |
-| `GET contacts` | → `[{"username", "name", "avatar", "online": bool, "seen"}]`; `seen`: when they were last online (their last event socket closed), ms since the epoch, 0 if never |
+| `GET contacts` | → `[{"username", "name", "avatar", "online": bool, "seen", "joined": bool}]`; `seen`: when they were last online (their last event socket closed), ms since the epoch, 0 if never; `joined` false until they make their account (choose a password): the app lists them last, grey, without call buttons |
 | `PUT contacts/<username>` | → 204; 404 if no such account, 400 yourself. Added at the end; sends a `contacts` event to the user's sockets. |
 | `DELETE contacts/<username>` | → 204. Sends a `contacts` event if it was one. |
 | `POST calls` | `{"to", "video": bool}` → 201 `{"id", "group", "token"}`; rings the callee. 409 `busy` if a call rings for the callee or they ring someone (Busy and call waiting, above; the caller's history gets a `busy` entry). |

@@ -16,6 +16,8 @@ the same version.
 - Back office: Invite link is always there. For an account whose password you set, it opens
   2gether with their username filled in, and changes nothing; Reset password is its own row.
   Each link's window says what the person will see when they open it.
+- Contacts who haven't made their account yet are always last, in grey, with "No account yet"
+  and no call buttons (also in simple mode, and not offered when adding someone to a call).
 
 ## 1.9.3 (2026-12-19)
 

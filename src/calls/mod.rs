@@ -710,11 +710,13 @@ async fn contacts(headers: HeaderMap) -> ApiResult {
     let list = st.user(&a.user).contacts.clone();
     let v: Vec<Value> = list
         .into_iter()
-        .filter(|c| account(&group, c).is_some())
-        .map(|c| {
+        .filter_map(|c| account(&group, &c).map(|d| (c, d)))
+        .map(|(c, d)| {
             let (name, avatar) = st.profile(&c);
             let seen = st.user(&c).seen;
-            json!({"online": st.conns.contains_key(&c), "seen": seen, "username": c, "name": name, "avatar": avatar})
+            // Joined: they made their account (it has a password); until then nothing can ring them.
+            let joined = !d.password.kind.is_empty();
+            json!({"online": st.conns.contains_key(&c), "seen": seen, "username": c, "name": name, "avatar": avatar, "joined": joined})
         })
         .collect();
     ok(json!(v))
