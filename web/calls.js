@@ -1616,7 +1616,8 @@ function updateControls() {
 }
 
 /** The Android app's small window takes the shape of the video it shows: a shared screen, else the
- *  other's camera in a call of two (upright from a phone held upright).  0×0: no video, its default. */
+ *  other's camera in a call of two (upright from a phone held upright).  0×0: no video, so the
+ *  app uses its screen's shape, as the phone is held. */
 let pipShape = null;
 function reportPipShape() {
     let call = $('call');

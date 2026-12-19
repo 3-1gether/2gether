@@ -100,8 +100,8 @@ class MainActivity : ComponentActivity() {
     /** Whether the call goes to picture-in-picture while the screen is shared: the page asks before
      *  each share (off unless chosen, as the window would be in the shared screen too). */
     @Volatile private var pipWhileSharing = true
-    /** The small window's shape: the video the page shows ([CallsBridge.setPipShape]), else 16:9. */
-    private var pipRatio = Rational(16, 9)
+    /** The video the small window shows, in pixels ([CallsBridge.setPipShape]); 0×0 for none. */
+    private var pipVideo = 0 to 0
     private var screenPort: WebMessagePort? = null
     /** What the others draw on the shared screen. */
     private val pointer by lazy { Pointer(this) }
@@ -551,8 +551,19 @@ class MainActivity : ComponentActivity() {
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
         if (inCall && (screen == null || pipWhileSharing)) {
-            enterPictureInPictureMode(PictureInPictureParams.Builder().setAspectRatio(pipRatio).build())
+            enterPictureInPictureMode(pipParams())
         }
+    }
+
+    /** The small window in the video's shape; with none (a voice call), the screen's, as the phone is held. */
+    private fun pipParams(): PictureInPictureParams {
+        val (w, h) = pipVideo.takeIf { it.first > 0 && it.second > 0 }
+            // The whole screen even while in the small window (the activity's own size is the window then).
+            ?: if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) windowManager.maximumWindowMetrics.bounds.let { it.width() to it.height() }
+            else resources.displayMetrics.let { it.widthPixels to it.heightPixels }
+        // Android takes 2.39:1 to 1:2.39 and crashes the app beyond (PictureInPictureParams.Builder).
+        val ratio = (w.toFloat() / h).coerceIn(0.42f, 2.39f)
+        return PictureInPictureParams.Builder().setAspectRatio(Rational((ratio * 1000).roundToInt(), 1000)).build()
     }
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
@@ -809,10 +820,8 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun setPipShape(width: Int, height: Int) {
             if (fromServer()) runOnUiThread {
-                // Android takes 2.39:1 to 1:2.39 and crashes the app beyond (PictureInPictureParams.Builder).
-                val ratio = if (width > 0 && height > 0) (width.toFloat() / height).coerceIn(0.42f, 2.39f) else 16f / 9
-                pipRatio = Rational((ratio * 1000).roundToInt(), 1000)
-                if (isInPictureInPictureMode) setPictureInPictureParams(PictureInPictureParams.Builder().setAspectRatio(pipRatio).build())
+                pipVideo = width to height
+                if (isInPictureInPictureMode) setPictureInPictureParams(pipParams())
             }
         }
 

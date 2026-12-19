@@ -8,8 +8,9 @@ the same version.
 ## Unreleased
 
 - The small window (picture-in-picture) takes the video's shape: upright when the other phone is
-  held upright, the shape of a shared screen while one is shown, and wide as before when there's
-  no video. It follows when they turn their phone. Needs the new app and the server update.
+  held upright, and the shape of a shared screen while one is shown. It follows when they turn
+  their phone. With no video (a voice call, their camera off) it takes your screen's shape, so
+  upright on a phone held upright, no longer wide. Needs the new app and the server update.
 
 ## 1.9.4 (2026-12-19)
 

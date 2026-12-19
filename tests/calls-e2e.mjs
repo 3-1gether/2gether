@@ -478,7 +478,7 @@ try {
     // Bob sees alice's picture, not black video, and is told her camera is off.
     const call = (cls) => `document.getElementById('call').classList.contains('${cls}')`;
     await bob.waitFor(`${call('peer-camera-off')} && !${call('remote-video')} && ${visible('#call-avatar')} && ${visible('#call-camera-off')} && ${text('#call-camera-off')} === 'Camera off'`, 'bob sees her picture');
-    await bob.waitFor(pipIs(0, 0), 'no video: the small window in its usual shape');
+    await bob.waitFor(pipIs(0, 0), "no video: the app's screen shape");
     await bob.shot('peer-camera-off-phone');
     await alice.click('#camera');
     await alice.waitFor(`localStream.getVideoTracks()[0].enabled && ${visible('#local-video')}`, 'camera on');
