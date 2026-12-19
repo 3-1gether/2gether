@@ -22,8 +22,8 @@ android {
         minSdk = 29
         targetSdk = 36
         // Raise both for every APK put on the server: phones update to a higher versionCode.
-        versionCode = 13
-        versionName = "1.9.3"
+        versionCode = 14
+        versionName = "1.9.4"
         // Updates from the server (Updater); the Play build gets them from Play instead.
         buildConfigField("boolean", "SELF_UPDATE", "true")
     }
@@ -71,6 +71,8 @@ dependencies {
     implementation("androidx.activity:activity-ktx:1.9.3")
     implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
     implementation("com.google.firebase:firebase-messaging")
+    // The Play build suggests Play's updates (in-app updates); the other builds update from the server.
+    implementation("com.google.android.play:app-update:2.1.0")
     constraints {
         // Firebase brings fragment 1.0.0 (via play-services-base); registerForActivityResult needs 1.3+.
         implementation("androidx.fragment:fragment:1.8.5")

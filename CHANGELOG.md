@@ -5,6 +5,13 @@ and on the server (the calls app and back office come from the server, so a serv
 every phone without a new app). The iOS app is source only, not built or released yet; it carries
 the same version.
 
+## 1.9.4 (2026-12-19)
+
+- The Google Play app suggests a new version when you open it, with Play's own dialog (at most
+  once an hour; "No thanks" waits a day). The update downloads while you use the app, then it
+  asks to restart to install it. Never during a call. The app from the server is unchanged: it
+  already offers the server's updates.
+
 ## 1.9.3 (2026-12-19)
 
 - Android's back button closes open dialogs one at a time, the top one first, as their ✕ does.

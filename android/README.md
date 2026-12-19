@@ -80,7 +80,8 @@ A server offers its APK to the phones that use it: `data/app/android.apk` with
 
 `./gradlew bundlePlay` builds `app/build/outputs/bundle/play/app-play.aab` for Play Console:
 the same app without its self-update (Play updates it instead; Play doesn't allow an app to
-update itself), so without the `REQUEST_INSTALL_PACKAGES` permission and the update download's
+update itself; when opened, at most hourly, it suggests a newer version with Play's in-app update
+dialog, then asks to restart once it's downloaded, never during a call), so without the `REQUEST_INSTALL_PACKAGES` permission and the update download's
 file provider (`app/src/play/AndroidManifest.xml`), and with its own app ID, `you.me.twogether`
 (`app.twogether` reads as the domain twogether.app, which isn't ours). For it to ring, add an
 Android app with that package to the server's Firebase project and put the new

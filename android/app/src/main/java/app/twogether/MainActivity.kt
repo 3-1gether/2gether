@@ -51,6 +51,13 @@ import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
+import com.google.android.play.core.appupdate.AppUpdateInfo
+import com.google.android.play.core.appupdate.AppUpdateManagerFactory
+import com.google.android.play.core.appupdate.AppUpdateOptions
+import com.google.android.play.core.install.InstallStateUpdatedListener
+import com.google.android.play.core.install.model.AppUpdateType
+import com.google.android.play.core.install.model.InstallStatus
+import com.google.android.play.core.install.model.UpdateAvailability
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
@@ -106,6 +113,21 @@ class MainActivity : ComponentActivity() {
 
     /** A newer APK offered by the server, until the user is asked (not during a call). */
     private var update: Updater.Offer? = null
+    /** The Play build's updates come from Google Play: an update it has, until the user is asked. */
+    private var playUpdate: AppUpdateInfo? = null
+    /** Play downloaded the update while the app was in use: restarting installs it. */
+    private var playReady = false
+    private val playUpdates by lazy { AppUpdateManagerFactory.create(this) }
+    private val playUpdateFlow =
+        registerForActivityResult(ActivityResultContracts.StartIntentSenderForResult()) {
+            if (it.resultCode != RESULT_OK) putOffAt = SystemClock.elapsedRealtime() // "No thanks"
+        }
+    private val playDownloaded = InstallStateUpdatedListener {
+        if (it.installStatus() == InstallStatus.DOWNLOADED) {
+            playReady = true
+            offerUpdate()
+        }
+    }
     /** Looks for an update now and then every hour while the app is on screen. */
     private val updateTimer = object : Runnable {
         override fun run() {
@@ -135,6 +157,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
+        if (!BuildConfig.SELF_UPDATE) playUpdates.registerListener(playDownloaded)
         web = findViewById(R.id.web)
         setup = findViewById(R.id.setup)
         offline = findViewById(R.id.offline)
@@ -216,6 +239,7 @@ class MainActivity : ComponentActivity() {
         routes.stop()
         MeetingService.stop(this)
         releaseProximity()
+        if (!BuildConfig.SELF_UPDATE) playUpdates.unregisterListener(playDownloaded)
         web.destroy()
         super.onDestroy()
     }
@@ -430,7 +454,7 @@ class MainActivity : ComponentActivity() {
      *  hourly while it's on screen, at most once an hour (it may stay open for days); one put off
      *  with "Later" waits a day. */
     private fun checkForUpdate() {
-        if (!BuildConfig.SELF_UPDATE) return
+        if (!BuildConfig.SELF_UPDATE) return checkPlayUpdate()
         val server = prefs.getString(KEY_SERVER, null) ?: return
         val now = SystemClock.elapsedRealtime()
         if (lastUpdateCheck != 0L && now - lastUpdateCheck < UPDATE_CHECK_MS) return
@@ -448,7 +472,43 @@ class MainActivity : ComponentActivity() {
         }
     }
 
+    /** The Play build's check, at the same times: Play's own dialog suggests an update, which then
+     *  downloads while the app is used. "No thanks", or "Later" for the restart, waits a day. */
+    private fun checkPlayUpdate() {
+        val now = SystemClock.elapsedRealtime()
+        if (lastUpdateCheck != 0L && now - lastUpdateCheck < UPDATE_CHECK_MS) return
+        lastUpdateCheck = now
+        playUpdates.appUpdateInfo.addOnSuccessListener { info ->
+            if (putOffAt != 0L && SystemClock.elapsedRealtime() - putOffAt < PUT_OFF_MS) return@addOnSuccessListener
+            if (info.installStatus() == InstallStatus.DOWNLOADED) {
+                playReady = true
+            } else if (info.updateAvailability() == UpdateAvailability.UPDATE_AVAILABLE &&
+                info.isUpdateTypeAllowed(AppUpdateType.FLEXIBLE)
+            ) {
+                playUpdate = info
+            }
+            offerUpdate()
+        }
+    }
+
+    private fun offerPlayUpdate() {
+        if (inCall || isFinishing) return // once the call is over
+        playUpdate?.let {
+            playUpdate = null
+            playUpdates.startUpdateFlowForResult(it, playUpdateFlow, AppUpdateOptions.newBuilder(AppUpdateType.FLEXIBLE).build())
+        }
+        if (!playReady) return
+        playReady = false
+        AlertDialog.Builder(this)
+            .setTitle(R.string.update_title)
+            .setMessage(R.string.update_ready)
+            .setPositiveButton(R.string.update_now) { _, _ -> playUpdates.completeUpdate() }
+            .setNegativeButton(R.string.update_later) { _, _ -> putOffAt = SystemClock.elapsedRealtime() }
+            .show()
+    }
+
     private fun offerUpdate() {
+        if (!BuildConfig.SELF_UPDATE) return offerPlayUpdate()
         val offer = update ?: return
         if (inCall || isFinishing) return // once the call is over
         update = null
