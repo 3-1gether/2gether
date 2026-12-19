@@ -1033,6 +1033,10 @@ try {
     // At the bottom, small: the website and the privacy policy (no row of its own).
     const links = await bob.ev(`[...document.querySelectorAll('.app-footer a')].filter((a) => a.getClientRects().length).map((a) => a.textContent + ' ' + a.getAttribute('href')).join()`);
     if (links !== 'Website https://3-1gether.github.io/2gether/,Privacy policy /privacy.html') throw new Error(`settings links: ${links}`);
+    // The dots between them aren't part of the links (tapping one opens nothing).
+    if (await bob.ev(`[...document.querySelectorAll('.app-footer a')].some((a) => getComputedStyle(a, '::before').content !== 'none')`)) throw new Error('a separator inside a link');
+    // No tap flash over clickable things.
+    if (await bob.ev(`getComputedStyle(document.getElementById('signout')).webkitTapHighlightColor`) !== 'rgba(0, 0, 0, 0)') throw new Error('tap highlight');
     if (await bob.ev(`!!document.querySelector('#settings .settings-row[href]')`)) throw new Error('a privacy row in Settings');
     const themeCalls = `bridgeCalls.filter((c) => c[0] === 'setTheme').map((c) => c[1]).join()`;
     if (await bob.ev(themeCalls) !== 'light') throw new Error(`setTheme bridge: ${await bob.ev(themeCalls)}`);

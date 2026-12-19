@@ -74,6 +74,8 @@
 [hidden] { display: none !important; }
 html, body { min-height: 100%; }
 html { scrollbar-color: var(--surface-4) transparent; }
+/* No flash over whatever is tapped (blue in Android's WebView): buttons and rows show their own pressed look. */
+html { -webkit-tap-highlight-color: transparent; }
 * { scrollbar-width: thin; }
 body {
   margin: 0;
