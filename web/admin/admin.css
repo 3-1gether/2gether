@@ -3,7 +3,11 @@
 .office .topbar { flex-wrap: wrap; }
 .office-section { padding: 8px 16px; }
 .office-section h2 { font-size: 15px; margin: 12px 0 4px; color: var(--muted); }
-.server-name { margin: 0 0 4px; font-size: 17px; font-weight: 600; }
+/* The server's name as the page's title: tapping it, or its pen, renames the server. */
+.office-section h2.server-title { margin: 4px 0 0; font-size: 19px; color: var(--text); }
+.server-edit { display: inline-flex; align-items: center; gap: 10px; padding: 0; border: 0; background: none; color: inherit; font: inherit; cursor: pointer; text-align: start; }
+.server-edit svg { flex: none; width: 18px; height: 18px; color: var(--muted); }
+.server-edit:hover svg { color: var(--text); }
 .section-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; }
 .office .row-sub span { white-space: normal; }
 .office .row { cursor: default; }

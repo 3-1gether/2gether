@@ -229,9 +229,10 @@ try {
     await boss.waitFor(`${dialog}.open && ${text('#server-error')}.includes('1 to 64 characters')`, 'blank refused');
     await boss.fill('#server-input', 'Test server');
     await boss.submit('#server-form');
-    await boss.waitFor(`!${dialog}.open && ${text('#server-name')} === 'Test server' && ${text('#server-change')} === 'Change'`, 'named');
+    await boss.waitFor(`!${dialog}.open && ${text('#server-name')} === 'Test server'`, 'named');
     // Changing it: the same window, closable now, with the name in it.
-    await boss.click('#server-change');
+    // The name is the title: tapping it (or its pen) opens the window again.
+    await boss.click('#server-edit');
     await boss.waitFor(`${dialog}.open && ${visible('#server-close')} && ${text('#server-dialog-title')} === 'Change the server name' && document.getElementById('server-input').value === 'Test server'`, 'change window');
     await boss.fill('#server-input', 'Home server');
     await boss.submit('#server-form');

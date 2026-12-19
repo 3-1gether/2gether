@@ -359,7 +359,6 @@ $('signout').onclick = () => signedOut('');
  *  closed (refresh() opens it again if it was). */
 function renderServer() {
     $('server-name').textContent = serverName || t('No name yet');
-    $('server-change').textContent = serverName ? t('Change') : t('Name it');
     if(!serverName && !$('server-dialog').open)
         openServerDialog();
 }
@@ -372,7 +371,7 @@ function openServerDialog() {
     $('server-dialog').showModal();
 }
 
-$('server-change').onclick = openServerDialog;
+$('server-edit').onclick = openServerDialog;
 $('server-dialog').addEventListener('cancel', e => {
     if(!serverName)
         e.preventDefault();
