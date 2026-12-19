@@ -28,6 +28,11 @@ async fn check(headers: &HeaderMap) -> Result<Option<String>, Response> {
     let group = settings().group;
     let token = galene::web::bearer(headers);
     if token.is_empty() {
+        // A browser sends Basic credentials it has cached to any site's requests: only this
+        // site's pages (or no browser at all) may use them.
+        if galene::web::origin_allowed(headers, true).is_none() {
+            return Err(fail(err(StatusCode::FORBIDDEN, "origin not allowed")));
+        }
         return galene::api::check_admin(headers, &group, "")
             .await
             .map(|_| None);
@@ -175,7 +180,7 @@ struct NewAccount {
 pub(super) async fn create(headers: HeaderMap, body: Bytes) -> AdminResult {
     let by = check(&headers).await?;
     let n: NewAccount = parse(&body).map_err(fail)?;
-    if !valid_username(&n.username) {
+    if !super::new_username(&n.username) {
         return Err(fail(err(StatusCode::BAD_REQUEST, "invalid username")));
     }
     if !config::writable_groups() {
@@ -251,6 +256,7 @@ pub(super) async fn invite(
             .map_err(fail)?
             .map_err(|e| fail(internal(e)))?;
         lock().revoke(|_, s| s.username == user);
+        super::out_of_calls(lock(), &user);
         log::info!(
             "Calls: {} reset the password of {user}",
             by.as_deref().unwrap_or("the admin")
@@ -538,6 +544,7 @@ pub(super) async fn delete_account(
         )),
         e => fail(internal(e)),
     })?;
+    super::out_of_calls(lock(), &user);
     let mut st = lock();
     st.revoke(|_, s| s.username == user);
     if st.invites.remove(&user).is_some() {

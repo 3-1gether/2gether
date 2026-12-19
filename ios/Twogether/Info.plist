@@ -41,13 +41,6 @@
 	<false/>
 	<key>LSRequiresIPhoneOS</key>
 	<true/>
-	<!-- Plain http is allowed for servers on a LAN (as on Android), and self-signed
-	     certificates the user trusted; use https for anything real. -->
-	<key>NSAppTransportSecurity</key>
-	<dict>
-		<key>NSAllowsArbitraryLoads</key>
-		<true/>
-	</dict>
 	<key>NSCameraUsageDescription</key>
 	<string>2gether uses the camera for video calls.</string>
 	<key>NSMicrophoneUsageDescription</key>

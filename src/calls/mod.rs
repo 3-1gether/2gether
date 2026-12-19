@@ -75,9 +75,16 @@ fn lock() -> MutexGuard<'static, State> {
     STATE.lock().unwrap_or_else(|e| e.into_inner())
 }
 
-/// A call's group: a subgroup of the calls group (calls/<id>).
+/// The group whose subgroups are the calls (calls-rooms/<id>): it has no users, so only a call's
+/// own tokens let anyone in. Subgroups of the accounts group would take its users, and with them
+/// every account's password.
+pub fn rooms_group() -> String {
+    format!("{}-rooms", settings().group)
+}
+
+/// A call's group: a subgroup of the rooms group.
 pub fn is_call_group(name: &str) -> bool {
-    name.strip_prefix(&settings().group)
+    name.strip_prefix(&rooms_group())
         .is_some_and(|rest| rest.starts_with('/'))
 }
 
@@ -97,33 +104,73 @@ pub fn settings() -> Settings {
     }
 }
 
-/// Sets the directories and creates the calls group if it doesn't exist.  Called by main
-/// after config::init (and again by tests, which starts from a clean state).
+/// Sets the directories and creates the calls groups if they don't exist: the accounts group, and
+/// the rooms group whose subgroups are the calls.  Called by main after config::init (and again by
+/// tests, which starts from a clean state).
 pub fn init(data_dir: &Path, groups_dir: &Path) {
     *DATA_DIR.write().unwrap() = data_dir.to_owned();
     *lock() = State::new(data_dir);
     push::init();
     backup::start(groups_dir);
     let group = settings().group;
-    match config::store().get_description(&group) {
-        Ok(d) if !d.auto_subgroups => {
-            log::info!("Calls: group {group} needs \"auto-subgroups\": true")
+    let rooms = rooms_group();
+    if !galene::group::valid_group_name(&group) {
+        return log::info!("Calls: bad group name {group:?}");
+    }
+    // Calls don't outlive the server, so neither do their tokens, which would let someone in for
+    // up to 12 hours. Also those of calls in the accounts group's subgroups, before the rooms.
+    if let Ok((all, _)) = config::tokens().all() {
+        let old = format!("{group}/");
+        for t in all
+            .iter()
+            .filter(|t| is_call_group(&t.group) || t.group.starts_with(&old))
+        {
+            revoke_token(&t.token);
         }
-        Ok(_) => {}
-        Err(_) if galene::group::valid_group_name(&group) => {
-            let file = groups_dir.join(format!("{group}.json"));
-            let r = file
-                .parent()
-                .map_or(Ok(()), std::fs::create_dir_all)
-                .and_then(|()| {
-                    std::fs::write(&file, "{\"auto-subgroups\": true, \"users\": {}}\n")
-                });
-            match r {
-                Ok(()) => log::info!("Calls: created {}", file.display()),
-                Err(e) => log::info!("Calls: create {}: {e}", file.display()),
+    }
+    match config::store().get_description(&group) {
+        // Calls used to be its subgroups, which took its users: no subgroups any more.
+        Ok(d) if d.auto_subgroups => {
+            let off =
+                config::store()
+                    .get_sanitised_description(&group)
+                    .and_then(|(mut d, etag)| {
+                        d.auto_subgroups = false;
+                        config::store().update_description(&group, &etag, &d)
+                    });
+            match off {
+                Ok(()) => log::info!("Calls: group {group}: subgroups off (calls are in {rooms})"),
+                Err(e) => log::info!("Calls: group {group} must not have \"auto-subgroups\": {e}"),
             }
         }
-        Err(_) => log::info!("Calls: bad group name {group:?}"),
+        Ok(_) => {}
+        Err(_) => create_group(groups_dir, &group, "{\"users\": {}}\n"),
+    }
+    match config::store().get_description(&rooms) {
+        Ok(d)
+            if !d.auto_subgroups
+                || d.users.as_ref().is_some_and(|u| !u.is_empty())
+                || d.wildcard_user.is_some()
+                || d.auth_keys.is_some() =>
+        {
+            log::info!(
+                "Calls: group {rooms} must have \"auto-subgroups\": true and no users or keys"
+            )
+        }
+        Ok(_) => {}
+        Err(_) => create_group(groups_dir, &rooms, "{\"auto-subgroups\": true}\n"),
+    }
+}
+
+fn create_group(groups_dir: &Path, group: &str, json: &str) {
+    let file = groups_dir.join(format!("{group}.json"));
+    let r = file
+        .parent()
+        .map_or(Ok(()), std::fs::create_dir_all)
+        .and_then(|()| std::fs::write(&file, json));
+    match r {
+        Ok(()) => log::info!("Calls: created {}", file.display()),
+        Err(e) => log::info!("Calls: create {}: {e}", file.display()),
     }
 }
 
@@ -159,12 +206,23 @@ pub fn valid_username(u: &str) -> bool {
         && !u.chars().any(|c| c == '/' || c == '\\' || c.is_control())
 }
 
-/// A name as entered: trimmed, at most 64 characters, no control characters and no
-/// bidirectional overrides (which could make a name display as something else).
+/// Characters that could make a name display as something else: bidirectional overrides and
+/// isolates, and invisible ones.
+fn deceptive(c: char) -> bool {
+    matches!(c, '\u{200b}'..='\u{200f}' | '\u{202a}'..='\u{202e}' | '\u{2060}'..='\u{2069}' | '\u{feff}')
+}
+
+/// A new account's username: as valid_username, and nothing that would make it look like
+/// someone else's (usernames are shown as who people really are). Existing accounts keep theirs.
+pub fn new_username(u: &str) -> bool {
+    valid_username(u) && u.trim() == u && !u.chars().any(deceptive)
+}
+
+/// A name as entered: trimmed, at most 64 characters, no control characters and none that could
+/// make it display as something else.
 fn clean_name(n: &str) -> Option<String> {
     let n = n.trim();
-    let bad =
-        |c: char| c.is_control() || matches!(c, '\u{202a}'..='\u{202e}' | '\u{2066}'..='\u{2069}');
+    let bad = |c: char| c.is_control() || deceptive(c);
     (n.chars().count() <= 64 && !n.chars().any(bad)).then(|| n.to_owned())
 }
 
@@ -361,7 +419,7 @@ async fn register(body: Bytes) -> ApiResult {
     if !settings().registration || !config::writable_groups() {
         return Err(err(StatusCode::FORBIDDEN, "registration is closed"));
     }
-    if !valid_username(&c.username) {
+    if !new_username(&c.username) {
         return Err(err(StatusCode::BAD_REQUEST, "invalid username"));
     }
     check_password(&c.password)?;
@@ -385,20 +443,28 @@ async fn register(body: Bytes) -> ApiResult {
     ))
 }
 
-/// Checks a password against the account, delaying failures as Galène does.
+/// Checks a password against the account, delaying failures as Galène does. After a few wrong
+/// ones the account's password isn't checked for a while (galene-config's throttle, shared with
+/// Galène's own password checks): 429.
 async fn verify(group: &str, user: &str, password: String) -> Result<Password, ApiError> {
+    if galene_config::throttle::wait(group, user).is_some() {
+        return Err(err(
+            StatusCode::TOO_MANY_REQUESTS,
+            "Too many wrong passwords. Try again in a few minutes.",
+        ));
+    }
     let entry = if valid_username(user) {
         account(group, user)
     } else {
         None
     };
+    let (g, u) = (group.to_owned(), user.to_owned());
     let good = match entry {
-        Some(u) => {
+        Some(a) => {
             blocking(move || {
-                u.password
-                    .matches(&password)
+                galene_config::throttle::matches(&g, &u, &a.password, &password)
                     .unwrap_or(false)
-                    .then_some(u.password)
+                    .then_some(a.password)
             })
             .await?
         }
@@ -815,18 +881,6 @@ async fn add_push(headers: HeaderMap, body: Bytes) -> ApiResult {
     {
         return Err(err(StatusCode::BAD_REQUEST, "bad device"));
     }
-    let mut st = lock();
-    // A device belongs to one account: the last one that registered it, with its latest token.
-    // shortcut: reads every account's file, fine for a family-sized server; index tokens if that grows.
-    for u in st.known_users() {
-        let d = st.user(&u);
-        let n = d.push.len();
-        d.push
-            .retain(|t| t.token != p.token && (p.device.is_empty() || t.device != p.device));
-        if d.push.len() != n {
-            st.save_user(&u);
-        }
-    }
     let platform = if p.platform.is_empty() {
         "android".into()
     } else {
@@ -838,6 +892,19 @@ async fn add_push(headers: HeaderMap, body: Bytes) -> ApiResult {
         || (platform != "android" && !hex)
     {
         return Err(err(StatusCode::BAD_REQUEST, "bad token"));
+    }
+    let mut st = lock();
+    // A device belongs to one account: the last one that registered it, with its latest token.
+    // Only once the registration is valid: a refused one changes nobody's.
+    // shortcut: reads every account's file, fine for a family-sized server; index tokens if that grows.
+    for u in st.known_users() {
+        let d = st.user(&u);
+        let n = d.push.len();
+        d.push
+            .retain(|t| t.token != p.token && (p.device.is_empty() || t.device != p.device));
+        if d.push.len() != n {
+            st.save_user(&u);
+        }
     }
     let registered = (now().unix_timestamp_nanos() / 1_000_000) as u64;
     let d = st.user(&a.user);
@@ -1032,7 +1099,7 @@ async fn new_call(headers: HeaderMap, body: Bytes) -> ApiResult {
         status: status.into(),
         with: vec![],
     };
-    let call_group = format!("{group}/{id}");
+    let call_group = format!("{}/{id}", rooms_group());
     let mut call = Call {
         group: call_group.clone(),
         caller: a.user.clone(),
@@ -1048,8 +1115,15 @@ async fn new_call(headers: HeaderMap, body: Bytes) -> ApiResult {
     };
     let mut st = lock();
     if st.calls.values().any(|x| x.rings(&c.to)) {
-        st.add_history(&a.user, entry(&c.to, "out", "busy"));
-        admin::log(&mut st, &id, &call, "busy", t);
+        // Redialling within the minute isn't logged again: a loop of them would push the real calls
+        // out of the logs (and write them each time).
+        let again = st.user(&a.user).history.first().is_some_and(|e| {
+            e.peer == c.to && e.status == "busy" && t - e.started < time::Duration::minutes(1)
+        });
+        if !again {
+            st.add_history(&a.user, entry(&c.to, "out", "busy"));
+            admin::log(&mut st, &id, &call, "busy", t);
+        }
         return Err(err(StatusCode::CONFLICT, "busy"));
     }
     let token = make_token(&call_group, &a.user)?;
@@ -1393,6 +1467,18 @@ fn leave(mut st: MutexGuard<'_, State>, id: &str, user: &str) {
         Some(a) => a.state = "left".into(),
         None => c.left.push(user.to_owned()),
     }
+    // Their tokens go before they're kicked: with one, a client could join again unseen.
+    let theirs: Vec<String> = c
+        .tokens
+        .iter()
+        .filter(|t| {
+            config::tokens()
+                .get(t)
+                .is_ok_and(|(s, _)| s.username.as_deref() == Some(user))
+        })
+        .cloned()
+        .collect();
+    c.tokens.retain(|t| !theirs.contains(t));
     let t = now();
     st.update_history(user, id, |e| {
         e.status = "completed".into();
@@ -1401,6 +1487,9 @@ fn leave(mut st: MutexGuard<'_, State>, id: &str, user: &str) {
     st.emit(user, &json!({"type": "ended", "id": id}));
     members(&mut st, id);
     drop(st);
+    for t in &theirs {
+        revoke_token(t);
+    }
     if let Some(g) = galene::group::get(&group) {
         for client in g
             .get_clients(None)
@@ -1409,6 +1498,32 @@ fn leave(mut st: MutexGuard<'_, State>, id: &str, user: &str) {
         {
             client.kick("", None, "you left the call");
         }
+    }
+}
+
+/// Takes someone out of every call, as if they'd hung up, or declined or cancelled one still
+/// ringing: their account is deleted, or its password reset.  Takes the lock and gives it back.
+pub(super) fn out_of_calls(mut st: MutexGuard<'_, State>, user: &str) {
+    enum Out {
+        Leave,
+        Decline,
+        Finish(&'static str),
+    }
+    let ids: Vec<String> = st.calls.keys().cloned().collect();
+    for id in ids {
+        let out = match st.calls.get(&id) {
+            Some(c) if c.joined().iter().any(|u| u == user) => Out::Leave,
+            Some(c) if c.ringing_added().any(|a| a.user == user) => Out::Decline,
+            Some(c) if c.answered.is_none() && c.caller == user => Out::Finish("cancelled"),
+            Some(c) if c.answered.is_none() && c.callee == user => Out::Finish("declined"),
+            _ => continue,
+        };
+        match out {
+            Out::Leave => leave(st, &id, user),
+            Out::Decline => not_joining(st, &id, user, "declined", None),
+            Out::Finish(s) => finish(st, &id, s, s, None),
+        }
+        st = lock();
     }
 }
 
@@ -1610,16 +1725,22 @@ async fn events(Query(q): Query<EventsQuery>, req: Request) -> Response {
         },
     };
     match WebSocketUpgrade::from_request(req, &()).await {
-        Ok(up) => up.on_upgrade(move |mut ws| async move {
-            let a = match a {
-                Some(a) => a,
-                None => match first_message_auth(&mut ws).await {
-                    Some(a) => a,
-                    None => return, // closed: the page asks the API, gets 401 and signs out
-                },
-            };
-            event_socket(ws, a).await
-        }),
+        // Pages send only their session, so nobody gets to make the server read (or parse) 64 MiB
+        // before signing in.
+        Ok(up) => {
+            up.max_message_size(4096)
+                .max_frame_size(4096)
+                .on_upgrade(move |mut ws| async move {
+                    let a = match a {
+                        Some(a) => a,
+                        None => match first_message_auth(&mut ws).await {
+                            Some(a) => a,
+                            None => return, // closed: the page asks the API, gets 401 and signs out
+                        },
+                    };
+                    event_socket(ws, a).await
+                })
+        }
         Err(e) => e.into_response(),
     }
 }
@@ -1631,8 +1752,12 @@ async fn first_message_auth(ws: &mut WebSocket) -> Option<Auth> {
         .ok()??
         .ok()?;
     let Message::Text(text) = m else { return None };
-    let v: Value = serde_json::from_str(&text).ok()?;
-    session_auth(v["session"].as_str()?).ok()
+    #[derive(Deserialize)]
+    struct First {
+        session: String,
+    }
+    let first: First = serde_json::from_str(&text).ok()?;
+    session_auth(&first.session).ok()
 }
 
 static NEXT_CONN: AtomicU64 = AtomicU64::new(1);

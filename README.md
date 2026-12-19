@@ -18,8 +18,8 @@ Android and iOS apps in `android/` and `ios/`.
 
 ```sh
 cargo build --release
-./target/release/twogether -insecure -http :8443        # http, for trying it out
-./target/release/twogether                              # https on :8443 (data/cert.pem, else self-signed)
+./target/release/twogether -insecure -http :8443        # http, for trying it out in a browser
+./target/release/twogether                              # https on :8443 (data/cert.pem, else self-signed: browsers only)
 ```
 
 Then open `http://localhost:8443/`. A group is a file `groups/<name>.json`, exactly as for

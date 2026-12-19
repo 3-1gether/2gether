@@ -9,11 +9,10 @@
 "bad_address" = "That doesn't look like a server address.";
 "not_twogether" = "This address isn't a 2gether server.";
 "cannot_reach" = "Couldn't reach the server: %@";
-"untrusted_certificate" = "This server's certificate isn't signed by a trusted authority (servers run at home often use a self-signed one).\n\nTrust it only if this fingerprint matches the server's data/cert.pem:\n\n%@";
-"changed_certificate" = "This server's certificate CHANGED since you last trusted it. This may mean someone is intercepting the connection.\n\nNew fingerprint:\n\n%@";
-"trust" = "Trust";
-"certificate_rejected" = "Certificate not trusted.";
+"certificate_rejected" = "This server's certificate isn't valid, so 2gether won't connect to it.";
+"https_only" = "2gether only connects to servers over https.";
 "try_again" = "Try again";
+"change_server" = "Change server";
 "save_failed" = "Couldn't save %@";
 "missed_voice" = "Missed voice call";
 "missed_video" = "Missed video call";

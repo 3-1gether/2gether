@@ -517,7 +517,7 @@ async fn call_accept_end() {
     assert_eq!(code, StatusCode::CREATED, "{call}");
     let id = call["id"].as_str().unwrap();
     assert_eq!(id.len(), 22);
-    assert_eq!(call["group"], format!("calls/{id}"));
+    assert_eq!(call["group"], format!("calls-rooms/{id}"));
     let group = call["group"].as_str().unwrap();
     let incoming = json!({"type": "incoming", "call": {"id": id, "from": "alice", "name": "", "avatar": 0, "video": true}});
     assert_eq!(eb1.pending(), vec![incoming.clone()]);
@@ -649,8 +649,28 @@ async fn call_accept_end() {
         ("alice", vec!["message".to_string(), "present".to_string()])
     );
     assert_eq!(permission(group, tb).unwrap().0, "bob");
-    assert!(permission("calls/someothercall", ta).is_err());
+    assert!(permission("calls-rooms/someothercall", ta).is_err());
     assert!(permission(group, "made-up").is_err());
+    // Only the call's tokens let anyone in, not an account's password: the rooms group has no
+    // users, and the accounts group no longer has subgroups (calls were, which took its users).
+    let password = |u: &str, p: &str| {
+        let desc = config::read_desc(group).unwrap();
+        let c = ClientCredentials {
+            username: Some(u.into()),
+            password: p.into(),
+            ..Default::default()
+        };
+        config::get_permission(&desc, group, &c)
+    };
+    assert!(password("carol", "carol-pw").is_err());
+    assert!(password("alice", "alice-pw").is_err());
+    assert!(
+        !config::store()
+            .get_description("calls")
+            .unwrap()
+            .auto_subgroups
+    );
+    assert!(config::read_desc(&format!("calls/{id}")).is_err());
     let (s, t) = (
         config::tokens().get(ta).unwrap().0,
         OffsetDateTime::now_utc(),
@@ -1424,6 +1444,10 @@ async fn adding_people() {
     );
     assert_eq!(entry(history(&a).await)["status"], "completed");
     assert_eq!(history(&b).await[0]["status"], "active");
+    // Her token went with her (with it a client could join again, unseen); theirs still work.
+    let group = call["group"].as_str().unwrap();
+    assert!(permission(group, call["token"].as_str().unwrap()).is_err());
+    assert!(permission(group, acc["token"].as_str().unwrap()).is_ok());
     assert_eq!(
         act(&a, &id, "add", json!({"to": "alice"})).await.0,
         StatusCode::CONFLICT,
@@ -3336,4 +3360,184 @@ async fn past_calls() {
             .len(),
         1000
     );
+}
+
+/// Makes alice an administrator of the calls group.
+fn make_alice_admin() {
+    let etag = config::store()
+        .get_user_tag("calls", "alice", false)
+        .unwrap();
+    let desc = UserDescription {
+        permissions: galene_config::Permissions::List(vec!["admin".into()]),
+        ..Default::default()
+    };
+    config::store()
+        .update_user("calls", "alice", false, &etag, &desc)
+        .unwrap();
+}
+
+#[tokio::test]
+async fn deleted_or_reset_accounts_leave_their_calls() {
+    let _serial = galene::SERIAL.lock().await;
+    let _env = setup(false);
+    make_alice_admin();
+    let (a, b, c) = (
+        login("alice", "alice-pw").await,
+        login("bob", "bob-pw-1").await,
+        login("carol", "carol-pw").await,
+    );
+    let act = |s: &str, id: &str, what: &str, body: Value| {
+        let (s, path) = (s.to_owned(), format!("calls/{id}/{what}"));
+        async move { api("POST", &path, &s, body).await }
+    };
+    // Alice, bob and carol in a call.
+    let (_, call) = api("POST", "calls", &a, json!({"to": "bob"})).await;
+    let id = call["id"].as_str().unwrap().to_owned();
+    let group = call["group"].as_str().unwrap().to_owned();
+    let (_, tb) = act(&b, &id, "accept", Value::Null).await;
+    act(&b, &id, "add", json!({"to": "carol"})).await;
+    let (_, tc) = act(&c, &id, "accept", Value::Null).await;
+    assert_eq!(lock().calls[&id].joined().len(), 3);
+
+    // Carol's password reset (a lost phone): out of the call, her token gone.
+    let (code, _) = api("POST", "admin/invites/carol", &a, json!({"reset": true})).await;
+    assert_eq!(code, StatusCode::OK);
+    assert_eq!(lock().calls[&id].joined(), vec!["alice", "bob"]);
+    assert!(permission(&group, tc["token"].as_str().unwrap()).is_err());
+    assert!(permission(&group, tb["token"].as_str().unwrap()).is_ok());
+
+    // Bob deleted: alice would be alone, so the call ends, with every token.
+    assert_eq!(
+        api("DELETE", "admin/accounts/bob", &a, Value::Null).await.0,
+        StatusCode::NO_CONTENT
+    );
+    assert!(!lock().calls.contains_key(&id));
+    assert!(permission(&group, call["token"].as_str().unwrap()).is_err());
+
+    // A call still ringing for someone deleted ends as declined.
+    let (code, call) = api("POST", "calls", &a, json!({"to": "carol"})).await;
+    assert_eq!(code, StatusCode::CREATED, "{call}");
+    let id = call["id"].as_str().unwrap().to_owned();
+    api("DELETE", "admin/accounts/carol", &a, Value::Null).await;
+    assert!(!lock().calls.contains_key(&id));
+    assert_eq!(history(&a).await[0]["status"], "declined");
+}
+
+#[tokio::test]
+async fn abuse_limits() {
+    let _serial = galene::SERIAL.lock().await;
+    let _env = setup(true);
+    let (a, b, c) = (
+        login("alice", "alice-pw").await,
+        login("bob", "bob-pw-1").await,
+        login("carol", "carol-pw").await,
+    );
+
+    // Calling someone busy again and again is logged once a minute, not each time.
+    api("POST", "calls", &a, json!({"to": "bob"})).await;
+    for _ in 0..3 {
+        assert_eq!(
+            api("POST", "calls", &c, json!({"to": "bob"})).await.0,
+            StatusCode::CONFLICT
+        );
+    }
+    let busy = |h: &[Value]| h.iter().filter(|e| e["status"] == "busy").count();
+    assert_eq!(busy(&history(&c).await), 1);
+    assert_eq!(busy(&lock().log), 1);
+
+    // A refused push registration changes nobody's devices.
+    api("POST", "push", &a, json!({"token": "alice-phone"})).await;
+    assert_eq!(
+        api(
+            "POST",
+            "push",
+            &b,
+            json!({"token": "alice-phone", "platform": "bogus"})
+        )
+        .await
+        .0,
+        StatusCode::BAD_REQUEST
+    );
+    assert_eq!(lock().user("alice").push.len(), 1);
+
+    // New usernames can't hide characters that would make them look like someone else's.
+    for name in ["bob\u{200b}", "\u{202e}bob", " bob", "bo\u{feff}b"] {
+        let (code, _) = api(
+            "POST",
+            "register",
+            "",
+            json!({"username": name, "password": "a-good-password"}),
+        )
+        .await;
+        assert_eq!(code, StatusCode::BAD_REQUEST, "{name:?}");
+    }
+    assert!(clean_name("Mo\u{200f}m").is_none());
+
+    // Cached Basic credentials (the admin API's) only from this site's pages, or no browser.
+    let basic = format!(
+        "Basic {}",
+        base64::engine::general_purpose::STANDARD.encode("root:root-pw")
+    );
+    let admin = |origin: Option<&str>| {
+        let mut r = HttpRequest::builder()
+            .method("POST")
+            .uri("http://localhost/calls-api/v1/admin/invites/carol")
+            .header("Authorization", basic.clone());
+        if let Some(o) = origin {
+            r = r.header("Origin", o);
+        }
+        let r = r.body(Body::from(r#"{"reset": true}"#)).unwrap();
+        async move { galene::web::router().oneshot(r).await.unwrap().status() }
+    };
+    assert_eq!(
+        admin(Some("https://evil.example")).await,
+        StatusCode::FORBIDDEN
+    );
+    assert_eq!(admin(Some("http://localhost")).await, StatusCode::OK);
+    assert_eq!(admin(None).await, StatusCode::OK);
+}
+
+#[tokio::test]
+async fn password_guessing_waits() {
+    let _serial = galene::SERIAL.lock().await;
+    let _env = setup(false);
+    galene_config::throttle::enable(true); // as the server, from its start
+    let login_as = |pw: &'static str| async move {
+        api(
+            "POST",
+            "login",
+            "",
+            json!({"username": "bob", "password": pw}),
+        )
+        .await
+        .0
+    };
+    for _ in 0..5 {
+        assert_eq!(login_as("guess").await, StatusCode::UNAUTHORIZED);
+    }
+    // Now even the right password waits; other accounts don't.
+    assert_eq!(login_as("bob-pw-1").await, StatusCode::TOO_MANY_REQUESTS);
+    login("alice", "alice-pw").await;
+    galene_config::throttle::reset();
+    login("bob", "bob-pw-1").await;
+}
+
+#[tokio::test]
+async fn call_tokens_go_with_a_restart() {
+    let _serial = galene::SERIAL.lock().await;
+    let env = setup(false);
+    let (a, b) = (
+        login("alice", "alice-pw").await,
+        login("bob", "bob-pw-1").await,
+    );
+    let (_, call) = api("POST", "calls", &a, json!({"to": "bob"})).await;
+    let id = call["id"].as_str().unwrap();
+    let (_, acc) = api("POST", &format!("calls/{id}/accept"), &b, Value::Null).await;
+    let old = make_token("calls/from-before-the-rooms", "alice").unwrap();
+    let group = call["group"].as_str().unwrap();
+    assert!(permission(group, acc["token"].as_str().unwrap()).is_ok());
+    // The server restarts: its calls are gone, and their tokens with them.
+    init(env.data.path(), env._groups.path());
+    assert!(permission(group, acc["token"].as_str().unwrap()).is_err());
+    assert!(config::tokens().get(&old).is_err());
 }

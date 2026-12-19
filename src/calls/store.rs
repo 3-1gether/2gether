@@ -265,14 +265,30 @@ fn read_json<T: serde::de::DeserializeOwned + Default>(path: &Path) -> T {
     }
 }
 
-/// Write to a temporary file and rename, so a crash never leaves half a file.
+/// Write to a temporary file and rename, so a crash never leaves half a file. Only the server's
+/// user may read it (sessions, invite codes, push tokens), as galene-config's own files.
 pub fn write_file(path: &Path, data: &[u8]) -> std::io::Result<()> {
+    use std::io::Write;
+    use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(".tmp");
+    let _ = std::fs::remove_file(&tmp); // the mode applies only to a new file
     let r = path
         .parent()
-        .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|()| std::fs::write(&tmp, data))
+        .map_or(Ok(()), |d| {
+            std::fs::DirBuilder::new()
+                .recursive(true)
+                .mode(0o700)
+                .create(d)
+        })
+        .and_then(|()| {
+            std::fs::OpenOptions::new()
+                .write(true)
+                .create_new(true)
+                .mode(0o600)
+                .open(&tmp)?
+                .write_all(data)
+        })
         .and_then(|()| std::fs::rename(&tmp, path));
     if let Err(e) = &r {
         log::info!("Write {}: {e}", path.display());

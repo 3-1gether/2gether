@@ -6,7 +6,9 @@ feature; nothing here changes Galène's protocol, files or API, so Galène clien
 ## Model
 
 - **Accounts** are the users of one ordinary group, `calls` by default (`groups/calls.json`,
-  created at startup if missing with `{"auto-subgroups": true, "users": {}}`). Administrators
+  created at startup if missing with `{"users": {}}`; it has no subgroups: at startup the server
+  turns `auto-subgroups` off, since a subgroup takes its group's users, passwords and all).
+  Administrators
   manage them in the back office (`/admin/`, below), or like any group's users (`galenectl`,
   admin API). An administrator is an account with Galène's `admin` permission in the calls group.
   A new server needs no file edited by hand: at startup, without a `data/config.json` it writes
@@ -45,10 +47,14 @@ feature; nothing here changes Galène's protocol, files or API, so Galène clien
   app has no Firebase project of its own and sets up Firebase with them, so its tokens are for
   this server's project. Absent → the app can't set up Firebase (calls ring only in open apps). Re-read on
   every request.
-- **A call** is the auto-subgroup `calls/<id>` (`id`: 22 random base64url characters). Each
-  participant joins it with a Galène stateful token the server issues for that subgroup, their
-  username and permissions `present`, `message`; it expires 12 hours after issue and is
-  revoked when the call ends. Unless the calls group lists its own `codecs`, a call offers
+- **A call** is the auto-subgroup `calls-rooms/<id>` (`id`: 22 random base64url characters) of
+  the rooms group, `<accounts group>-rooms` (`groups/calls-rooms.json`, created at startup if
+  missing with `{"auto-subgroups": true}`). The rooms group has no users, so nobody gets in with
+  a password: each participant joins with a Galène stateful token the server issues for that
+  subgroup, their username and permissions `present`, `message`; it expires 12 hours after
+  issue and is revoked when they leave or the call ends. Deleting an account, or resetting its
+  password, takes it out of its calls (as hanging up, or declining or cancelling one still
+  ringing). Unless the calls group lists its own `codecs`, a call offers
   video as AV1, then VP9, then VP8 (each phone sends the first it can encode; the server
   forwards it without re-encoding, so the others must be able to decode it), and audio as
   RED (Opus with each packet also carrying the previous one), then Opus.
@@ -59,10 +65,11 @@ feature; nothing here changes Galène's protocol, files or API, so Galène clien
   takes them out of the call they're in first, as `end` there would (a two-person call ends for
   the other too; a group call goes on without them).
 - **Sessions**: login returns a random bearer token (32 bytes, base64url), valid 180 days,
-  stored hashed (SHA-256) in `data/var/call-sessions.json`. Changing the password (through
-  `POST password`, which keeps the session that made the change, or by the admin) or deleting
-  the account revokes that user's sessions. A revoked session's push tokens are dropped and
-  its event sockets closed.
+  stored hashed (SHA-256) in `data/var/call-sessions.json`. Changing their own password
+  (`POST password`, which keeps the session that made the change), a reset by the admin
+  (`POST admin/invites` with `reset`) or deleting the account revokes that user's sessions; a
+  password the admin sets (`PUT admin/passwords`) keeps them. A revoked session's push tokens
+  are dropped and its event sockets closed.
 - **Username and name**: the *username* is the account's fixed identity: it signs in, and
   contacts are added and calls placed by it. The *name* is what others see, set by the user
   (`PUT name`) and empty until then, when clients show the username instead. Clients keep
@@ -122,7 +129,8 @@ The back office (`/admin/`, English only) is for browsers: in the Android app it
 so. It signs in with `POST login` like the calls app, and these requests take that session
 from an administrator (403 `this account is not an administrator` otherwise), or the admin
 API's credentials (HTTP Basic: a global admin, or a calls account with the `admin` permission;
-401 otherwise). An administrator can't remove their own role or delete their own account (409).
+401 otherwise; 403 from another site's page, since a browser sends Basic credentials it has
+cached with any site's requests). An administrator can't remove their own role or delete their own account (409).
 
 | Request | |
 |---|---|
@@ -270,7 +278,12 @@ the incoming-call screen, the in-call screen (joins `group` with `token` through
 `protocol.js`), and history (Recent; people there who aren't contacts can be added from it). It deep-links `/calls/#accept=<id>` (accept the call and join it),
 `#decline=<id>` and `#call=<username>&video=0|1` (call someone: "Call back" on the apps'
 missed-call notifications), on load and on `hashchange` (the app may open the link in a page
-that already shows `/calls/`).
+that already shows `/calls/`), only in the apps (`window.TwogetherNative`): only their
+notifications make these links, and the apps let none through from elsewhere (twogether://
+links keep only an invite's `#u=…`; an https intent needs the app's own secret), since any site
+could otherwise make the page call someone, or answer, with the camera on. Under the call, the
+page names anyone in the call's group the server doesn't count in the call ("… is listening
+in"), which only a call's tokens could let in.
 
 **Sharing the screen** (view only; desktop browsers through `getDisplayMedia`, the Android app
 through the bridge below; phone browsers and iPhones can't): a second up stream labelled
@@ -306,8 +319,9 @@ then asks for a new password and sends `POST claim`.
 
 A sign-in link, `/invite/<username>?signin=<code>` (passed on as `&signin=<code>`), signs an
 account with a password in without it: the page hides the password field and sends `POST sign-in`,
-at once in the app and on a computer; in a phone's browser it waits for a tap, so the person can
-open the app instead. A device that is already signed in ignores it and says so.
+at once in the app; in a browser it waits for a tap (in a phone's, so the person can open the app
+instead; anywhere, as mail and chat apps' link checkers open links in browsers and would use it
+up). A device that is already signed in ignores it and says so.
 
 `/calls/#u=<username>` fills in the username on the sign-in form (unless someone is signed in
 on that device) and is then removed from the address; being a fragment, it never reaches the

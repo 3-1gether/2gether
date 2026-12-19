@@ -6,6 +6,7 @@ mod calls;
 
 use axum::Router;
 use axum::extract::Request;
+use axum::http::{HeaderValue, header};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::get;
 use galene::web;
@@ -35,16 +36,37 @@ fn routes() -> Router {
         .nest("/calls-api/v1", calls::router())
         .route("/calls", get(|| async { Redirect::permanent("/calls/") }))
         .route("/calls/", get(calls_page))
+        .route("/admin/", get(admin_page))
         .route("/invite/{username}", get(calls::invite))
 }
 
-/// The one-to-one calls app.
+/// The calls app.
 async fn calls_page(req: Request) -> Response {
+    page("calls.html", req).await
+}
+
+/// The back office.
+async fn admin_page(req: Request) -> Response {
+    page("admin/index.html", req).await
+}
+
+/// An app page: Galène's CSP, and no other site may frame it or keep a handle on its window
+/// (to post messages to it or change its address: the calls page acts on its fragment).
+async fn page(asset: &str, req: Request) -> Response {
     if let Some(r) = web::canonical_redirect(req.headers(), req.uri().path()) {
         return r;
     }
-    let mut res = web::serve_asset("calls.html", req).await;
-    web::csp(res.headers_mut(), "");
+    let mut res = web::serve_asset(asset, req).await;
+    let h = res.headers_mut();
+    web::csp(h, "");
+    h.append(
+        header::CONTENT_SECURITY_POLICY,
+        HeaderValue::from_static("frame-ancestors 'none'"),
+    );
+    h.insert(
+        "cross-origin-opener-policy",
+        HeaderValue::from_static("same-origin"),
+    );
     res.into_response()
 }
 

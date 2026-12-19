@@ -301,6 +301,9 @@ try {
     await boss.click('#link-dialog .dialog-close');
     const n = await tab('newbie');
     await n.goto(url.href);
+    // In a browser it waits for the tap: link checkers open links in browsers too.
+    await n.waitFor(`document.activeElement.id === 'auth-submit'`, 'the link, waiting for a tap');
+    await n.click('#auth-submit');
     await n.waitFor(`${visible('#home')} && location.hash === ''`, 'signed in by the link');
     if ((await call('POST', 'sign-in', { username: NEWBIE, code: url.searchParams.get('signin') }, '')).status !== 410) throw new Error('the link worked twice');
     if ((await call('GET', 'me', undefined, `Bearer ${newbieSession}`)).status !== 200) throw new Error('signed out elsewhere');
@@ -313,7 +316,7 @@ try {
     await boss.waitFor(`${visible('#password-dialog')} && ${text('#password-title')} === 'Change password' && ${text('#password-text')}.includes('stay signed in')`, 'password dialog');
     await boss.click('#password-suggest');
     let suggested = await boss.ev(`document.getElementById('password-input').value`);
-    if (!/^[a-z]+-[a-z]+-[a-z]+-[1-9][0-9]$/.test(suggested)) throw new Error(`suggested ${suggested}`);
+    if (!/^[a-z]+-[a-z]+-[a-z]+-[a-z]+-[1-9][0-9]$/.test(suggested)) throw new Error(`suggested ${suggested}`);
     if (await boss.ev(`document.getElementById('password-input').type`) !== 'text') throw new Error('the suggestion is hidden');
     await boss.click('#password-input + .eye');
     await boss.fill('#password-input', 'a new password');

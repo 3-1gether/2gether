@@ -196,6 +196,8 @@ const FA = {
     'Close': 'بستن',
     'End this call and answer': 'پایان این تماس و پاسخ',
     'Your connection is weak': 'اتصال شما ضعیف است',
+    '{name} is listening in': '{name} مخفیانه به تماس گوش می‌دهد',
+    'Too many wrong passwords. Try again in a few minutes.': 'رمز عبور چند بار اشتباه وارد شد. چند دقیقه دیگر دوباره امتحان کنید.',
     "{name}'s connection is weak": 'اتصال {name} ضعیف است',
     'Your battery is low ({n}%)': 'باتری شما کم است ({n}٪)',
     "{name}'s battery is low ({n}%)": 'باتری {name} کم است ({n}٪)',

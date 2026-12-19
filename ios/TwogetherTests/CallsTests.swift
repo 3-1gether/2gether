@@ -70,14 +70,10 @@ final class CallsTests: XCTestCase {
         XCTAssertFalse(isCallsPage(nil, server))
     }
 
-    func testBuildsUrlsAndKeys() {
+    func testBuildsUrls() {
         XCTAssertEqual(acceptUrl("https://host:8443", "id1"), "https://host:8443/calls/#accept=id1")
         XCTAssertEqual(acceptUrl("https://host:8443/", "id1"), "https://host:8443/calls/#accept=id1")
         XCTAssertEqual(apiUrl("https://host/", "push"), "https://host/calls-api/v1/push")
-        // The WebView's certificate prompt and the API calls find the same pin.
-        XCTAssertEqual(pinKey(server: "https://Host:8443/"), pinKey(host: "host", port: 8443))
-        XCTAssertEqual(pinKey(server: "https://host"), pinKey(host: "host", port: 443))
-        XCTAssertEqual(fingerprint(Data([1, 2])), "A1:28:71:FE:E2:10:FB:86:19:29:1E:AE:A1:94:58:1C:BD:25:31:E4:B2:37:59:D2:25:F6:80:69:23:F6:32:22")
     }
 
     func testOneCallKitIdPerCall() {

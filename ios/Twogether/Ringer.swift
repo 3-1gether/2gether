@@ -23,7 +23,7 @@ enum Push {
     /// The signed-in calls account, or nil.
     static var account: CallsAccount? {
         guard let server = defaults.string(forKey: keyServer), let session = defaults.string(forKey: keySession) else { return nil }
-        return CallsAccount(server: server, session: session, pin: pinKey(server: server).flatMap { defaults.string(forKey: $0) })
+        return CallsAccount(server: server, session: session)
     }
 
     /// "1.1 (2)": the version and build, as the back office shows them.

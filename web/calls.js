@@ -791,6 +791,7 @@ function handleEvent(ev) {
         if(current && current.id === ev.id) {
             current.members = ev.members;
             renderStage();
+            renderAlerts();
         }
         break;
     case 'presence':
@@ -1350,7 +1351,8 @@ function showIncoming(call) {
     announce(t(call.video ? 'Incoming video call from {name}' : 'Incoming voice call from {name}', {name: label}));
     if(!appHidden())
         ringHere(call.id, document.visibilityState === 'visible');
-    (call.video ? $('accept-video') : $('accept-voice')).focus();
+    // Not on Accept: a stray Enter or Space would answer, maybe with the camera on.
+    $('decline').focus();
     incomingNotification = notify(t('{name} is calling', {name: label}), t(call.video ? 'Video call' : 'Voice call'), call.id);
 }
 
@@ -1427,6 +1429,11 @@ $('accept-video').onclick = () => incoming.get(shownIncoming) && accept(incoming
 let pendingLink = null;
 
 function readLink() {
+    // Only the apps' notifications make these links (#call= is "Call back" on the missed-call one),
+    // and the apps let no other link through with them. In a browser any site could open one, and
+    // make this page call someone, or answer, with the camera on.
+    if(!window.TwogetherNative)
+        return;
     // #call= is "Call back" on the apps' missed-call notifications.
     let m = location.hash.match(/^#(accept|decline)=([A-Za-z0-9_-]+)$/) || location.hash.match(/^#(call)=([^&]+)(?:&video=([01]))?$/);
     if(!m)
@@ -1483,8 +1490,9 @@ function readInvite() {
         inApp.set('signin', signin);
     $('open-app').href = `twogether://${location.host}${location.pathname}#${inApp}`;
     $('open-app').hidden = !!window.TwogetherNative || !/Android|iPhone|iPad/i.test(navigator.userAgent);
-    // In the app or on a computer a sign-in link signs in at once; a phone's browser may open the app instead.
-    if(signin && $('open-app').hidden)
+    // In the app a sign-in link signs in at once. In a browser it waits for a tap: mail and chat
+    // apps' link checkers open links in browsers too, and would use it up (and stay signed in).
+    if(signin && window.TwogetherNative)
         $('auth-form').requestSubmit();
     return true;
 }
@@ -1770,7 +1778,8 @@ function joinCall() {
         }
     };
     conn.onusermessage = (id, dest, username, time, privileged, kind, error, value) => {
-        if(sc !== conn || current !== c)
+        // The server passes on messages without a sender: nobody to name.
+        if(sc !== conn || current !== c || !id || !username)
             return;
         if(kind === 'camera') {
             (c.cameraOff ||= {})[id] = !(value && value.on);
@@ -1796,6 +1805,13 @@ function joinCall() {
                     {name: nameIn(c, username)}));
             }
         }
+    };
+    // Everyone in the call's group: anyone the server doesn't count in the call is named under it.
+    conn.onuser = id => {
+        if(sc !== conn || current !== c)
+            return;
+        (c.userSince ||= {})[id] ||= Date.now();
+        setTimeout(() => current === c && renderAlerts(), STRANGER_MS + 100);
     };
     conn.ondownstream = s => {
         // they (re)joined: tell them how our camera, connection and battery are
@@ -2543,7 +2559,8 @@ function stopScreenShare() {
 // The Android app's screen: JPEG frames (base64) over a message port, drawn on a canvas whose
 // stream is sent; 'end' when the user stops sharing from Android's own controls.
 window.addEventListener('message', e => {
-    if(e.data !== 'twogether-screen' || !e.ports || !e.ports[0])
+    // Only the Android app sends it; in a browser, a window that opened this one could.
+    if(e.data !== 'twogether-screen' || !e.ports || !e.ports[0] || !window.TwogetherNative)
         return;
     let port = e.ports[0], c = current;
     if(!c || c.state !== 'active' || c.screen) {
@@ -2905,6 +2922,20 @@ function nameIn(c, username) {
 }
 
 /** "Your connection is weak", "Alice's battery is low (12%)": under the name, while true. */
+/** How long someone may be in the call's group before the server says they're in the call: one
+ *  just added joins the group first. */
+const STRANGER_MS = 3000;
+
+/** People in the call's group that the server doesn't count in the call: only the call's tokens
+ *  let anyone in, so never, unless something is wrong. */
+function strangers(c) {
+    let known = new Set([me, c.peer, ...(c.members || []).filter(m => m.state === 'joined').map(m => m.username)]);
+    let names = Object.entries(sc && current === c ? sc.users : {})
+        .filter(([id, u]) => !known.has(u.username) && Date.now() - ((c.userSince || {})[id] || Date.now()) >= STRANGER_MS)
+        .map(([, u]) => u.username || '?');
+    return [...new Set(names)];
+}
+
 function renderAlerts() {
     let c = current, box = $('call-alerts');
     box.textContent = '';
@@ -2935,6 +2966,8 @@ function renderAlerts() {
     // Louder rings through silent, vibrate and Do Not Disturb, but not with notifications off.
     $('ring-louder').hidden = !r || c.askedLouder || r.ringer === 'blocked' || r.ringer === 'loud' || r.ringer === 'open' ||
         (r.ringer === 'sound' && !(r.volume < 30) && !r.dnd);
+    for(let name of strangers(c))
+        lines.push(['eye', t('{name} is listening in', {name})]);
     if(c.weak)
         lines.push(['signal', t('Your connection is weak')]);
     let low = batteryLow();

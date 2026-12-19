@@ -601,7 +601,7 @@ $('account-reset').onclick = () => act(async () => {
     showLink(a, 'reset', invite);
 });
 
-// Three short words and a number (about 27 bits), to read out over the phone; the person can change it.
+// Four short words and a number (about 34 bits), to read out over the phone; the person can change it.
 const WORDS = `apple bread cloud river lamp stone tiger maple ocean piano lemon honey candle garden pepper rabbit
 silver window yellow forest island jacket kettle ladder meadow orange pillow rocket tomato violet wallet zebra
 anchor basket castle desert engine falcon guitar hammer jungle kitten lizard magnet needle olive parrot quilt
@@ -612,8 +612,8 @@ lunar mocha opal pearl plum prism rhino sage scarf shell tango topaz banana carr
 moon north paper planet robin seed snow spoon summer table train water winter`.split(/\s+/);
 
 function suggestPassword() {
-    let n = crypto.getRandomValues(new Uint32Array(4));
-    return [n[0], n[1], n[2]].map(i => WORDS[i % WORDS.length]).join('-') + '-' + (10 + n[3] % 90);
+    let n = crypto.getRandomValues(new Uint32Array(5));
+    return [n[0], n[1], n[2], n[3]].map(i => WORDS[i % WORDS.length]).join('-') + '-' + (10 + n[4] % 90);
 }
 
 /** password.js's eye: shows or hides the new password. */

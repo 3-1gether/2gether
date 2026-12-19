@@ -2,8 +2,8 @@ import UIKit
 import WebKit
 
 /// A thin shell around the server's web UI, as on Android: it adds what a browser tab lacks on a
-/// phone (ringing while closed, calls on the lock screen, file transfer, self-signed
-/// certificates) and leaves everything else to the web page.
+/// phone (ringing while closed, calls on the lock screen, file transfer) and leaves everything
+/// else to the web page.
 final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler,
     WKDownloadDelegate, UITextFieldDelegate {
     static let keyTheme = "theme"
@@ -26,14 +26,13 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
     private let serverField = UITextField()
     private let errorLabel = UILabel()
     private let offlineLabel = UILabel()
+    private let changeServer = UIButton(type: .system)
     private var urlObservation: NSKeyValueObservation?
 
     /// Connecting from the server picker: a failure shows it again.
     private var fromPicker = false
     private var failedUrl: URL?
     private var downloads: [ObjectIdentifier: URL] = [:]
-    /// Certificate prompts waiting for the user, by pin and fingerprint: one prompt for all of a page's requests.
-    private var trustWaiters: [String: [(Bool) -> Void]] = [:]
 
     /// A call in the calls web app (TwogetherNative.callState).
     private(set) var inCall = false
@@ -86,15 +85,23 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         web.evaluateJavaScript("hangup()", completionHandler: nil)
     }
 
-    /// A twogether:// link (twogether://host[:port]/path opens https://host[:port]/path); true if it was one.
+    /// A twogether:// link (twogether://host[:port]/path opens https://host[:port]/path); false if it
+    /// wasn't one or was refused.
     @discardableResult
     func open(link: URL) -> Bool {
         guard var c = URLComponents(url: link, resolvingAgainstBaseURL: false) else { return false }
         switch c.scheme?.lowercased() {
-        case "twogether": c.scheme = "https"
+        case "twogether":
+            // Any web page can open these: never during a call (a new page ends it), and only an
+            // invite's fragment (#u=…), never one that calls or answers (#call=, #accept=, #decline=).
+            if inCall { return true }
+            c.scheme = "https"
+            if c.percentEncodedFragment?.hasPrefix("u=") != true { c.fragment = nil }
         case "http", "https": break
         default: return false
         }
+        // "family.example:443@evil.example" is evil.example.
+        guard c.user == nil, c.password == nil else { return false }
         guard let url = c.url, let host = c.host, let scheme = c.scheme else { return false }
         let name = host.contains(":") ? "[\(host)]" : host
         let authority = c.port.map { "\(name):\($0)" } ?? name
@@ -112,6 +119,7 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         })
         alert.addAction(UIAlertAction(title: L("connect"), style: .default) { [self] _ in
             defaults.set(target, forKey: Self.keyServer)
+            fromPicker = true // as from the form: a failure shows it
             load(url)
         })
         show(alert)
@@ -156,12 +164,19 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         place(setup)
     }
 
-    /// The server couldn't be reached: not the server picker, which is only for signing out.
+    /// The server couldn't be reached: not the server picker, which is only for signing out (and
+    /// after an invalid certificate, which trying again can't fix).
     private func buildOffline() {
         offlineLabel.numberOfLines = 0
         offlineLabel.textAlignment = .center
         offline.addArrangedSubview(offlineLabel)
         offline.addArrangedSubview(button(L("try_again"), #selector(retry)))
+        var plain = UIButton.Configuration.plain()
+        plain.title = L("change_server")
+        changeServer.configuration = plain
+        changeServer.addAction(UIAction { [weak self] _ in self?.showSetup(nil) }, for: .touchUpInside)
+        changeServer.isHidden = true
+        offline.addArrangedSubview(changeServer)
         place(offline)
     }
 
@@ -229,6 +244,7 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         if !server.hasSuffix("/") { server += "/" }
         guard let c = URLComponents(string: server), ["http", "https"].contains(c.scheme?.lowercased() ?? ""),
               c.host?.isEmpty == false else { return showSetup(L("bad_address")) }
+        if c.scheme?.lowercased() != "https" { return showSetup(L("https_only")) } // App Transport Security: no exceptions
         serverField.resignFirstResponder()
         defaults.set(server, forKey: Self.keyServer)
         fromPicker = true
@@ -256,8 +272,9 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         web.load(URLRequest(url: url))
     }
 
-    /// The page couldn't be loaded: the picker while connecting from it, else a retry screen.
-    private func loadFailed(_ url: URL?, _ message: String) {
+    /// The page couldn't be loaded: the picker while connecting from it, else a retry screen; after a
+    /// invalid `certificate` that also offers the picker.
+    private func loadFailed(_ url: URL?, _ message: String, certificate: Bool = false) {
         if fromPicker {
             fromPicker = false
             return showSetup(message)
@@ -268,6 +285,7 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         setup.isHidden = true
         offline.isHidden = false
         offlineLabel.text = message
+        changeServer.isHidden = !certificate
     }
 
     private func showSetup(_ error: String?) {
@@ -434,9 +452,16 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
 
     private func failed(_ error: Error) {
         let e = error as NSError
-        // Replaced by another page, turned into a download, or a refused certificate (already shown).
+        // Replaced by another page, or turned into a download.
         if e.code == NSURLErrorCancelled || (e.domain == "WebKitErrorDomain" && e.code == 102) { return }
-        loadFailed(e.userInfo[NSURLErrorFailingURLErrorKey] as? URL ?? web.url, L("cannot_reach", e.localizedDescription))
+        let url = e.userInfo[NSURLErrorFailingURLErrorKey] as? URL ?? web.url
+        // An invalid certificate gets no exception (one tap on a fake Wi-Fi would hand it the calls):
+        // trying again can't help, another server may.
+        if e.domain == NSURLErrorDomain,
+           (NSURLErrorServerCertificateNotYetValid...NSURLErrorServerCertificateHasBadDate).contains(e.code) {
+            return loadFailed(url, L("certificate_rejected"), certificate: true)
+        }
+        loadFailed(url, L("cannot_reach", e.localizedDescription))
     }
 
     /// The server's pages get the camera and microphone without WebKit asking each time; iOS asks once.
@@ -444,42 +469,6 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
                  initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
                  decisionHandler: @escaping (WKPermissionDecision) -> Void) {
         decisionHandler(sameOrigin(Self.origin(origin), server) ? .grant : .prompt)
-    }
-
-    /// Servers run at home often have a self-signed certificate. The user may trust one after
-    /// seeing its fingerprint; it is then pinned for that host, and a different certificate later
-    /// is reported instead of silently accepted.
-    func webView(_ webView: WKWebView, didReceive challenge: URLAuthenticationChallenge,
-                 completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
-        let space = challenge.protectionSpace
-        guard space.authenticationMethod == NSURLAuthenticationMethodServerTrust, let trust = space.serverTrust else {
-            return completionHandler(.performDefaultHandling, nil)
-        }
-        SecTrustEvaluateAsyncWithError(trust, .main) { [self] _, trusted, _ in
-            guard !trusted else { return completionHandler(.performDefaultHandling, nil) }
-            guard let fp = leafFingerprint(trust) else { return completionHandler(.cancelAuthenticationChallenge, nil) }
-            let key = pinKey(host: space.host, port: space.port)
-            let decide = { (ok: Bool) in
-                completionHandler(ok ? .useCredential : .cancelAuthenticationChallenge, ok ? URLCredential(trust: trust) : nil)
-            }
-            let pinned = defaults.string(forKey: key)
-            if pinned == fp { return decide(true) }
-            askTrust(key: key, host: space.host, fingerprint: fp, changed: pinned != nil, decide)
-        }
-    }
-
-    private func askTrust(key: String, host: String, fingerprint fp: String, changed: Bool, _ decide: @escaping (Bool) -> Void) {
-        let waiting = "\(key) \(fp)"
-        if trustWaiters[waiting] != nil { return trustWaiters[waiting]!.append(decide) }
-        trustWaiters[waiting] = [decide]
-        let done = { [self] (ok: Bool) in
-            if ok { defaults.set(fp, forKey: key) } else { loadFailed(web.url ?? failedUrl, L("certificate_rejected")) }
-            trustWaiters.removeValue(forKey: waiting)?.forEach { $0(ok) }
-        }
-        let alert = UIAlertController(title: host, message: L(changed ? "changed_certificate" : "untrusted_certificate", fp), preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: L("cancel"), style: .cancel) { _ in done(false) })
-        alert.addAction(UIAlertAction(title: L("trust"), style: changed ? .destructive : .default) { _ in done(true) })
-        show(alert)
     }
 
     // MARK: Downloads (file transfer hands over blob: links)

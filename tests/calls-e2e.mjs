@@ -321,8 +321,13 @@ try {
     await carol.goto(`${APP}#u=${encodeURIComponent(CAROL)}`);
     await carol.waitFor(visible('#open-app'), 'app offered on an iPhone');
     await carol.page.call('Emulation.setUserAgentOverride', { userAgent: ua });
-    // On a computer it's used at once; a used or expired one says so and asks for the password.
+    // On a computer too it waits for the tap (link checkers open links in browsers); a used or
+    // expired one says so and asks for the password.
     await carol.goto(`${APP}#u=${encodeURIComponent(CAROL)}&signin=nope`);
+    await carol.waitFor(`document.activeElement.id === 'auth-submit' && !${visible('#auth-password')}`, 'sign-in link on a computer');
+    await sleep(500);
+    if (await carol.ev(text('#auth-error'))) throw new Error('used without a tap');
+    await carol.click('#auth-submit');
     await carol.waitFor(`${text('#auth-error')}.startsWith('This sign-in link has expired') && ${visible('#auth-password')}`, 'used sign-in link');
   });
 
@@ -390,7 +395,7 @@ try {
     if (!await alice.ev(`document.getElementById('call').classList.contains('preview')`)) throw new Error('no self preview while ringing');
     await bob.waitFor(ringingFrom(ALICE) + ` && ${text('#incoming-kind')} === 'Incoming video call'`, 'bob rings');
     const a11y = await bob.ev(`({ role: document.getElementById('incoming').getAttribute('role'), live: document.getElementById('announcer').textContent, focus: document.activeElement.id })`);
-    if (a11y.role !== 'alertdialog' || !a11y.live.includes(ALICE) || a11y.focus !== 'accept-video') throw new Error(`incoming a11y: ${JSON.stringify(a11y)}`);
+    if (a11y.role !== 'alertdialog' || !a11y.live.includes(ALICE) || a11y.focus !== 'decline') throw new Error(`incoming a11y: ${JSON.stringify(a11y)}`);
     await bob.shot('incoming-phone');
     videoCallId = await alice.ev('current.id');
     // In the app the phone rings, not the page (which would at the media volume); the caller hears how.
@@ -883,6 +888,10 @@ try {
     await bob.waitFor(inCall + ` && location.hash === ''`, 'bob accepted through the link');
     await alice.waitFor(inCall, 'alice in call');
     await mediaFlows(alice, ['video']);
+    // Anyone in the call's group whom the server doesn't count in the call is named under it.
+    await alice.ev(`sc.users.stranger = {username: 'mallory'}; sc.onuser('stranger', 'add'); true`);
+    await alice.waitFor(`${text('#call-alerts')}.includes('mallory is listening in')`, 'someone unseen named');
+    await alice.ev(`delete sc.users.stranger; renderAlerts(); true`);
     await bob.click('#hangup');
     await alice.waitFor(idle, 'alice idle');
     await alice.ev(`${contactButton(BOB, 'call-voice')}.click(); true`, true);
@@ -897,6 +906,10 @@ try {
     if (await bob.ev('location.hash') !== '') throw new Error('link kept in the address');
     await alice.click('#decline');
     await bob.waitFor(idle, 'bob idle again');
+    // In a browser (no app) they do nothing: any site could open one, with the camera allowed.
+    await alice.ev(`location.hash = '#call=${encodeURIComponent(BOB)}&video=1'; true`);
+    await sleep(1500);
+    if (await alice.ev('!!current')) throw new Error('a browser followed a call link');
   });
 
   await step('names: set from the top bar, seen live by contacts, when ringing and in history', async () => {
@@ -971,6 +984,8 @@ try {
     await alice.page.call('DOM.setFileInputFiles', { files: [file], objectId: result.objectId });
     // The middle square first; dragging its corner up-left by 40 px (a real mouse) makes it smaller.
     await alice.waitFor(`!!document.querySelector('.crop-dialog')?.open && document.querySelector('.crop-box').offsetWidth > 0`, 'crop dialog');
+    // Measured once the dialog has finished opening: mid-animation the corner isn't where it stays.
+    await alice.waitFor(`document.getAnimations().every((a) => a.playState !== 'running')`, 'crop dialog open');
     const scale = await alice.ev(`document.querySelector('.crop-stage img').clientWidth / 300`);
     const [hx, hy] = JSON.parse(await alice.ev(`(() => { const r = document.querySelector('.crop-handle').getBoundingClientRect(); return JSON.stringify([r.x + r.width / 2, r.y + r.height / 2]); })()`));
     const mouse = (type, x, y) => alice.page.call('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 });

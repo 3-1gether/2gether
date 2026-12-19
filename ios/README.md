@@ -1,9 +1,10 @@
 # 2gether for iOS
 
 The Android app's equivalent for iPhone and iPad: a WKWebView shell around the server's web app
-(`/calls/`), plus what a browser tab lacks: incoming calls while the app is closed (PushKit VoIP
+(`/calls/`), over https with a certificate the phone trusts only (no exceptions), plus what a
+browser tab lacks: incoming calls while the app is closed (PushKit VoIP
 pushes, rung with CallKit, also on the lock screen), the server picker, `twogether://` links,
-trust-on-first-use for self-signed certificates, file transfer downloads, the screen kept on and
+file transfer downloads, the screen kept on and
 the proximity sensor in calls, and the language and theme chosen in the web app's settings.
 
 Source only: it was written without Xcode and has never been compiled or run.

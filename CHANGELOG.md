@@ -5,6 +5,36 @@ and on the server (the calls app and back office come from the server, so a serv
 every phone without a new app). The iOS app is source only, not built or released yet; it carries
 the same version.
 
+## 1.9.6 (2026-12-19)
+
+Security, after a review of the server, the calls page and the apps.
+
+- Nobody can listen in on a call they aren't in. A call used to take the accounts group's users
+  with it, so any account that learned a call's id (someone who had been rung for it, or had
+  left it) could join it with their own password, unseen. Calls now have a group of their own
+  that no account can enter: only a call's own pass lets anyone in.
+- Leaving a call takes away your pass, so nobody can come back unseen; deleting an account or
+  resetting its password takes the person out of their calls; a restart ends every call's pass.
+- If anyone were ever in a call without being shown, the call says so: "… is listening in".
+- The apps connect only to servers with a valid certificate: no more "trust this certificate"
+  (on a fake Wi-Fi, one tap there would have handed over the calls), and release builds use
+  https only. A server with a self-signed certificate needs a real one (Let's Encrypt is free).
+- Links can no longer make the app call someone or answer a call (only its own notifications
+  can), nor switch servers to a look-alike address; links don't end a call in progress.
+- Camera and microphone only for your server's pages; the ringing notification names the caller
+  with their username too ("Mom (mom)"), as anyone can choose any name.
+- The server's relay (for calls through strict networks) no longer gives its password to
+  anyone who asks, and relays only to the server itself, not to your home network.
+- A participant can no longer replace or cut off someone else's video or sound.
+- Password guessing is limited: after five wrong passwords, a wait (doubling up to 15 minutes).
+- The server can't be run out of memory with made-up call names or huge messages; it serves
+  none of Galène's own pages, WHIP, admin API or recording, which 2gether doesn't use.
+- Smaller: messages without a sender are ignored; a sign-in link waits for a tap in a browser
+  (link checkers would use it up); on a computer an incoming call focuses Decline, not Accept;
+  calling someone busy again and again is logged once a minute; the back office suggests
+  four-word passwords; other sites can't embed or steer the pages, or use an admin's cached
+  password; new usernames can't hide invisible characters; files are readable by the server only.
+
 ## 1.9.5 (2026-12-19)
 
 - The server has a name, set in the back office and required there (it asks until it has

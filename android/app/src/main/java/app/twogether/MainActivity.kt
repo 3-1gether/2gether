@@ -9,6 +9,7 @@ import android.app.NotificationManager
 import android.app.PictureInPictureParams
 import android.app.UiModeManager
 import android.content.ContentValues
+import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
@@ -26,6 +27,7 @@ import android.os.PowerManager
 import android.os.SystemClock
 import android.provider.MediaStore
 import android.provider.Settings
+import android.security.NetworkSecurityPolicy
 import android.util.Base64
 import android.util.Rational
 import android.view.KeyEvent
@@ -62,13 +64,14 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import java.io.File
+import java.security.SecureRandom
 import kotlin.math.roundToInt
 import org.json.JSONArray
 
 /**
  * A thin shell around the server's web UI: it adds what a browser tab lacks on a phone
  * (runtime permissions, staying alive in the background, picture-in-picture, file
- * transfer, self-signed certificates) and leaves everything else to the web page.
+ * transfer) and leaves everything else to the web page.
  */
 class MainActivity : ComponentActivity() {
     private lateinit var web: WebView
@@ -161,6 +164,7 @@ class MainActivity : ComponentActivity() {
         findViewById<Button>(R.id.retry).setOnClickListener {
             load(failedUrl ?: (prefs.getString(KEY_SERVER, "") + CALLS))
         }
+        findViewById<View>(R.id.change_server).setOnClickListener { showSetup(null) }
         configureWebView()
         findViewById<Button>(R.id.connect).setOnClickListener { connectFromForm() }
         findViewById<View>(R.id.setup_guide).setOnClickListener {
@@ -241,27 +245,37 @@ class MainActivity : ComponentActivity() {
         super.onDestroy()
     }
 
-    /** A twogether:// link, or a call accepted from the notification (an https link); true if it was one. */
+    /** A twogether:// link, or a call accepted from the notification (an https link); false if there
+     *  was none or it was refused (onCreate then starts as usual). */
     private fun open(intent: Intent?): Boolean {
         intent?.getStringExtra(Ringer.EXTRA_ID)?.let { Ringer.stop(this, it) } // accepted from the notification
         intent?.getStringExtra(Missed.EXTRA_ID)?.let { Missed.cancel(this, it) } // called back or opened from it
         val data = intent?.data ?: return false
         val uri = when (data.scheme) {
-            "twogether" -> data.buildUpon().scheme("https").build()
-            "http", "https" -> data
+            // Any web page can open these: never during a call (a new page ends it), and never to call or answer.
+            "twogether" -> {
+                if (inCall) return true
+                data.buildUpon().scheme("https").encodedFragment(linkFragment(data.encodedFragment)).build()
+            }
+            // Only the app's own (notifications): this activity is exported, so any app could send one.
+            "http", "https" -> if (intent.getStringExtra(EXTRA_SECRET) == intentSecret(this)) data else return false
             else -> return false
         }
+        if (uri.userInfo != null) return false // "family.example:443@evil.example" is evil.example
         val server = "${uri.scheme}://${uri.encodedAuthority}/"
         if (sameOrigin(server, prefs.getString(KEY_SERVER, null))) {
             load(uri.toString())
             return true
         }
         // Any web page can open a twogether:// link: only the user may point the app at another server.
+        val name = serverName(server) ?: return false
         AlertDialog.Builder(this)
-            .setTitle(getString(R.string.switch_server_title, uri.encodedAuthority))
+            .setTitle(getString(R.string.switch_server_title, name))
             .setMessage(R.string.switch_server)
             .setPositiveButton(R.string.connect) { _, _ ->
                 prefs.edit().putString(KEY_SERVER, server).apply()
+                findViewById<EditText>(R.id.server).setText(server) // the picker shows the server in use
+                fromPicker = true // as from the form: a failure shows it, success starts a fresh history
                 load(uri.toString())
             }
             .setNegativeButton(android.R.string.cancel) { _, _ ->
@@ -302,14 +316,19 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun load(url: String) {
+        // Release builds are https only (network_security_config.xml): say so, not the WebView's error code.
+        if (URLUtil.isHttpUrl(url) && !NetworkSecurityPolicy.getInstance().isCleartextTrafficPermitted) {
+            return loadFailed(url, getString(R.string.https_only), unusable = true)
+        }
         setup.visibility = View.GONE
         offline.visibility = View.GONE
         web.visibility = View.VISIBLE
         web.loadUrl(url)
     }
 
-    /** The page at [url] couldn't be loaded: the picker while connecting from it, else a retry screen. */
-    private fun loadFailed(url: String?, message: String) {
+    /** The page at [url] couldn't be loaded: the picker while connecting from it, else a retry screen;
+     *  for an [unusable] server (an invalid certificate, plain http), whose retry can't help, the picker too. */
+    private fun loadFailed(url: String?, message: String, unusable: Boolean = false) {
         if (fromPicker) {
             fromPicker = false
             showSetup(message)
@@ -320,6 +339,7 @@ class MainActivity : ComponentActivity() {
         web.visibility = View.GONE
         offline.visibility = View.VISIBLE
         findViewById<TextView>(R.id.offline_text).text = message
+        findViewById<View>(R.id.change_server).visibility = if (unusable) View.VISIBLE else View.GONE
     }
 
     private fun showSetup(error: String?) {
@@ -561,8 +581,11 @@ class MainActivity : ComponentActivity() {
                 }
             }
 
-            override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) =
-                trustOnFirstUse(handler, error)
+            // Never an exception for an invalid certificate: one tap on a fake Wi-Fi would hand it the calls.
+            override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
+                handler.cancel()
+                loadFailed(error.url, getString(R.string.certificate_rejected), unusable = true)
+            }
         }
 
         web.webChromeClient = object : WebChromeClient() {
@@ -570,6 +593,8 @@ class MainActivity : ComponentActivity() {
             override fun getDefaultVideoPoster(): Bitmap = Bitmap.createBitmap(1, 1, Bitmap.Config.ARGB_8888)
 
             override fun onPermissionRequest(request: PermissionRequest) {
+                // Only the server's pages, not a frame of another site in them.
+                if (!sameOrigin(request.origin.toString(), prefs.getString(KEY_SERVER, null))) return request.deny()
                 runOnUiThread { askFor(request) }
             }
 
@@ -634,44 +659,18 @@ class MainActivity : ComponentActivity() {
     private fun has(permission: String) =
         ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
 
-    /**
-     * Servers run at home often have a self-signed certificate. The user may trust one after
-     * seeing its fingerprint; it is then pinned for that host, and a different certificate
-     * later is reported instead of silently accepted.
-     */
-    private fun trustOnFirstUse(handler: SslErrorHandler, error: SslError) {
-        val host = Uri.parse(error.url).authority ?: ""
-        val der = error.certificate.x509Certificate?.encoded
-        if (der == null) {
-            handler.cancel()
-            return
-        }
-        val fingerprint = fingerprint(der)
-        val pinned = prefs.getString("$KEY_PIN$host", null)
-        if (pinned == fingerprint) {
-            handler.proceed()
-            return
-        }
-        val message = if (pinned == null) R.string.untrusted_certificate else R.string.changed_certificate
-        AlertDialog.Builder(this)
-            .setTitle(host)
-            .setMessage(getString(message, fingerprint))
-            .setPositiveButton(R.string.trust) { _, _ ->
-                prefs.edit().putString("$KEY_PIN$host", fingerprint).apply()
-                handler.proceed()
-            }
-            .setNegativeButton(android.R.string.cancel) { _, _ ->
-                handler.cancel()
-                loadFailed(error.url, getString(R.string.certificate_rejected))
-            }
-            .setCancelable(false)
-            .show()
+    /** The page shown is the configured server's (and so is [server], if given): only its pages may
+     *  use the JavaScript bridges. */
+    private fun fromServer(server: String? = null): Boolean {
+        val home = prefs.getString(KEY_SERVER, null)
+        return sameOrigin(pageUrl, home) && (server == null || sameOrigin(server, home))
     }
 
     /** Receives files the page reads out of blob: URLs and saves them to Downloads. */
     private inner class BlobSaver {
         @JavascriptInterface
         fun save(base64: String, name: String, mimeType: String) {
+            if (!fromServer()) return
             val values = ContentValues().apply {
                 put(MediaStore.Downloads.DISPLAY_NAME, name)
                 put(MediaStore.Downloads.MIME_TYPE, mimeType.ifEmpty { "application/octet-stream" })
@@ -810,11 +809,6 @@ class MainActivity : ComponentActivity() {
             }
             getSystemService(UiModeManager::class.java).setApplicationNightMode(mode)
         }
-
-        private fun fromServer(server: String? = null): Boolean {
-            val home = prefs.getString(KEY_SERVER, null)
-            return sameOrigin(pageUrl, home) && (server == null || sameOrigin(server, home))
-        }
     }
 
     /** Once per start of the app: without it (Android 14+, not granted to apps from outside the
@@ -840,11 +834,13 @@ class MainActivity : ComponentActivity() {
 
     companion object {
         const val PREFS = "twogether"
-        const val KEY_PIN = "pin:"
         /** Of the coordinates in one drawn batch: the page sends at most 800. */
         private const val MAX_POINTS = 800
         /** "Stop sharing" on the call's notification. */
         const val ACTION_STOP_SHARING = "app.twogether.STOP_SHARING"
+        /** On the app's own intents that open a page ([intentSecret]). */
+        const val EXTRA_SECRET = "secret"
+        private const val KEY_SECRET = "intent-secret"
         private const val KEY_SERVER = "server"
         private const val CALLS = "calls/"
         /** For whoever has the app but no server yet. */
@@ -863,6 +859,17 @@ class MainActivity : ComponentActivity() {
 
         /** In a call: someone else calling is the calls page's call waiting, not a ringing notification. */
         @Volatile var callActive = false
+
+        /** Random, made once per install: the notifications' intents carry it, as other apps can't
+         *  read a PendingIntent's extras, so only they may open a call (#accept=, #call=). */
+        @Synchronized
+        fun intentSecret(context: Context): String {
+            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            prefs.getString(KEY_SECRET, null)?.let { return it }
+            val secret = ByteArray(32).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
+            prefs.edit().putString(KEY_SECRET, secret).apply()
+            return secret
+        }
 
         /** Page-side half of [BlobSaver]: reads the blob and hands it over as base64. */
         private fun blobScript(url: String, name: String, mimeType: String): String {

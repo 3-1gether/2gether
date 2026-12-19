@@ -18,8 +18,10 @@ tab lacks on a phone:
   notification), keeps the screen on, and turns it off at your ear during voice calls;
 - picture-in-picture when you leave the app during a call;
 - downloads save to Downloads; file pickers work;
-- self-signed certificates (a server's default without a certificate of its own): shows the SHA-256 fingerprint, and once you
-  trust it, pins it for that host and warns if it ever changes;
+- only https, with a certificate the phone trusts: an invalid one (self-signed, expired, for
+  another name) is refused, with no way to trust it anyway, since on a fake Wi-Fi that one tap
+  would hand over the calls ("Change server" then offers the picker); debug builds also allow
+  plain http, for a local test server;
 - opens `twogether://host:port/…` links (as `https://host:port/…`), asking first when the link
   names a server other than the saved one; https links stay in the browser;
 - shows the caller's name and picture on the incoming-call screen and notification;
@@ -62,8 +64,8 @@ which put incoming calls over the lock screen.
   sharing a single app.
 - **Play Protect** may warn when a build is installed from outside Google Play (as from Android
   Studio): the app can capture the screen and draw over other apps (once allowed).
-- **Plain http** servers load, but WebView only grants the camera and microphone to https
-  pages, so use https (a self-signed certificate is fine).
+- **Plain http** servers load only in debug builds (Android Studio), and WebView grants the
+  camera and microphone only to https pages anyway; release and Play builds are https only.
 
 ## Google Play
 

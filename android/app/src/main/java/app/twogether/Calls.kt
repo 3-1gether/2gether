@@ -1,6 +1,5 @@
 package app.twogether
 
-import android.annotation.SuppressLint
 import android.view.KeyEvent
 import org.json.JSONObject
 import java.io.IOException
@@ -8,16 +7,6 @@ import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
 import java.net.URLEncoder
-import java.security.GeneralSecurityException
-import java.security.KeyStore
-import java.security.MessageDigest
-import java.security.cert.CertificateException
-import java.security.cert.X509Certificate
-import javax.net.ssl.HostnameVerifier
-import javax.net.ssl.HttpsURLConnection
-import javax.net.ssl.SSLContext
-import javax.net.ssl.TrustManagerFactory
-import javax.net.ssl.X509TrustManager
 
 // The one-to-one calls protocol (docs/calls-api.md) without Android types, so unit tests run it.
 
@@ -34,8 +23,8 @@ data class Incoming(
     val avatar: Long = 0,
     val loud: Boolean = false,
 ) : CallPush {
-    /** What to call the caller. */
-    val shown: String get() = name.ifEmpty { from }
+    /** What to call the caller: "Mom (mom)"; the username stays visible, as anyone can pick any name. */
+    val shown: String get() = if (name.isEmpty()) from else "$name ($from)"
 }
 /** Stop ringing for [id]; [missed] is the call, when the user missed it (not declined or answered elsewhere). */
 data class Cancelled(val id: String, val missed: Incoming? = null) : CallPush
@@ -108,10 +97,27 @@ fun acceptUrl(server: String, id: String) = "${server.trimEnd('/')}/calls/#accep
 fun callUrl(server: String, user: String, video: Boolean) =
     "${server.trimEnd('/')}/calls/#call=${URLEncoder.encode(user, "UTF-8").replace("+", "%20")}&video=${if (video) 1 else 0}"
 
+/** A twogether:// link's fragment, kept only for an invite (#u=…&code=…): any web page can open
+ *  these links, and #call=, #accept= or #decline= would make the page call or answer at once. */
+fun linkFragment(fragment: String?): String? = fragment?.takeIf { it.startsWith("u=") }
+
+/**
+ * How the switch-server question names [server] ("host" or "host:port"); null for an address it
+ * mustn't offer: user info ("family.example:443@evil.example" is evil.example) or anything
+ * java.net.URI won't read as a plain host, which Chromium might read differently ("a\b.example").
+ * shortcut: also refuses hosts with "_" or non-ASCII letters; loosen it if real servers have them.
+ */
+fun serverName(server: String): String? {
+    val uri = runCatching { URI(server) }.getOrNull() ?: return null
+    if (uri.rawUserInfo != null) return null
+    val host = uri.host ?: return null
+    return if (uri.port == -1) host else "$host:${uri.port}"
+}
+
 fun apiUrl(server: String, path: String) = "${server.trimEnd('/')}/calls-api/v1/$path"
 
-/** The calls API as the signed-in user; [pin] is the certificate fingerprint the user trusted for the server. */
-class CallsAccount(val server: String, val session: String, val pin: String?) {
+/** The calls API as the signed-in user, over a connection the system trusts (no exceptions). */
+class CallsAccount(val server: String, val session: String) {
     /** [version] is this app's, as the back office shows it: "1.1 (2)". */
     fun addPushToken(token: String, version: String, device: String) =
         send("POST", apiUrl(server, "push"), """{"token":${json(token)},"platform":"android","version":${json(version)},"device":${json(device)}}""")
@@ -128,7 +134,7 @@ class CallsAccount(val server: String, val session: String, val pin: String?) {
      * a failure if it couldn't be asked.
      */
     fun firebase(): Result<String?> = runCatching {
-        val conn = connect(apiUrl(server, "config"), pin)
+        val conn = URL(apiUrl(server, "config")).openConnection() as HttpURLConnection
         try {
             conn.connectTimeout = TIMEOUT_MS
             conn.readTimeout = TIMEOUT_MS
@@ -145,7 +151,6 @@ class CallsAccount(val server: String, val session: String, val pin: String?) {
         val conn = runCatching { URL(apiUrl(server, "avatars/$name?v=$version")).openConnection() as HttpURLConnection }
             .getOrNull() ?: return null
         return try {
-            if (pin != null && conn is HttpsURLConnection) trustPinned(conn, pin)
             // Short: the phone doesn't ring until this returns.
             conn.connectTimeout = PICTURE_MS
             conn.readTimeout = PICTURE_MS
@@ -153,8 +158,6 @@ class CallsAccount(val server: String, val session: String, val pin: String?) {
             if (conn.responseCode != 200 || conn.contentLengthLong !in 1..MAX_PICTURE) return null
             conn.inputStream.use { it.readBytes() }
         } catch (e: IOException) {
-            null
-        } catch (e: GeneralSecurityException) {
             null
         } finally {
             conn.disconnect()
@@ -165,7 +168,6 @@ class CallsAccount(val server: String, val session: String, val pin: String?) {
     fun send(method: String, url: String, body: String? = null): Int {
         val conn = runCatching { URL(url).openConnection() as HttpURLConnection }.getOrNull() ?: return 0
         return try {
-            if (pin != null && conn is HttpsURLConnection) trustPinned(conn, pin)
             conn.connectTimeout = TIMEOUT_MS
             conn.readTimeout = TIMEOUT_MS
             conn.requestMethod = method
@@ -181,8 +183,6 @@ class CallsAccount(val server: String, val session: String, val pin: String?) {
             conn.responseCode
         } catch (e: IOException) {
             0
-        } catch (e: GeneralSecurityException) {
-            0
         } finally {
             conn.disconnect()
         }
@@ -196,48 +196,4 @@ class CallsAccount(val server: String, val session: String, val pin: String?) {
 
         fun json(s: String) = "\"" + s.replace("\\", "\\\\").replace("\"", "\\\"") + "\""
     }
-}
-
-/** The same fingerprint format the WebView's certificate prompt shows and pins. */
-fun fingerprint(der: ByteArray): String =
-    MessageDigest.getInstance("SHA-256").digest(der).joinToString(":") { "%02X".format(it) }
-
-/** A connection to [url] that also trusts the certificate the user pinned for the server. */
-fun connect(url: String, pin: String?): HttpURLConnection {
-    val conn = URL(url).openConnection() as HttpURLConnection
-    if (pin != null && conn is HttpsURLConnection) trustPinned(conn, pin)
-    return conn
-}
-
-private fun trustPinned(conn: HttpsURLConnection, pin: String) {
-    val tls = SSLContext.getInstance("TLS")
-    tls.init(null, arrayOf(PinnedTrust(pin)), null)
-    conn.sslSocketFactory = tls.socketFactory
-    val usual = conn.hostnameVerifier
-    // A pinned self-signed certificate rarely names the host; the pin identifies the server instead.
-    conn.hostnameVerifier = HostnameVerifier { host, session ->
-        usual.verify(host, session) ||
-            runCatching { fingerprint(session.peerCertificates[0].encoded) == pin }.getOrDefault(false)
-    }
-}
-
-/** The system's trust, plus the one certificate the user trusted for this server in the WebView. */
-@SuppressLint("CustomX509TrustManager") // delegates to the system; only adds the user's pin, as the WebView does
-class PinnedTrust(private val pin: String) : X509TrustManager {
-    private val system = TrustManagerFactory.getInstance(TrustManagerFactory.getDefaultAlgorithm())
-        .apply { init(null as KeyStore?) }
-        .trustManagers.filterIsInstance<X509TrustManager>().first()
-
-    override fun checkServerTrusted(chain: Array<X509Certificate>, authType: String) {
-        try {
-            system.checkServerTrusted(chain, authType)
-        } catch (e: CertificateException) {
-            if (chain.isEmpty() || fingerprint(chain[0].encoded) != pin) throw e
-        }
-    }
-
-    override fun checkClientTrusted(chain: Array<X509Certificate>, authType: String) =
-        system.checkClientTrusted(chain, authType)
-
-    override fun getAcceptedIssuers(): Array<X509Certificate> = system.acceptedIssuers
 }

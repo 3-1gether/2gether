@@ -127,5 +127,19 @@
             android:textAllCaps="false"
             android:textColor="@android:color/white"
             android:textSize="16sp" />
+
+        <!-- Only when trying again can't help (an invalid certificate, plain http): the picker. -->
+        <TextView
+            android:id="@+id/change_server"
+            android:layout_width="match_parent"
+            android:layout_height="wrap_content"
+            android:layout_marginTop="8dp"
+            android:background="?android:attr/selectableItemBackground"
+            android:gravity="center"
+            android:minHeight="48dp"
+            android:text="@string/change_server"
+            android:textColor="@color/accent"
+            android:textSize="15sp"
+            android:visibility="gone" />
     </LinearLayout>
 </FrameLayout>

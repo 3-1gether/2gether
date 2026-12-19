@@ -2,13 +2,9 @@ package app.twogether
 
 import java.net.InetAddress
 import java.net.ServerSocket
-import java.security.cert.CertificateException
-import java.security.cert.CertificateFactory
-import java.security.cert.X509Certificate
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertNull
-import org.junit.Assert.assertThrows
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import kotlin.concurrent.thread
@@ -111,6 +107,31 @@ class CallsTest {
     }
 
     @Test
+    fun keepsOnlyInviteFragments() {
+        assertEquals("u=mom&code=abc", linkFragment("u=mom&code=abc"))
+        assertEquals("u=mom&signin=abc", linkFragment("u=mom&signin=abc"))
+        assertNull(linkFragment("call=mom&video=1"))
+        assertNull(linkFragment("accept=id1"))
+        assertNull(linkFragment("decline=id1"))
+        assertNull(linkFragment("settings"))
+        assertNull(linkFragment(""))
+        assertNull(linkFragment(null))
+    }
+
+    @Test
+    fun namesTheServerToSwitchTo() {
+        assertEquals("family.example", serverName("https://family.example/"))
+        assertEquals("family.example:8443", serverName("https://family.example:8443/"))
+        assertEquals("[::1]:8443", serverName("https://[::1]:8443/"))
+        // Reads as family.example, is evil.example.
+        assertNull(serverName("https://family.example:443@evil.example/"))
+        assertNull(serverName("https://family.example@evil.example/"))
+        // Chromium reads a backslash as a slash: evil.example.
+        assertNull(serverName("https://evil.example\\.family.example/"))
+        assertNull(serverName("https:///"))
+    }
+
+    @Test
     fun sendsApiRequests() {
         val seen = mutableListOf<String>()
         val server = ServerSocket(0, 0, InetAddress.getLoopbackAddress())
@@ -131,7 +152,7 @@ class CallsTest {
             }
         }
         server.use {
-            val account = CallsAccount("http://127.0.0.1:${server.localPort}/", "s3cret", null)
+            val account = CallsAccount("http://127.0.0.1:${server.localPort}/", "s3cret")
             assertEquals(204, account.decline("id1"))
             assertEquals(204, account.addPushToken("tok:en\"1", "1.1 (2)", "a1b2"))
             assertEquals(204, account.removePushToken("tok:en/1"))
@@ -145,30 +166,6 @@ class CallsTest {
             ),
             seen,
         )
-        assertEquals(0, CallsAccount("http://127.0.0.1:1", "s", null).decline("id1"))
-    }
-
-    @Test
-    fun trustsOnlyThePinnedSelfSignedCertificate() {
-        val cert = CertificateFactory.getInstance("X.509").generateCertificate(SELF_SIGNED.byteInputStream()) as X509Certificate
-        val chain = arrayOf(cert)
-        PinnedTrust(fingerprint(cert.encoded)).checkServerTrusted(chain, "ECDHE_ECDSA")
-        assertThrows(CertificateException::class.java) {
-            PinnedTrust("00:11").checkServerTrusted(chain, "ECDHE_ECDSA")
-        }
-    }
-
-    private companion object {
-        const val SELF_SIGNED = """-----BEGIN CERTIFICATE-----
-MIIBYTCCAQagAwIBAgIUQVYRXiJdDO2udzuaSJhBQ2AXLJQwCgYIKoZIzj0EAwIw
-FTETMBEGA1UEAwwKdmNoYXQtdGVzdDAgFw0yNjEyMTIyMTE3MDVaGA8yMTI2MTEx
-ODIxMTcwNVowFTETMBEGA1UEAwwKdmNoYXQtdGVzdDBZMBMGByqGSM49AgEGCCqG
-SM49AwEHA0IABEsqk8FEABzoEYhPlsCJwn6ahwZ3EDziNpbcof78eOzCadQnWjvT
-AGqwCJRgOwBPJTdDHFJoxy+26sNWbJ01U+2jMjAwMB0GA1UdDgQWBBTpKU6c2ZuR
-cdT2KNIIoQQQ3+i1lTAPBgNVHRMBAf8EBTADAQH/MAoGCCqGSM49BAMCA0kAMEYC
-IQDRfqjv9X+zGke93MBVO1fmaxsV2tKV7iLb+wAtzCfbLAIhAJiaxDW37S1JGt7O
-2g+gs9OStGbOnjsdxai64Sa6di0t
------END CERTIFICATE-----
-"""
+        assertEquals(0, CallsAccount("http://127.0.0.1:1", "s").decline("id1"))
     }
 }

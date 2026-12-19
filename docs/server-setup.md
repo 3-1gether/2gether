@@ -20,8 +20,9 @@ This guide sets one up.
 - **A machine that stays on**, with Linux: a small cloud server, or a computer or Raspberry Pi at
   home (a Raspberry Pi 4 runs one for a family).
 - **A name for it** (DNS), such as `calls.example.com`, so that it gets a trusted HTTPS
-  certificate. At home, where the address can change, a dynamic DNS service gives you a name
-  that follows it.
+  certificate: the apps connect only to a server whose certificate the phone trusts (from
+  Let's Encrypt, for example), never to a self-signed one. At home, where the address can
+  change, a dynamic DNS service gives you a name that follows it.
 - **Open ports** (in the machine's firewall, and at home also forwarded by the router to the
   machine):
 
@@ -89,8 +90,8 @@ HTTPS, one of:
 
 - **The server itself**, on port 8443 (as in `deploy/twogether.service`): it uses
   `data/cert.pem` and `data/key.pem` (for example from [certbot](https://certbot.eff.org/)), and
-  reloads them when they change. Without them it makes a self-signed certificate, which browsers
-  warn about and the app asks you to trust by its fingerprint.
+  reloads them when they change. Without them it makes a self-signed certificate, for trying it
+  out in a browser (which warns about it): the apps refuse it.
 - **nginx or Caddy in front**, with your other websites: start the server with
   `-insecure -http 127.0.0.1:8444`, proxy your name to it (WebSockets included), and set
   `"proxyURL": "https://calls.example.com/"` in `data/config.json`. With nginx:

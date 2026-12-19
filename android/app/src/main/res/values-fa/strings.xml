@@ -8,11 +8,10 @@
     <string name="bad_address">این شبیه نشانی سرور نیست.</string>
     <string name="not_twogether">این نشانی سرور 2gether نیست.</string>
     <string name="cannot_reach">دسترسی به سرور ممکن نشد: %1$s</string>
-    <string name="untrusted_certificate">گواهی این سرور را مرجع معتبری امضا نکرده است (سرورهایی که در خانه اجرا می‌شوند اغلب گواهی خودامضا دارند).\n\nفقط اگر این اثر انگشت با data/cert.pem سرور یکی است به آن اعتماد کنید:\n\n%1$s</string>
-    <string name="changed_certificate">گواهی این سرور از آخرین باری که به آن اعتماد کردید تغییر کرده است. ممکن است کسی اتصال را شنود کند.\n\nاثر انگشت جدید:\n\n%1$s</string>
-    <string name="trust">اعتماد</string>
-    <string name="certificate_rejected">گواهی مورد اعتماد نیست.</string>
+    <string name="certificate_rejected">گواهی این سرور معتبر نیست، برای همین 2gether به آن وصل نمی‌شود.</string>
+    <string name="https_only">2gether فقط از راه https به سرورها وصل می‌شود.</string>
     <string name="try_again">تلاش دوباره</string>
+    <string name="change_server">تغییر سرور</string>
     <string name="downloading">در حال دریافت %1$s</string>
     <string name="saved">%1$s در «Downloads» ذخیره شد</string>
     <string name="save_failed">ذخیرهٔ %1$s ممکن نشد</string>

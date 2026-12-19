@@ -1,6 +1,4 @@
-import CryptoKit
 import Foundation
-import Security
 
 // The calls protocol (docs/calls-api.md) without UIKit, so unit tests run it; Calls.kt on Android.
 
@@ -79,19 +77,10 @@ func callUrl(_ server: String, _ user: String, _ video: Bool) -> String {
 
 func apiUrl(_ server: String, _ path: String) -> String { "\(trimSlashes(server))/calls-api/v1/\(path)" }
 
-/// Where the fingerprint of the certificate the user trusted for a server is kept.
-func pinKey(host: String, port: Int) -> String { "pin:\(host.lowercased()):\(port)" }
-
-func pinKey(server: String) -> String? {
-    guard let c = URLComponents(string: server), let host = c.host else { return nil }
-    return pinKey(host: host, port: c.port ?? (c.scheme?.lowercased() == "http" ? 80 : 443))
-}
-
-/// The calls API as the signed-in user; `pin` is the certificate fingerprint the user trusted for the server.
+/// The calls API as the signed-in user, over a connection the system trusts (no exceptions).
 struct CallsAccount {
     let server: String
     let session: String
-    let pin: String?
 
     /// `version` is this app's, as the back office shows it: "1.1 (2)".
     func addPushToken(_ token: String, platform: String, version: String) async -> Int {
@@ -118,37 +107,9 @@ struct CallsAccount {
             if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
             request.httpBody = body ?? Data() // always a Content-Length: some proxies refuse a POST without one
         }
-        let urlSession = URLSession(configuration: .ephemeral, delegate: PinnedTrust(pin: pin), delegateQueue: nil)
+        let urlSession = URLSession(configuration: .ephemeral)
         defer { urlSession.finishTasksAndInvalidate() }
         guard let response = try? await urlSession.data(for: request).1 else { return 0 }
         return (response as? HTTPURLResponse)?.statusCode ?? 0
     }
-}
-
-/// The system's trust, plus the one certificate the user trusted for this server in the app.
-final class PinnedTrust: NSObject, URLSessionDelegate {
-    private let pin: String?
-
-    init(pin: String?) { self.pin = pin }
-
-    func urlSession(_ session: URLSession, didReceive challenge: URLAuthenticationChallenge,
-                    completionHandler: @escaping (URLSession.AuthChallengeDisposition, URLCredential?) -> Void) {
-        // A pinned self-signed certificate rarely names the host; the pin identifies the server instead.
-        if let trust = challenge.protectionSpace.serverTrust, let pin, leafFingerprint(trust) == pin {
-            completionHandler(.useCredential, URLCredential(trust: trust))
-        } else {
-            completionHandler(.performDefaultHandling, nil)
-        }
-    }
-}
-
-/// The fingerprint the certificate prompt shows and pins, in the Android app's format.
-func fingerprint(_ der: Data) -> String {
-    SHA256.hash(data: der).map { String(format: "%02X", $0) }.joined(separator: ":")
-}
-
-/// The fingerprint of the server's own certificate.
-func leafFingerprint(_ trust: SecTrust) -> String? {
-    guard let leaf = (SecTrustCopyCertificateChain(trust) as? [SecCertificate])?.first else { return nil }
-    return fingerprint(SecCertificateCopyData(leaf) as Data)
 }

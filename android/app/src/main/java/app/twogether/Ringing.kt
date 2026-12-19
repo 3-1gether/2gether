@@ -36,7 +36,6 @@ import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
 import org.json.JSONObject
 import java.io.File
-import java.net.URI
 import java.security.MessageDigest
 import kotlin.concurrent.thread
 
@@ -81,8 +80,7 @@ object Push {
         val prefs = prefs(context)
         val server = prefs.getString(KEY_SERVER, null) ?: return null
         val session = prefs.getString(KEY_SESSION, null) ?: return null
-        val host = runCatching { URI(server).authority }.getOrNull()
-        return CallsAccount(server, session, prefs.getString("${MainActivity.KEY_PIN}$host", null))
+        return CallsAccount(server, session)
     }
 
     /** [ready] runs (on a background thread) once Firebase is set up, if it can be. */
@@ -401,6 +399,7 @@ object Ringer {
         Intent(context, MainActivity::class.java)
             .setData(Uri.parse(acceptUrl(server, id)))
             .putExtra(EXTRA_ID, id)
+            .putExtra(MainActivity.EXTRA_SECRET, MainActivity.intentSecret(context))
             .addFlags(Intent.FLAG_ACTIVITY_NEW_TASK)
 
     fun declineIntent(context: Context, id: String) =
@@ -424,13 +423,13 @@ object Missed {
         val code = call.id.hashCode()
         val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
         val app = Intent(context, MainActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK).putExtra(EXTRA_ID, call.id)
+            .putExtra(MainActivity.EXTRA_SECRET, MainActivity.intentSecret(context))
         val open = PendingIntent.getActivity(context, code, app, flags)
         val back = PendingIntent.getActivity(context, code, Intent(app).setData(Uri.parse(callUrl(server, call.from, call.video))), flags)
         val notification = NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_call)
             .setContentTitle(context.getString(if (call.video) R.string.missed_video else R.string.missed_voice))
-            // The username stays visible: anyone can pick any name.
-            .setContentText(if (call.name.isEmpty()) call.from else "${call.name} (${call.from})")
+            .setContentText(call.shown)
             .apply { picture?.let(Avatars::decode)?.let(::setLargeIcon) }
             .setCategory(NotificationCompat.CATEGORY_MISSED_CALL)
             .setContentIntent(open)
