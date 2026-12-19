@@ -5,7 +5,7 @@ and on the server (the calls app and back office come from the server, so a serv
 every phone without a new app). The iOS app is source only, not built or released yet; it carries
 the same version.
 
-## Unreleased
+## 1.9.5 (2026-12-19)
 
 - The small window (picture-in-picture) takes the video's shape: upright when the other phone is
   held upright, and the shape of a shared screen while one is shown. It follows when they turn
