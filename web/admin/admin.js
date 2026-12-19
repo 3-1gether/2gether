@@ -389,19 +389,40 @@ function confirmAction(text, action) {
     });
 }
 
-/** An invite, a password reset (an invite for an account with a password) or, with `signin`, a sign-in link. */
-function showLink(a, invite, signin = false) {
-    let url = `${location.origin}/invite/${encodeURIComponent(a.username)}?${signin ? 'signin' : 'code'}=${encodeURIComponent(invite.code)}`;
-    let date = new Date(invite.expires).toLocaleString(LOCALE,
-        signin ? {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'} : {day: 'numeric', month: 'short'});
-    $('link-title').textContent = signin ? t('Sign-in link') : a.password ? t('Password reset link') : t('Invite link');
-    $('link-text').textContent = signin ?
-        t('Send this link to {name}. It signs them in without their password, once, until {date}.', {name: shown(a), date}) :
-        t('Send this link to {name}. It works once, until {date}.', {name: shown(a), date});
+/** The links to send, and what each does for the person who opens it. */
+const OPENS = 'On an Android phone with 2gether, it opens the app; anywhere else, the 2gether page in the browser.';
+const IGNORED = 'A phone already signed in to 2gether ignores it.';
+const LINKS = {
+    // A new account: it chooses its password.
+    invite: {title: 'Invite link', points: [OPENS, 'They choose their own password, and they’re signed in.',
+        'The contacts and settings you set here are already there.',
+        'After that, the link no longer works: on another phone they sign in with their password.', IGNORED]},
+    // An account with a password: no code, so it never runs out and changes nothing.
+    plain: {title: 'Invite link', points: [OPENS, 'Their username is filled in: they type their password and they’re signed in.',
+        'It works any number of times and doesn’t expire.', IGNORED]},
+    signin: {title: 'Sign-in link', points: [OPENS,
+        'It signs them in without their password (in a phone’s browser, after a tap on Sign in).',
+        'Their password stays the same, and their other phones stay signed in.', IGNORED]},
+    reset: {title: 'Password reset link', points: [OPENS, 'They choose a new password, and they’re signed in.',
+        'Until then they can’t sign in: their old password no longer works, and their phones are signed out.', IGNORED]},
+};
+
+/** Shows the link of `kind` (LINKS) for account `a`; `invite` is its code and expiry, none for a plain invite. */
+function showLink(a, kind, invite) {
+    let url = `${location.origin}/invite/${encodeURIComponent(a.username)}`;
+    if(invite)
+        url += `?${kind === 'signin' ? 'signin' : 'code'}=${encodeURIComponent(invite.code)}`;
+    let date = invite && new Date(invite.expires).toLocaleString(LOCALE,
+        kind === 'signin' ? {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'} : {day: 'numeric', month: 'short'});
+    $('link-title').textContent = t(LINKS[kind].title);
+    $('link-text').textContent = invite ?
+        t('Send this link to {name}. It works once, until {date}.', {name: shown(a), date}) :
+        t('Send this link to {name}, with the password you gave them. Nothing changes on their account.', {name: shown(a)});
+    $('link-points').replaceChildren(...LINKS[kind].points.map(p => el('li', '', t(p))));
     $('link-url').value = url;
     $('link-copy').onclick = () => navigator.clipboard.writeText(url).then(() => toast(t('Copied')), () => $('link-url').select());
     $('link-share').hidden = !navigator.share;
-    let text = signin ? t('Your sign-in link for 2gether') : t('Join me on 2gether');
+    let text = kind === 'signin' ? t('Your sign-in link for 2gether') : t('Join me on 2gether');
     $('link-share').onclick = () => navigator.share({title: '2gether', text, url}).catch(() => {});
     $('link-dialog').showModal();
     $('link-url').select();
@@ -420,7 +441,7 @@ $('add-form').onsubmit = async e => {
         let invite = await api('POST', 'admin/accounts', {username, name});
         $('add-dialog').close();
         await refresh();
-        showLink({username, name, password: false}, invite);
+        showLink({username, name, password: false}, 'invite', invite);
     } catch(err) {
         $('add-error').textContent = err.message;
     }
@@ -442,7 +463,7 @@ function fillAccount(username) {
     $('account-status').textContent = (a.name ? a.username + ' · ' : '') + status(a, true);
     $('account-signin').hidden = !a.password;
     $('account-password').textContent = a.password ? t('Change password') : t('Set password');
-    $('account-invite').textContent = a.password ? t('Reset password') : t('Invite link');
+    $('account-reset').hidden = !a.password;
     $('account-role').textContent = a.admin ? t('Remove admin role') : t('Make admin');
     $('account-role').hidden = a.admin && a.username === me;
     $('account-delete').hidden = a.username === me;
@@ -545,16 +566,24 @@ $('account-signin').onclick = () => act(async () => {
     let a = current;
     let link = await api('POST', `admin/sign-ins/${encodeURIComponent(a.username)}`);
     $('account-dialog').close();
-    showLink(a, link, true);
+    showLink(a, 'signin', link);
 });
 
+// With a password: a plain link (no code), which opens 2gether with their username filled in.
 $('account-invite').onclick = () => act(async () => {
     let a = current;
-    if(a.password && !await confirmAction(t('{name} will be signed out on all their phones and choose a new password with the new link.', {name: shown(a)}), t('Make a new link')))
-        return;
-    let invite = await api('POST', `admin/invites/${encodeURIComponent(a.username)}`, a.password ? {reset: true} : undefined);
+    let invite = a.password ? null : await api('POST', `admin/invites/${encodeURIComponent(a.username)}`);
     $('account-dialog').close();
-    showLink(a, invite);
+    showLink(a, a.password ? 'plain' : 'invite', invite);
+});
+
+$('account-reset').onclick = () => act(async () => {
+    let a = current;
+    if(!await confirmAction(t('{name} will be signed out on all their phones and choose a new password with the new link.', {name: shown(a)}), t('Make a new link')))
+        return;
+    let invite = await api('POST', `admin/invites/${encodeURIComponent(a.username)}`, {reset: true});
+    $('account-dialog').close();
+    showLink(a, 'reset', invite);
 });
 
 // Three short words and a number (about 27 bits), to read out over the phone; the person can change it.

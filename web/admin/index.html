@@ -103,6 +103,10 @@
     <h2 id="link-title">Invite link</h2>
     <p id="link-text" class="muted"></p>
     <input id="link-url" readonly dir="ltr" aria-labelledby="link-title">
+    <div>
+      <p class="link-points-title">When they open it:</p>
+      <ul id="link-points" class="link-points"></ul>
+    </div>
     <div class="dialog-actions">
       <button id="link-share" type="button" class="btn" hidden>Share</button>
       <button id="link-copy" type="button" class="btn primary">Copy</button>
@@ -152,9 +156,10 @@
     </div>
     <h3 class="card-title">Account</h3>
     <div class="settings-card">
+      <button id="account-invite" type="button" class="settings-row">Invite link</button>
       <button id="account-signin" type="button" class="settings-row">Sign-in link</button>
       <button id="account-password" type="button" class="settings-row" aria-haspopup="dialog"></button>
-      <button id="account-invite" type="button" class="settings-row"></button>
+      <button id="account-reset" type="button" class="settings-row">Reset password</button>
       <button id="account-rename" type="button" class="settings-row">Rename</button>
       <button id="account-role" type="button" class="settings-row"></button>
       <button id="account-delete" type="button" class="settings-row danger">Delete account</button>

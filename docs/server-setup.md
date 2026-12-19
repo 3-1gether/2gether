@@ -163,6 +163,11 @@ message or email). On their phone, the link opens the 2gether app if it's instal
 Google Play), or else a browser, and they choose a password. The back office also sets up their app for them: contacts,
 photo, simple mode for big photos and one-tap calls, and language.
 
+If you set their password yourself (**Set password**), **Invite link** gives a link that only
+fills in their username: send it with the password. **Sign-in link** signs them in without a
+password, once; **Reset password** signs them out everywhere and lets them choose a new one. Each
+link's window says what the person will see.
+
 ## Ringing closed apps
 
 Without this, calls ring only while the app is open on the phone. With it, phones ring like a

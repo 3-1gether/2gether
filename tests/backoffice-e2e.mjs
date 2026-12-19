@@ -246,7 +246,7 @@ try {
     await boss.fill('#add-username', NEWBIE);
     await boss.fill('#add-name', 'Newbie N');
     await boss.submit('#add-form');
-    await boss.waitFor(`${visible('#link-dialog')} && ${text('#link-text')}.startsWith('Send this link to Newbie N.')`, 'invite link');
+    await boss.waitFor(`${visible('#link-dialog')} && ${text('#link-text')}.startsWith('Send this link to Newbie N.') && ${text('#link-points')}.includes('They choose their own password')`, 'invite link');
     await boss.shot('invite-link');
     const url = new URL(await boss.ev(`document.getElementById('link-url').value`));
     if (url.origin + url.pathname !== `${BASE}/invite/${NEWBIE}` || !url.searchParams.get('code')) throw new Error(`link: ${url}`);
@@ -260,10 +260,22 @@ try {
     await boss.waitFor(`${rowText(NEWBIE)}.includes('Never seen')`, 'joined', 12000);
   });
 
+  await step('an invite link for an account with a password: no code, nothing changes', async () => {
+    await manage(boss, NEWBIE);
+    if (await boss.ev(text('#account-invite')) !== 'Invite link' || await boss.ev(visible('#account-reset')) !== true) throw new Error('account buttons');
+    await boss.click('#account-invite');
+    await boss.waitFor(`${visible('#link-dialog')} && ${text('#link-title')} === 'Invite link' && ${text('#link-text')}.includes('with the password you gave them') && ${text('#link-points')}.includes('Their username is filled in')`, 'plain invite');
+    await boss.shot('plain-invite-link');
+    const url = new URL(await boss.ev(`document.getElementById('link-url').value`));
+    if (url.href !== `${BASE}/invite/${NEWBIE}`) throw new Error(`link: ${url}`);
+    await boss.click('#link-dialog .dialog-close');
+    if ((await call('GET', 'me', undefined, `Bearer ${newbieSession}`)).status !== 200) throw new Error('signed out by a plain invite');
+  });
+
   await step('a sign-in link: signs them in without the password, once; their other sessions stay', async () => {
     await manage(boss, NEWBIE);
     await boss.click('#account-signin');
-    await boss.waitFor(`${visible('#link-dialog')} && ${text('#link-title')} === 'Sign-in link' && ${text('#link-text')}.includes('without their password')`, 'sign-in link');
+    await boss.waitFor(`${visible('#link-dialog')} && ${text('#link-title')} === 'Sign-in link' && ${text('#link-points')}.includes('without their password')`, 'sign-in link');
     await boss.shot('sign-in-link');
     const url = new URL(await boss.ev(`document.getElementById('link-url').value`));
     if (url.origin + url.pathname !== `${BASE}/invite/${NEWBIE}` || !url.searchParams.get('signin')) throw new Error(`link: ${url}`);
@@ -320,11 +332,10 @@ try {
     await boss.click('#confirm-ok');
     await boss.waitFor(`!${row(NEWBIE)}.querySelector('.tag')`, 'not admin');
     await manage(boss, NEWBIE);
-    if (await boss.ev(text('#account-invite')) !== 'Reset password') throw new Error('reset button');
-    await boss.click('#account-invite');
+    await boss.click('#account-reset');
     await boss.waitFor(`${visible('#confirm-dialog')} && ${text('#confirm-text')}.includes('signed out')`, 'confirm');
     await boss.click('#confirm-ok');
-    await boss.waitFor(`${visible('#link-dialog')} && ${text('#link-title')} === 'Password reset link'`, 'new link');
+    await boss.waitFor(`${visible('#link-dialog')} && ${text('#link-title')} === 'Password reset link' && ${text('#link-points')}.includes('choose a new password')`, 'new link');
     await boss.click('#link-dialog .dialog-close');
     if ((await call('GET', 'me', undefined, `Bearer ${newbieSession}`)).status !== 401) throw new Error('still signed in');
     await boss.waitFor(`${rowText(NEWBIE)}.includes('Invited, not joined yet')`, 'invited again');

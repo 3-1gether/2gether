@@ -34,3 +34,8 @@
 .past .quality { display: block; }
 .past td:last-child { min-width: 18em; }
 .past .quality + .quality { margin-top: 4px; }
+
+/* What the person sees when they open a link. */
+.link-points-title { margin: 0 0 4px; font-weight: 600; font-size: 14px; }
+.link-points { margin: 0; padding-inline-start: 20px; color: var(--text-soft); font-size: 14px; line-height: 1.5; }
+.link-points li + li { margin-top: 2px; }
