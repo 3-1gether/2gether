@@ -13,7 +13,7 @@ const $ = id => document.getElementById(id);
 const t = (s, vars) => vars ? s.replace(/\{(\w+)\}/g, (m, k) => k in vars ? String(vars[k]) : m) : s;
 const digits = String;
 
-let session = null, me = '', accounts = [], offer = null, timer = null, toastTimer = null, current = null;
+let session = null, me = '', accounts = [], timer = null, toastTimer = null, current = null;
 try {
     session = localStorage.getItem(SESSION_KEY);
 } catch(e) {
@@ -110,30 +110,15 @@ function when(ms) {
 
 const PLATFORMS = {android: 'Android', ios: 'iPhone', 'ios-sandbox': 'iPhone (development)'};
 
-/** An Android app older than the one on offer: its version ends in "(<versionCode>)", and one
- * that reports none predates versions. */
-function outdated(d) {
-    if(d.platform !== 'android' || !offer)
-        return false;
-    let code = /\((\d+)\)\s*$/.exec(d.version);
-    return !code || Number(code[1]) < offer.versionCode;
-}
-
-/** "Android 1.3 (4)"; with details, when it last registered (the apps do on every start). An
- *  outdated app gets a small amber light before it, its title saying why, instead of a word. */
+/** "Android 1.3 (4)"; with details, when it last registered (the apps do on every start). */
 function device(d, details) {
     let s = [PLATFORMS[d.platform] || d.platform, d.version].filter(Boolean).join(' ');
     if(details && d.registered)
         s = t('{device}, registered {when}', {device: s, when: when(d.registered)});
-    if(!outdated(d))
-        return s;
-    let e = el('span', 'outdated');
-    e.title = t('Older than the app on offer, {version}', {version: `${offer.versionName} (${digits(offer.versionCode)})`});
-    e.append(el('span', 'light'), s, el('span', 'sr-only', t(', outdated')));
-    return e;
+    return s;
 }
 
-/** The account's state, its last call and its phones, as nodes (an outdated phone has a light). */
+/** The account's state, its last call and its phones. */
 function status(a, details) {
     let parts = [];
     if(!a.password)
@@ -300,26 +285,11 @@ function renderPast(calls) {
     }
 }
 
-function renderOffer() {
-    $('app-offer').hidden = !offer;
-    if(!offer)
-        return;
-    // The version links to the APK, to send to someone (the same link for every version).
-    let link = el('a', '', `${offer.versionName} (${digits(offer.versionCode)})`);
-    link.href = API + 'app/android.apk';
-    let [before, after] = t('Android app on offer: {version}, {size} MB',
-        {size: (offer.size / 1e6).toLocaleString(LOCALE, {maximumFractionDigits: 1})}).split('{version}');
-    $('app-offer').replaceChildren(before, link, after);
-}
-
 async function refresh() {
     try {
-        // The app on offer (no sign-in needed; 404 if none) before the accounts, whose phones it may outdate.
-        let [list, calls, past, app] = await Promise.all([api('GET', 'admin/accounts'), api('GET', 'admin/calls'),
-            api('GET', 'admin/history?limit=50'), fetch(API + 'app/android').then(r => r.ok ? r.json() : null).catch(() => null)]);
+        let [list, calls, past] = await Promise.all([api('GET', 'admin/accounts'), api('GET', 'admin/calls'),
+            api('GET', 'admin/history?limit=50')]);
         accounts = list;
-        offer = app;
-        renderOffer();
         renderAccounts();
         renderCalls(calls);
         renderPast(past);

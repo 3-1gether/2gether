@@ -39,11 +39,11 @@ feature; nothing here changes Galène's protocol, files or API, so Galène clien
   Restore: stop the server, unpack one next to where the two directories are
   (`tar -xzf 2gether-<date>.tar.gz -C <their parent>`), start it. Re-read on change.
 - **The Firebase app** is `data/google-services.json` (a fixed name, not a setting): the file
-  the Firebase console gives for the Android apps `app.twogether` (the server's APK) and
-  `you.me.twogether` (the Google Play app; either or both) in the same project as the
-  `fcm` key. Its public IDs go to the apps in `GET config`; the Android app has no Firebase
-  project of its own and sets up Firebase with them, so its tokens are for this server's
-  project. Absent → the app can't set up Firebase (calls ring only in open apps). Re-read on
+  the Firebase console gives for the Android apps `you.me.twogether` (the Google Play app) and
+  `app.twogether` (builds from Android Studio, and the retired APK; either or both) in the
+  same project as the `fcm` key. Its public IDs go to the apps in `GET config`; the Android
+  app has no Firebase project of its own and sets up Firebase with them, so its tokens are for
+  this server's project. Absent → the app can't set up Firebase (calls ring only in open apps). Re-read on
   every request.
 - **A call** is the auto-subgroup `calls/<id>` (`id`: 22 random base64url characters). Each
   participant joins it with a Galène stateful token the server issues for that subgroup, their
@@ -260,24 +260,6 @@ iOS tokens get the same data as an Apple VoIP push (PushKit): HTTP/2 `POST /3/de
 `iss` the team id, renewed every 40 minutes). The body is the data object itself. Tokens Apple
 answers with 410, `BadDeviceToken` or `DeviceTokenNotForTopic` are dropped.
 
-## Android app updates
-
-The server can offer the Android app's APK, which the app checks for on start. The administrator
-puts two files in the data directory (`-data`):
-
-- `data/app/android.apk`, the signed APK;
-- `data/app/android.json`, `{"versionCode": 5, "versionName": "1.4"}` (the APK's).
-
-| Request (no auth) | |
-|---|---|
-| `GET app/android` | → `{"versionCode": 5, "versionName": "1.4", "size": <the APK's bytes>}`; 404 unless both files are there |
-| `GET app/android.apk` | → the APK, `application/vnd.android.package-archive`, with `Content-Length`, `Content-Disposition: attachment; filename="2gether-<versionName>.apk"` (characters other than letters, digits, `.`, `_` and `-` become `_`), `Cache-Control: no-cache`, and ranges (`Range`, 206) to resume a download; 404 unless both files are there |
-
-Replace the APK before the JSON when updating, so an app never sees a new version with the old
-file. The back office shows the version on offer and marks Android phones whose app reported an
-older `versionCode` (the number in parentheses of the `POST push` `version`), or no version, as
-outdated.
-
 ## Web app
 
 `/calls/` (`web/calls.html`): sign in or register, contacts, video and voice call buttons,
@@ -305,15 +287,12 @@ Galène user messages in the call's group (`userMessage(kind, dest, value)`), be
 quiet beep, **Decline** and **End this call and answer** (the server rings someone in an
 answered call; see Model).
 
-An Android app too old to update itself (no `TwogetherNative.audioRoutes`) is offered the
-server's APK (Android app updates) by the page, which the app downloads like any file.
-
 ### Invite links
 
 `/invite/<username>` is the link to send: chat apps make https links tappable (not
 `twogether://` ones). It redirects (302) an Android browser to
 `intent://<host>/calls/?u=<username>#Intent;scheme=twogether;S.browser_fallback_url=<the web page>;end`,
-which opens the app (no package: the server's APK and the Play app have different ones), or the
+which opens the app (no package: the Play app and older or development builds have different ones), or the
 web page if neither is installed; anything else, including in-app
 web views and plain-http servers, goes to `/calls/#u=<username>`. The page also takes `?u=`.
 

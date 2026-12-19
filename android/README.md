@@ -12,7 +12,8 @@ tab lacks on a phone:
   vibrate, silent, Do Not Disturb), and a contact may make it ring louder;
 - shares the screen (view only); the others can point at things by drawing on it, shown over
   every app once the user allows "Display over other apps";
-- updates itself from the server, which offers its APK (docs/calls-api.md, Android app updates);
+- updates through Google Play only: when opened, at most hourly, it suggests a newer version
+  with Play's in-app update dialog, then asks to restart once it's downloaded, never during a call;
 - keeps the call alive in the background (foreground service with an "In a call"
   notification), keeps the screen on, and turns it off at your ear during voice calls;
 - picture-in-picture when you leave the app during a call;
@@ -45,7 +46,7 @@ Requires Android 10 (API 29) or newer.
 
 The app has no Firebase project built in, and the build needs no `google-services.json`. Each
 server has its own project: when you sign in, the app asks the server for its project's public
-IDs (`GET config`) and sets up Firebase with them, so one APK rings for any server. Setting up
+IDs (`GET config`) and sets up Firebase with them, so one app rings for any server. Setting up
 the project is the server's side, done once: see the main [README](../README.md), Ringing
 closed apps. With a server that has none, calls ring only while the calls page is open.
 
@@ -59,31 +60,20 @@ which put incoming calls over the lock screen.
 
 - **Screen sharing** is always the whole screen: on Android 14 and newer the app doesn't offer
   sharing a single app.
-- **Play Protect** may warn when the APK is installed from outside Google Play: the app can
-  capture the screen, draw over other apps (once allowed) and install its own updates.
+- **Play Protect** may warn when a build is installed from outside Google Play (as from Android
+  Studio): the app can capture the screen and draw over other apps (once allowed).
 - **Plain http** servers load, but WebView only grants the camera and microphone to https
   pages, so use https (a self-signed certificate is fine).
 
-## Publishing an APK
-
-The APK holds no server address and no Firebase settings, so one build serves every server.
-Sign release builds with a key of your own (`./gradlew assembleRelease`, then `apksigner sign
---ks <keystore> app/build/outputs/apk/release/app-release-unsigned.apk`) and keep using it:
-Android only updates an app with an APK signed by the same key, so phones with an APK signed by
-another key must uninstall it first. Keystores stay out of git (`.gitignore`).
-
-A server offers its APK to the phones that use it: `data/app/android.apk` with
-`data/app/android.json` (docs/calls-api.md, Android app updates). Raise `versionCode` and
-`versionName` in `app/build.gradle.kts` for every APK put there.
-
 ## Google Play
 
-`./gradlew bundlePlay` builds `app/build/outputs/bundle/play/app-play.aab` for Play Console:
-the same app without its self-update (Play updates it instead; Play doesn't allow an app to
-update itself; when opened, at most hourly, it suggests a newer version with Play's in-app update
-dialog, then asks to restart once it's downloaded, never during a call), so without the `REQUEST_INSTALL_PACKAGES` permission and the update download's
-file provider (`app/src/play/AndroidManifest.xml`), and with its own app ID, `you.me.twogether`
-(`app.twogether` reads as the domain twogether.app, which isn't ours). For it to ring, add an
+The app is published on Google Play only, which also updates it. The build holds no server
+address and no Firebase settings, so one app serves every server. Raise `versionCode` and
+`versionName` in `app/build.gradle.kts` for every release.
+
+`./gradlew bundlePlay` builds `app/build/outputs/bundle/play/app-play.aab` for Play Console,
+with its own app ID, `you.me.twogether` (`app.twogether` reads as the domain twogether.app,
+which isn't ours). For it to ring, add an
 Android app with that package to the server's Firebase project and put the new
 `google-services.json` (with both apps) on the server. It's signed with your upload key, set in
 `keystore.properties` next to this README (git-ignored):
@@ -100,7 +90,8 @@ PKCS12 -alias upload -keyalg RSA -keysize 4096 -validity 10000`, and back up the
 password. Play signs the app with its own key (Play App Signing) and accepts uploads signed with
 this one; if it's lost, Play support can register a new one.
 
-The Play app and a server's APK are two apps side by side on a phone, each signed in and ringing:
-a phone moving to Play uninstalls the APK. Invite links open either. Play asks for a privacy
+Builds from Android Studio keep `app.twogether`, so they sit beside the Play app on a phone, each
+signed in and ringing, and get no updates. Servers used to hand out an `app.twogether` APK;
+a phone moving to Play uninstalls it. Invite links open either. Play asks for a privacy
 policy, also linked in the app's Settings: each server has one at `/privacy.html`.
 

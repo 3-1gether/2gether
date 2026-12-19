@@ -32,12 +32,9 @@
     <string name="missed_video">تماس تصویری بی‌پاسخ</string>
     <string name="call_back">تماس مجدد</string>
     <string name="update_title">به‌روزرسانی 2gether</string>
-    <string name="update_text">نسخهٔ %1$s آماده است. نسخهٔ شما %2$s است.</string>
     <string name="update_now">به‌روزرسانی</string>
     <string name="update_later">بعداً</string>
     <string name="update_ready">به‌روزرسانی دریافت شد. 2gether برای نصب آن دوباره باز می‌شود.</string>
-    <string name="update_downloading">در حال دریافت به‌روزرسانی…</string>
-    <string name="update_failed">به‌روزرسانی ممکن نشد: %1$s</string>
     <string name="sharing_screen">در حال اشتراک‌گذاری صفحه</string>
     <string name="stop_sharing">توقف اشتراک‌گذاری</string>
 </resources>

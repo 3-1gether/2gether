@@ -21,7 +21,7 @@ use axum::Router;
 use axum::body::Bytes;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
 use axum::extract::{FromRequest, Path as UrlPath, Query, Request};
-use axum::http::{HeaderMap, HeaderValue, StatusCode, header};
+use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
 use base64::Engine;
@@ -335,8 +335,6 @@ pub fn router() -> Router {
         .route("/push", post(add_push))
         .route("/push/{token}", delete(del_push))
         .route("/events", get(events))
-        .route("/app/android", get(android_update))
-        .route("/app/android.apk", get(android_apk))
 }
 
 async fn get_config() -> ApiResult {
@@ -896,71 +894,6 @@ fn push_targets(st: &mut State, user: &str, except: Option<&str>) -> Vec<push::T
             platform: p.platform.clone(),
         })
         .collect()
-}
-
-// ---------- Android app updates ----------
-
-/// `data/app/android.json`, which describes `data/app/android.apk`.
-#[derive(Deserialize)]
-#[serde(rename_all = "camelCase")]
-struct AndroidApp {
-    version_code: u64,
-    version_name: String,
-}
-
-/// The APK the server offers, its file and size; 404 without both files.
-fn android_app() -> Result<(AndroidApp, PathBuf, u64), ApiError> {
-    let dir = data_dir().join("app");
-    let none = || err(StatusCode::NOT_FOUND, "no app here");
-    let meta = std::fs::read(dir.join("android.json")).map_err(|_| none())?;
-    let apk = dir.join("android.apk");
-    let size = std::fs::metadata(&apk)
-        .ok()
-        .filter(|m| m.is_file())
-        .ok_or_else(none)?
-        .len();
-    let app =
-        serde_json::from_slice(&meta).map_err(|e| internal(format!("app/android.json: {e}")))?;
-    Ok((app, apk, size))
-}
-
-/// What the Android app checks on start (no auth): the version on offer.
-async fn android_update() -> ApiResult {
-    let (app, _, size) = android_app()?;
-    ok(json!({"versionCode": app.version_code, "versionName": app.version_name, "size": size}))
-}
-
-/// The APK (no auth), streamed, with ranges so a broken download can resume.
-async fn android_apk(req: Request) -> Response {
-    let (app, apk, _) = match android_app() {
-        Ok(x) => x,
-        Err(e) => return e.into_response(),
-    };
-    let mut res = match tower_http::services::ServeFile::new(apk)
-        .try_call(req)
-        .await
-    {
-        Ok(r) => r.into_response(),
-        Err(e) => return internal(e).into_response(),
-    };
-    let name: String = app
-        .version_name
-        .chars()
-        .map(|c| {
-            if c.is_ascii_alphanumeric() || "._-".contains(c) {
-                c
-            } else {
-                '_'
-            }
-        })
-        .collect();
-    if let Ok(v) = HeaderValue::from_str(&format!("attachment; filename=\"2gether-{name}.apk\"")) {
-        res.headers_mut().insert(header::CONTENT_DISPOSITION, v);
-    }
-    // The URL stays the same from one version to the next.
-    res.headers_mut()
-        .insert(header::CACHE_CONTROL, HeaderValue::from_static("no-cache"));
-    res
 }
 
 // ---------- calls ----------

@@ -21,7 +21,6 @@
 #link-url { width: 100%; font-size: 14px; }
 @media (max-width: 520px) { #office-user { display: none; } }
 .tag.warn { background: var(--warn-bg); color: var(--warn); }
-#app-offer { margin: 0 0 4px; font-size: 13px; }
 /* Past calls: a table that scrolls sideways on its own on a phone. */
 .table-wrap { overflow-x: auto; margin-top: 4px; border: 1px solid var(--border); border-radius: 14px; }
 .table-wrap:focus-visible { outline: 2px solid var(--accent); outline-offset: 2px; }
@@ -39,8 +38,3 @@
 .link-points-title { margin: 0 0 4px; font-weight: 600; font-size: 14px; }
 .link-points { margin: 0; padding-inline-start: 20px; color: var(--text-soft); font-size: 14px; line-height: 1.5; }
 .link-points li + li { margin-top: 2px; }
-
-/* A phone's app older than the one on offer: a small amber light before its version. */
-.outdated { white-space: nowrap; }
-.outdated .light { display: inline-block; width: 7px; height: 7px; margin-inline-end: 5px; border-radius: 50%; vertical-align: 1px;
-  background: #f2a51f; box-shadow: 0 0 0 2.5px rgb(242 165 31 / .22); }

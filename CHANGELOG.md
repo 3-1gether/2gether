@@ -9,8 +9,10 @@ the same version.
 
 - The app from the server (app.twogether) is retired: 2gether comes from Google Play now
   (you.me.twogether). The server no longer offers the APK, so that app gets no more updates;
-  remove it once the Play app is signed in, or both ring. (The server can still offer an APK
-  from data/app/ if one is put there.)
+  remove it once the Play app is signed in, or both ring. The app updates through Google Play
+  only: it has no updater of its own any more, and the server, the calls page and the back
+  office no longer offer an APK (the back office's "app on offer" line and amber "outdated"
+  light are gone with it).
 - The small window (picture-in-picture) takes the video's shape: upright when the other phone is
   held upright, and the shape of a shared screen while one is shown. It follows when they turn
   their phone. With no video (a voice call, their camera off) it takes your screen's shape, so

@@ -18,7 +18,7 @@
 // Side effects: accounts alice-<run>, bob-<run> and carol-<run> are created.
 
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
@@ -906,31 +906,6 @@ try {
     if (await bob.ev('location.hash') !== '') throw new Error('link kept in the address');
     await alice.click('#decline');
     await bob.waitFor(idle, 'bob idle again');
-  });
-
-  await step('an Android app too old to update itself is offered the APK', async () => {
-    mkdirSync(join(DATA_DIR, 'app'), { recursive: true });
-    writeFileSync(join(DATA_DIR, 'app', 'android.json'), JSON.stringify({ versionCode: 2, versionName: '1.1' }));
-    writeFileSync(join(DATA_DIR, 'app', 'android.apk'), 'PK not really an apk');
-    const ua = 'Mozilla/5.0 (Linux; Android 14; Pixel 8; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/131.0.0.0 Mobile Safari/537.36';
-    const old = await tab('old-app', { bridge: true });
-    await old.page.call('Emulation.setUserAgentOverride', { userAgent: ua });
-    await old.goto(APP);
-    await old.waitFor(`${visible('#update-dialog')} && ${text('#update-text')}.includes('1.1')`, 'asked to update');
-    const apk = await old.ev(`fetch('/calls-api/v1/app/android.apk').then((r) => [r.status, r.headers.get('content-type')].join())`);
-    if (apk !== '200,application/vnd.android.package-archive') throw new Error(`apk: ${apk}`);
-    // An app that updates itself isn't asked by the page.
-    const current = await tab('current-app', { bridge: true });
-    await current.page.call('Emulation.setUserAgentOverride', { userAgent: ua });
-    await current.page.call('Page.addScriptToEvaluateOnNewDocument', { source: 'TwogetherNative.audioRoutes = () => {};' });
-    await current.goto(APP);
-    await sleep(1500);
-    if (await current.ev(visible('#update-dialog'))) throw new Error('a current app was asked');
-    rmSync(join(DATA_DIR, 'app'), { recursive: true, force: true });
-    for (const t of [old, current]) {
-      await t.close();
-      tabs.splice(tabs.indexOf(t), 1);
-    }
   });
 
   await step('names: set from the top bar, seen live by contacts, when ringing and in history', async () => {

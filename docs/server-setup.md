@@ -175,8 +175,8 @@ phone call, even when locked. For Android it takes a free Firebase project, once
 
 1. In the [Firebase console](https://console.firebase.google.com/), create a project. Add an
    Android app with the package `you.me.twogether` (the app from Google Play), and one with
-   `app.twogether` if you also hand out the server's APK. Download `google-services.json` after
-   adding the last one: it then describes both.
+   `app.twogether` if you also use builds from Android Studio. Download `google-services.json`
+   after adding the last one: it then describes both.
 2. Put it in the server's data directory as `data/google-services.json`. It holds only public
    IDs, which the server gives to the app.
 3. In the console, Project settings → Service accounts → Generate new private key. Save it as

@@ -3002,32 +3002,6 @@ window.addEventListener('pageshow', e => {
     }
 });
 
-/* ---------- updating Android apps too old to update themselves ---------- */
-
-/** Android apps before 1.1 don't check for updates (newer ones ask at start, themselves): the
- *  page offers them the server's APK, which the app downloads as it does any file. */
-async function offerOldAppUpdate() {
-    let n = window.TwogetherNative;
-    if(!n || typeof n.audioRoutes === 'function' || !/Android/i.test(navigator.userAgent))
-        return;
-    let offer;
-    try {
-        offer = await api('GET', 'app/android');
-    } catch(e) {
-        return; // none on this server
-    }
-    $('update-text').textContent = t('Version {version} of the app is available. Download it, then open the download to install it.', {version: offer.versionName});
-    $('update-dialog').showModal();
-}
-
-$('update-download').onclick = () => {
-    let a = el('a');
-    a.href = API + 'app/android.apk';
-    a.download = '';
-    a.click();
-    toast(t('Downloading… Open it from the notification when it’s done.'));
-};
-
 /* ---------- start ---------- */
 
 async function start() {
@@ -3040,7 +3014,6 @@ async function start() {
     } catch(e) {
         console.warn(e);
     }
-    offerOldAppUpdate();
     if(location.hash === '#settings')
         history.replaceState(null, '', location.pathname + location.search);
     readLink();

@@ -34,12 +34,9 @@
     <string name="missed_video">Missed video call</string>
     <string name="call_back">Call back</string>
     <string name="update_title">Update 2gether</string>
-    <string name="update_text">Version %1$s is available. You have %2$s.</string>
     <string name="update_now">Update</string>
     <string name="update_later">Later</string>
     <string name="update_ready">The update is downloaded. 2gether restarts to install it.</string>
-    <string name="update_downloading">Downloading the update…</string>
-    <string name="update_failed">Couldn\'t update: %1$s</string>
     <string name="sharing_screen">Sharing your screen</string>
     <string name="stop_sharing">Stop sharing</string>
 </resources>

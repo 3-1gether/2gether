@@ -24,11 +24,6 @@ android {
         // Raise both for every release: phones and Play only take a higher versionCode.
         versionCode = 15
         versionName = "1.9.5"
-        // Updates from the server (Updater); the Play build gets them from Play instead.
-        buildConfigField("boolean", "SELF_UPDATE", "true")
-    }
-    buildFeatures {
-        buildConfig = true
     }
 
     signingConfigs {
@@ -44,10 +39,9 @@ android {
         release {
             isMinifyEnabled = false
         }
-        // For Google Play (./gradlew bundlePlay): Play doesn't allow an app to update itself.
+        // For Google Play (./gradlew bundlePlay), which also updates it.
         create("play") {
             initWith(getByName("release"))
-            buildConfigField("boolean", "SELF_UPDATE", "false")
             signingConfig = signingConfigs.findByName("upload")
         }
     }
@@ -62,7 +56,7 @@ android {
 
 androidComponents {
     // Play has its own app ID: app.twogether looks like the domain twogether.app, which isn't ours.
-    // The server's APK keeps app.twogether, so the phones that have it keep updating.
+    // Builds from Android Studio keep app.twogether, so they sit beside the Play app.
     onVariants(selector().withBuildType("play")) { it.applicationId.set("you.me.twogether") }
 }
 
@@ -71,7 +65,7 @@ dependencies {
     implementation("androidx.activity:activity-ktx:1.9.3")
     implementation(platform("com.google.firebase:firebase-bom:33.7.0"))
     implementation("com.google.firebase:firebase-messaging")
-    // The Play build suggests Play's updates (in-app updates); the other builds update from the server.
+    // Updates come from Google Play only (in-app updates); a build not installed from Play gets none.
     implementation("com.google.android.play:app-update:2.1.0")
     constraints {
         // Firebase brings fragment 1.0.0 (via play-services-base); registerForActivityResult needs 1.3+.

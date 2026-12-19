@@ -62,8 +62,6 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import java.io.File
-import java.net.URI
-import kotlin.concurrent.thread
 import kotlin.math.roundToInt
 import org.json.JSONArray
 
@@ -114,9 +112,7 @@ class MainActivity : ComponentActivity() {
             MeetingService.startProjection(this) { startScreen(result.resultCode, data) }
         }
 
-    /** A newer APK offered by the server, until the user is asked (not during a call). */
-    private var update: Updater.Offer? = null
-    /** The Play build's updates come from Google Play: an update it has, until the user is asked. */
+    /** Updates come from Google Play: an update it has, until the user is asked (not during a call). */
     private var playUpdate: AppUpdateInfo? = null
     /** Play downloaded the update while the app was in use: restarting installs it. */
     private var playReady = false
@@ -160,7 +156,7 @@ class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
-        if (!BuildConfig.SELF_UPDATE) playUpdates.registerListener(playDownloaded)
+        playUpdates.registerListener(playDownloaded)
         web = findViewById(R.id.web)
         setup = findViewById(R.id.setup)
         offline = findViewById(R.id.offline)
@@ -242,7 +238,7 @@ class MainActivity : ComponentActivity() {
         routes.stop()
         MeetingService.stop(this)
         releaseProximity()
-        if (!BuildConfig.SELF_UPDATE) playUpdates.unregisterListener(playDownloaded)
+        playUpdates.unregisterListener(playDownloaded)
         web.destroy()
         super.onDestroy()
     }
@@ -453,31 +449,11 @@ class MainActivity : ComponentActivity() {
         MeetingService.stopProjection(this)
     }
 
-    /** Whether the server offers a newer version of the app: when the app comes to the front and
-     *  hourly while it's on screen, at most once an hour (it may stay open for days); one put off
-     *  with "Later" waits a day. */
+    /** Whether Google Play has a newer version: when the app comes to the front and hourly while
+     *  it's on screen, at most once an hour (it may stay open for days). Play's own dialog suggests
+     *  it, then it downloads while the app is used. "No thanks", or "Later" for the restart, waits a
+     *  day. (A build not installed from Play, as from Android Studio, gets no update.) */
     private fun checkForUpdate() {
-        if (!BuildConfig.SELF_UPDATE) return checkPlayUpdate()
-        val server = prefs.getString(KEY_SERVER, null) ?: return
-        val now = SystemClock.elapsedRealtime()
-        if (lastUpdateCheck != 0L && now - lastUpdateCheck < UPDATE_CHECK_MS) return
-        if (lastUpdateCheck == 0L) Updater.file(this).delete() // the last update's download, installed by now
-        lastUpdateCheck = now
-        val pin = prefs.getString("$KEY_PIN${runCatching { URI(server).authority }.getOrNull()}", null)
-        val current = packageManager.getPackageInfo(packageName, 0).longVersionCode
-        thread {
-            val offer = Updater.check(server, pin, current) ?: return@thread
-            runOnUiThread {
-                if (offer.code == putOff && SystemClock.elapsedRealtime() - putOffAt < PUT_OFF_MS) return@runOnUiThread
-                update = offer
-                offerUpdate()
-            }
-        }
-    }
-
-    /** The Play build's check, at the same times: Play's own dialog suggests an update, which then
-     *  downloads while the app is used. "No thanks", or "Later" for the restart, waits a day. */
-    private fun checkPlayUpdate() {
         val now = SystemClock.elapsedRealtime()
         if (lastUpdateCheck != 0L && now - lastUpdateCheck < UPDATE_CHECK_MS) return
         lastUpdateCheck = now
@@ -494,7 +470,7 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    private fun offerPlayUpdate() {
+    private fun offerUpdate() {
         if (inCall || isFinishing) return // once the call is over
         playUpdate?.let {
             playUpdate = null
@@ -508,38 +484,6 @@ class MainActivity : ComponentActivity() {
             .setPositiveButton(R.string.update_now) { _, _ -> playUpdates.completeUpdate() }
             .setNegativeButton(R.string.update_later) { _, _ -> putOffAt = SystemClock.elapsedRealtime() }
             .show()
-    }
-
-    private fun offerUpdate() {
-        if (!BuildConfig.SELF_UPDATE) return offerPlayUpdate()
-        val offer = update ?: return
-        if (inCall || isFinishing) return // once the call is over
-        update = null
-        val mine = packageManager.getPackageInfo(packageName, 0).versionName
-        AlertDialog.Builder(this)
-            .setTitle(R.string.update_title)
-            .setMessage(getString(R.string.update_text, offer.name, mine))
-            .setPositiveButton(R.string.update_now) { _, _ -> downloadUpdate() }
-            .setNegativeButton(R.string.update_later) { _, _ ->
-                putOff = offer.code
-                putOffAt = SystemClock.elapsedRealtime()
-            }
-            .show()
-    }
-
-    private fun downloadUpdate() {
-        val server = prefs.getString(KEY_SERVER, null) ?: return
-        val pin = prefs.getString("$KEY_PIN${runCatching { URI(server).authority }.getOrNull()}", null)
-        val progress = AlertDialog.Builder(this).setMessage(R.string.update_downloading).setCancelable(false).show()
-        val apk = Updater.file(this).apply { parentFile?.mkdirs() }
-        thread {
-            val error = Updater.download(server, pin, apk)
-            runOnUiThread {
-                progress.dismiss()
-                val failed = error ?: runCatching { Updater.install(this, apk) }.exceptionOrNull()?.let { it.message ?: it.toString() }
-                if (failed != null) Toast.makeText(this, getString(R.string.update_failed, failed), Toast.LENGTH_LONG).show()
-            }
-        }
     }
 
     private fun releaseProximity() {
@@ -923,9 +867,8 @@ class MainActivity : ComponentActivity() {
         private const val UPDATE_CHECK_MS = 60 * 60 * 1000L
         private const val PUT_OFF_MS = 24 * 60 * 60 * 1000L
         /** For the whole process, not this activity (recreated on rotation): the last update check,
-         *  and the version put off with "Later" and when. */
+         *  and when an update was put off. */
         private var lastUpdateCheck = 0L
-        private var putOff = 0L
         private var putOffAt = 0L
 
         /** The page shown while this activity is resumed, so the messaging service knows the page rings. */

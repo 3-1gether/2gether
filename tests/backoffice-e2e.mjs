@@ -1,6 +1,6 @@
 // Browser end-to-end test for the back office (web/admin/, docs/calls-api.md "Back office"):
 // browser only, administrators only; accounts (add with an invite link, rename, roles, new
-// sign-in link, set a password, delete; phones and their app's version), the Android app on offer, the calls
+// sign-in link, set a password, delete; phones and their app's version), the calls
 // going on with their quality, and past calls with theirs.  Also: the site has no
 // start page or meeting, admin or stats pages any more.  Headless Chromium over CDP with a
 // fake camera, no npm dependencies (Node >= 22).
@@ -11,17 +11,16 @@
 //
 // Run:  BASE_URL=http://127.0.0.1:8580 node tests/backoffice-e2e.mjs
 // Env:  BASE_URL (required), ADMIN_USER=admin, ADMIN_PASS=adminpw, CHROMIUM=/usr/bin/chromium,
-//       SCREENSHOTS=<dir> to save screenshots, DATA_DIR=D/data to also offer an Android app.
+//       SCREENSHOTS=<dir> to save screenshots.
 
 import { spawn } from 'node:child_process';
-import { mkdirSync, mkdtempSync, rmSync, writeFileSync } from 'node:fs';
+import { mkdtempSync, rmSync, writeFileSync } from 'node:fs';
 import { tmpdir } from 'node:os';
 import { join } from 'node:path';
 
 const BASE = (process.env.BASE_URL || '').replace(/\/$/, '');
 if (!BASE) { console.error('Set BASE_URL, e.g. BASE_URL=http://127.0.0.1:8580'); process.exit(2); }
 const SHOTS = process.env.SCREENSHOTS || '';
-const DATA = process.env.DATA_DIR || '';
 const RUN = Math.random().toString(36).slice(2, 7);
 const [BOSS, PAT, KIM, NEWBIE] = ['boss', 'pat', 'kim', 'new'].map((n) => `${n}-${RUN}`);
 const PASSWORD = 'correct horse';
@@ -218,23 +217,14 @@ try {
     await boss.shot('office');
   });
 
-  await step('phones: their app and version, outdated if older than the app on offer', async () => {
+  await step('phones: their app and version, as each last reported it', async () => {
     const push = (version) => call('POST', 'push', { token: `pat-phone-${RUN}`, platform: 'android', version }, `Bearer ${patSession}`);
     if ((await push('1.3 (4)')).status !== 204) throw new Error('push registration refused');
-    await boss.waitFor(`${rowText(PAT)}.includes('Android 1.3 (4)') && !${row(PAT)}.querySelector('.outdated') && !${visible('#app-offer')}`, "pat's phone", 12000);
-    if (!DATA) return console.log('     (no DATA_DIR: no app on offer)');
-    mkdirSync(join(DATA, 'app'), { recursive: true });
-    writeFileSync(join(DATA, 'app', 'android.apk'), Buffer.alloc(2_500_000, 7));
-    writeFileSync(join(DATA, 'app', 'android.json'), JSON.stringify({ versionCode: 5, versionName: '1.4' }));
-    await boss.waitFor(`${text('#app-offer')} === 'Android app on offer: 1.4 (5), 2.5 MB' && ${row(PAT)}.querySelector('.outdated .light') && ${row(PAT)}.querySelector('.outdated').title === 'Older than the app on offer, 1.4 (5)' && ${rowText(PAT)}.includes('Android 1.3 (4), outdated')`, 'outdated', 12000);
-    // The version is the APK's link, to send to someone.
-    await boss.waitFor(`${text('#app-offer a')} === '1.4 (5)' && document.querySelector('#app-offer a').href === ${JSON.stringify(`${API}app/android.apk`)}`, 'the version links to the APK');
-    await boss.shot('outdated');
-    const apk = await fetch(`${API}app/android.apk`);
-    const disposition = apk.headers.get('content-disposition'), size = (await apk.arrayBuffer()).byteLength;
-    if (apk.status !== 200 || disposition !== 'attachment; filename="2gether-1.4.apk"' || size !== 2_500_000) throw new Error(`APK: ${apk.status} ${disposition} ${size}`);
+    await boss.waitFor(`${rowText(PAT)}.includes('Android 1.3 (4)')`, "pat's phone", 12000);
     await push('1.4 (5)');
-    await boss.waitFor(`${rowText(PAT)}.includes('Android 1.4 (5)') && !${row(PAT)}.querySelector('.outdated')`, 'up to date', 12000);
+    await boss.waitFor(`${rowText(PAT)}.includes('Android 1.4 (5)')`, 'its new version', 12000);
+    // Apps update from Google Play only: the server offers no APK.
+    if ((await fetch(`${API}app/android`)).status !== 404) throw new Error('the server still offers an APK');
   });
 
   await step('add an account: an invite link that works once', async () => {
