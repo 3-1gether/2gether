@@ -66,6 +66,7 @@ const FA = {
     'Language': 'زبان',
     'Sign out': 'خروج از حساب',
     'Privacy policy': 'حریم خصوصی',
+    'Website': 'وب‌سایت',
     'Decline': 'رد کردن',
     'Accept as a voice call': 'پاسخ به‌صورت تماس صوتی',
     'Voice': 'صوتی',

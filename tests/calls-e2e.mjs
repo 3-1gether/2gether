@@ -1024,6 +1024,10 @@ try {
     await bob.waitFor(`${theme} === 'light' && getComputedStyle(document.body).backgroundColor === 'rgb(244, 246, 251)'`, 'light chosen');
     await sleep(400); // let the colour transitions finish before the screenshot
     await bob.shot('settings-light-phone');
+    // At the bottom, small: the website and the privacy policy (no row of its own).
+    const links = await bob.ev(`[...document.querySelectorAll('.app-footer a')].filter((a) => a.getClientRects().length).map((a) => a.textContent + ' ' + a.getAttribute('href')).join()`);
+    if (links !== 'Website https://3-1gether.github.io/2gether/,Privacy policy /privacy.html') throw new Error(`settings links: ${links}`);
+    if (await bob.ev(`!!document.querySelector('#settings .settings-row[href]')`)) throw new Error('a privacy row in Settings');
     const themeCalls = `bridgeCalls.filter((c) => c[0] === 'setTheme').map((c) => c[1]).join()`;
     if (await bob.ev(themeCalls) !== 'light') throw new Error(`setTheme bridge: ${await bob.ev(themeCalls)}`);
     // Kept across reloads, whatever the system says; call screens stay dark.

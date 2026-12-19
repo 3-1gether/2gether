@@ -11,6 +11,11 @@ the same version.
   once an hour; "No thanks" waits a day). The update downloads while you use the app, then it
   asks to restart to install it. Never during a call. The app from the server is unchanged: it
   already offers the server's updates.
+- Settings: the privacy policy moves to a small link at the bottom, next to the version, with a
+  link to the new website (https://3-1gether.github.io/2gether/).
+- Back office: Invite link is always there. For an account whose password you set, it opens
+  2gether with their username filled in, and changes nothing; Reset password is its own row.
+  Each link's window says what the person will see when they open it.
 
 ## 1.9.3 (2026-12-19)
 

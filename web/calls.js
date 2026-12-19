@@ -469,7 +469,7 @@ $('photo-remove').onclick = async () => {
 
 /* ---------- settings ---------- */
 
-// In the Android or iOS app (1.9.2+): its version, faint at the bottom of Settings.
+// In the Android or iOS app (1.9.2+): its version, faint at the bottom of Settings, before the links.
 try {
     let v = window.TwogetherNative?.appVersion?.();
     if(v) {

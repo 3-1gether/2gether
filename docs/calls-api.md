@@ -341,7 +341,8 @@ message to the app (`webkit.messageHandlers.twogether`) and returns at once, so 
 `unregisterPush` doesn't wait for `DELETE push` (`POST logout` drops the session's tokens anyway):
 
 - `TwogetherNative.appVersion()` (1.9.2+): the app's version and build, `"1.9.2 (12)"`, which
-  Settings shows at the bottom (on iOS the bridge script answers it itself).
+  Settings shows at the bottom, before small links to the website and the privacy policy (on iOS the
+  bridge script answers it itself).
 - `TwogetherNative.registerPush(server, session)`: called by the web app after sign-in, with
   `server` = `location.origin`. The app keeps `server` and `session` (private storage), sets up
   Firebase with the server's IDs from `GET config` (Android; saved for later starts, also those
