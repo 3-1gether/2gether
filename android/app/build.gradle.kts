@@ -21,7 +21,7 @@ android {
         // 29: X509 access for certificate pinning and typed foreground services.
         minSdk = 29
         targetSdk = 36
-        // Raise both for every APK put on the server: phones update to a higher versionCode.
+        // Raise both for every release: phones and Play only take a higher versionCode.
         versionCode = 15
         versionName = "1.9.5"
         // Updates from the server (Updater); the Play build gets them from Play instead.
