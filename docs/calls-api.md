@@ -321,6 +321,10 @@ with `Cross-Origin-Opener-Policy: same-origin`. Their files' own addresses, `/ca
 through the bridge below; phone browsers and iPhones can't): a second up stream labelled
 `screenshare`. Everyone requests `{"": [kinds], "screenshare": ["video"]}`, so a shared screen
 also reaches voice calls; it shows as large as it gets, the people in a row under it.
+The label matters to the server: for a `screenshare` stream it asks the sharer for a bitrate
+from the viewers' packet loss only, not from their browsers' receive estimates, which follow
+what they receive and would hold a screen that was still a moment ago to 200 kbit/s (galene
+0.2.1).
 
 Galène user messages in the call's group (`userMessage(kind, dest, value)`), besides `camera`:
 

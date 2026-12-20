@@ -5,10 +5,13 @@ and on the server (the calls app and back office come from the server, so a serv
 every phone without a new app). The iOS app is source only, not built or released yet; it carries
 the same version.
 
-## 1.9.7 (2026-12-19)
+## 1.9.7 (2026-12-20)
 
 Security and reliability, after a second review of everything.
 
+- A shared screen keeps up with what you do. It used to reach the other side at about two
+  pictures a second, two seconds late, on any connection: the server held the sharer to a
+  trickle whenever the screen had been still for a moment. (On the server: no new app needed.)
 - Calls through strict networks keep working. The server's relay stopped taking TCP connections
   after the first call that used it, until the next restart.
 - Nobody can freeze the server by opening a thousand idle connections. A connection that joins
