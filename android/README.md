@@ -62,8 +62,11 @@ which put incoming calls over the lock screen.
 
 ## Limits
 
-- **Screen sharing** is always the whole screen: on Android 14 and newer the app doesn't offer
-  sharing a single app.
+- **Screen sharing** when someone asks to see the screen is the whole screen: on Android 14 and
+  newer the app doesn't offer sharing a single app then, so they can follow along from app to
+  app (some phone makers offer it anyway). Sharing on one's own offers Android's every choice.
+  Android asks each time; no app can skip that. A single app in split screen reaches the others
+  with black bars: the capture keeps the whole screen's shape.
 - **Play Protect** may warn when a build is installed from outside Google Play (as from Android
   Studio): the app can capture the screen and draw over other apps (once allowed).
 - **Plain http** servers load only in debug builds (Android Studio), and WebView grants the

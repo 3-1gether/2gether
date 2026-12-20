@@ -12,6 +12,9 @@ Security and reliability, after a second review of everything.
 - A shared screen keeps up with what you do. It used to reach the other side at about two
   pictures a second, two seconds late, on any connection: the server held the sharer to a
   trickle whenever the screen had been still for a moment. (On the server: no new app needed.)
+- Android: sharing your screen on your own offers Android's every choice, a single app too.
+  When someone asks to see your screen, it is still the whole screen, so they can follow you
+  from app to app.
 - Calls through strict networks keep working. The server's relay stopped taking TCP connections
   after the first call that used it, until the next restart.
 - Nobody can freeze the server by opening a thousand idle connections. A connection that joins

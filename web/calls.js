@@ -2484,7 +2484,7 @@ $('share-screen').onclick = async () => {
     // The app asks first (the small window); a browser's own picker is enough.
     if(window.TwogetherNative && !await shareDialog(c, t('Share your screen')))
         return;
-    startSharing(c);
+    startSharing(c, false);
 };
 
 /**
@@ -2513,12 +2513,15 @@ function shareDialog(c, title) {
 }
 
 
-/** Android asks the user, then sends the screen (see 'twogether-screen'); a browser shows its picker. */
-async function startSharing(c) {
+/** Android asks the user, then sends the screen (see 'twogether-screen'); a browser shows its picker.
+ *  [asked]: someone wants to see it, so the app asks Android for the whole screen, to follow along
+ *  from app to app; on one's own, with Android's every choice (an app before 1.9.7 has only the first). */
+async function startSharing(c, asked) {
     if(current !== c || c.state !== 'active' || c.screen)
         return;
     if(window.TwogetherNative) {
-        native('startScreenShare');
+        let choice = !asked && typeof window.TwogetherNative.startScreenShareWithChoice === 'function';
+        native(choice ? 'startScreenShareWithChoice' : 'startScreenShare');
         return;
     }
     let stream;
@@ -2679,7 +2682,7 @@ async function askedForScreen(username) {
         c.screenRefused.add(username);
         reply('declined');
     } else
-        startSharing(c); // Android, or the browser, asks once more
+        startSharing(c, true); // Android, or the browser, asks once more
 }
 
 /** Android shows the others' drawing over every app only once 2gether may display over other

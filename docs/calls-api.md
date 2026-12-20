@@ -410,7 +410,11 @@ message to the app (`webkit.messageHandlers.twogether`) and returns at once, so 
   second, 1280 px at most, the phone's current orientation) and `"end"` when the user stops it
   from Android's own controls or the call's notification (**Stop sharing**). The page draws them
   on a canvas and sends its `captureStream()`.
-  Android 14+ is asked for the whole screen only (no "a single app" choice).
+  Android 14+ is asked for the whole screen only (no "a single app" choice): the page calls this
+  when someone asked to see the screen.
+- `TwogetherNative.startScreenShareWithChoice()` (Android, 1.9.7+): as `startScreenShare()`, with
+  Android's every choice (a single app too); the page calls it for sharing on one's own, and
+  `startScreenShare()` when the app has no such method.
 - `TwogetherNative.stopScreenShare()` (Android only).
 - `TwogetherNative.setSharingPip(on)` (Android, 1.9.2+): before each share, whether the call goes to
   picture-in-picture while the screen is shared (the page's dialog: off unless chosen, as the small

@@ -439,10 +439,10 @@ class MainActivity : ComponentActivity() {
         if (!active) offerUpdate()
     }
 
-    /** Android's question, for the whole screen: Android 14+ would otherwise offer "a single app" first. */
-    private fun screenCaptureIntent(): Intent {
+    /** Android's question: for the [whole] screen only (Android 14+ would otherwise offer "a single app" first), or with every choice. */
+    private fun screenCaptureIntent(whole: Boolean): Intent {
         val projections = getSystemService(MediaProjectionManager::class.java)
-        return if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
+        return if (whole && Build.VERSION.SDK_INT >= Build.VERSION_CODES.UPSIDE_DOWN_CAKE) {
             projections.createScreenCaptureIntent(MediaProjectionConfig.createConfigForDefaultDisplay())
         } else {
             projections.createScreenCaptureIntent()
@@ -748,11 +748,18 @@ class MainActivity : ComponentActivity() {
             if (fromServer()) runOnUiThread { if (inCall) routes.set(id) }
         }
 
-        /** Asks Android (each time), then sends the screen to the page over a message port ('twogether-screen'). */
+        /** Asks Android (each time) for the whole screen, then sends it to the page over a message port ('twogether-screen'):
+         *  someone asked to see it, to follow along from app to app. */
         @JavascriptInterface
-        fun startScreenShare() {
+        fun startScreenShare() = askForScreen(whole = true)
+
+        /** As [startScreenShare], with Android's every choice (a single app too): sharing on one's own. */
+        @JavascriptInterface
+        fun startScreenShareWithChoice() = askForScreen(whole = false)
+
+        private fun askForScreen(whole: Boolean) {
             if (fromServer()) runOnUiThread {
-                if (inCall && screen == null) askScreen.launch(screenCaptureIntent())
+                if (inCall && screen == null) askScreen.launch(screenCaptureIntent(whole))
             }
         }
 

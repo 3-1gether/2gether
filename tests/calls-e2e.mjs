@@ -739,6 +739,7 @@ try {
           }, 100);
         },
         stopScreenShare: () => { bridgeCalls.push(['stopScreenShare']); clearInterval(window.screenTimer); },
+        startScreenShareWithChoice: () => { TwogetherNative.startScreenShare(); bridgeCalls.at(-1)[0] = 'startScreenShareWithChoice'; },
         setSharingPip: (on) => bridgeCalls.push(['setSharingPip', on]),
         canDrawOnScreen: () => !!window.drawAllowed,
         allowDrawOnScreen: () => bridgeCalls.push(['allowDrawOnScreen']),
@@ -761,7 +762,8 @@ try {
     await bob.waitFor(`${shareAsked(`${ALICE} wants to see your screen`)} && ${pipOff}`, 'bob is asked, the small window off');
     await bob.shot('screen-asked-phone');
     await bob.click('#share-ok');
-    await bob.waitFor(`bridgeCalls.map((c) => c.join(':')).join().includes('setSharingPip:false,startScreenShare')`, 'no small window, then sharing');
+    // Asked: the whole screen (startScreenShare), not Android's every choice.
+    await bob.waitFor(`bridgeCalls.map((c) => c.join(':')).join().endsWith('setSharingPip:false,startScreenShare')`, 'no small window, then the whole screen');
     // Sharing from the app: may alice's drawing show over his apps? Not yet.
     await bob.waitFor(confirmTitle(`Let ${ALICE} point at things on your screen?`), 'bob asked about drawing');
     await bob.shot('draw-allow-phone');
@@ -805,14 +807,17 @@ try {
     await bob.waitFor(`${shareAsked('Share your screen')} && ${pipOff}`, 'bob asked first, the small window off');
     await bob.click('#share-pip');
     await bob.click('#share-ok');
-    await bob.waitFor(`bridgeCalls.map((c) => c.join(':')).join().endsWith('setSharingPip:true,startScreenShare') && ${pressed} === 'true'`, 'small window on, then sharing');
+    // On his own: Android's every choice, a single app too.
+    await bob.waitFor(`bridgeCalls.map((c) => c.join(':')).join().endsWith('setSharingPip:true,startScreenShareWithChoice') && ${pressed} === 'true'`, 'small window on, then sharing with every choice');
     await fromMenu(bob, '#share-screen');
     await bob.waitFor(`bridgeCalls.at(-1)[0] === 'stopScreenShare' && ${pressed} === 'false'`, 'bob stopped again');
     await alice.waitFor(`!document.getElementById('call').classList.contains('has-screen') && !document.querySelector('#grid .tile')`, 'the screen is gone for alice');
-    // Stopped from Android's own controls: 'end' on the port.
+    // Stopped from Android's own controls: 'end' on the port. An app before 1.9.7 has no choice to offer: the whole screen.
+    await bob.ev(`delete TwogetherNative.startScreenShareWithChoice; true`);
     await fromMenu(bob, '#share-screen');
     await bob.waitFor(shareAsked('Share your screen'), 'bob asked first');
     await bob.click('#share-ok');
+    await bob.waitFor(`bridgeCalls.at(-1)[0] === 'startScreenShare'`, 'an older app: the whole screen');
     await alice.waitFor(sees, 'shared again', 20000);
     await bob.ev(`screenPort.postMessage('end'); true`);
     await bob.waitFor(`${pressed} === 'false'`, 'bob stopped by Android');

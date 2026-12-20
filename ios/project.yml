@@ -6,7 +6,7 @@ options:
 settings:
   base:
     MARKETING_VERSION: "1.9.7"
-    CURRENT_PROJECT_VERSION: "18"
+    CURRENT_PROJECT_VERSION: "19"
     SWIFT_VERSION: "5.0"
     # Your Apple team id (Xcode → Settings → Accounts), or pick the team in Signing & Capabilities.
     DEVELOPMENT_TEAM: ""
