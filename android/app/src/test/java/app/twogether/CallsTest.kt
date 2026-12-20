@@ -85,6 +85,39 @@ class CallsTest {
         assertFalse(sameOrigin(null, null))
         assertFalse(sameOrigin("not a url", "not a url"))
         assertFalse(sameOrigin("about:blank", "about:blank"))
+        assertTrue(sameOrigin("HTTPS://Host/", "https://host"))
+        assertTrue(sameOrigin("https://host:/", "https://host:0443"))
+        assertFalse(sameOrigin("https://host:99999999999/", "https://host"))
+        assertFalse(sameOrigin("https:///", "https:///"))
+    }
+
+    @Test
+    fun readsTheServerWhateverFollowsIt() {
+        val server = "https://family.example"
+        // Chromium loads these; java.net.URI refused them, and the page was no longer the server's.
+        for (odd in listOf("|", " ", "^", "{}", "%", "\"")) {
+            assertTrue(odd, sameOrigin("https://family.example/calls/?x=$odd", server))
+            assertTrue(odd, sameOrigin("https://family.example/a${odd}b#$odd", "$server/"))
+            assertTrue(odd, sameOrigin("https://family.example?$odd", server))
+            assertTrue(odd, isCallsPage("https://family.example/calls/?x=$odd#$odd", server))
+            assertTrue(odd, isCallsPage("https://family.example/calls/a${odd}b", server))
+            assertFalse(odd, isCallsPage("https://family.example/a${odd}b/calls/", server))
+            assertFalse(odd, sameOrigin("https://evil.example/calls/?x=$odd", server))
+            // In the server itself they make it another, or none.
+            assertFalse(odd, sameOrigin("https://family.example$odd/calls/", server))
+            assertFalse(odd, sameOrigin("https://family.example${odd}.evil.example/", server))
+            assertFalse(odd, sameOrigin("https://family.example${odd}@evil.example/", server))
+        }
+        // Look-alikes stay someone else's: user info, a tab (Chromium drops it), an escaped dot (Chromium reads it).
+        assertFalse(sameOrigin("https://family.example@evil.example/?x=|", server))
+        assertFalse(sameOrigin("https://family.example:443@evil.example/calls/", server))
+        assertFalse(sameOrigin("https://family.example\t.evil.example/", server))
+        assertFalse(sameOrigin("https://family.example%2eevil.example/", server))
+        assertFalse(sameOrigin("https://family.example.evil.example/?x=|", server))
+        assertFalse(sameOrigin("https:/family.example/?x=://family.example", server))
+        // A backslash ends the server, as Chromium's slash: what follows isn't user info.
+        assertFalse(sameOrigin("https://evil.example\\@family.example/?x=|", server))
+        assertTrue(sameOrigin("https://family.example\\@evil.example/?x=|", server))
     }
 
     @Test
@@ -116,6 +149,59 @@ class CallsTest {
         assertNull(linkFragment("settings"))
         assertNull(linkFragment(""))
         assertNull(linkFragment(null))
+    }
+
+    @Test
+    fun readsLinksAsTheWebViewWill() {
+        // An invite survives.
+        assertEquals("https://family.example/calls/#u=alice&code=abc", linkUrl("twogether://family.example/calls/#u=alice&code=abc"))
+        assertEquals("https://family.example:8443/calls/?x=1", linkUrl("twogether://family.example:8443/calls/?x=1"))
+        // What a Uri built in parts calls its path (and no fragment) calls or answers in the WebView.
+        assertEquals("https://family.example/calls/", linkUrl("twogether://family.example/calls/#call=eve&video=1"))
+        assertEquals("https://family.example/calls/", linkUrl("twogether://family.example/calls/#accept=id1"))
+        assertEquals("https://family.example/calls/", linkUrl("twogether://family.example/calls/#decline=id1"))
+        assertEquals("https://family.example/calls/?x=1", linkUrl("twogether://family.example/calls/?x=1#call=eve"))
+        assertEquals("https://family.example", linkUrl("twogether://family.example#call=eve"))
+        // The first "#" starts the fragment, whatever follows.
+        assertEquals("https://family.example/calls/", linkUrl("twogether://family.example/calls/#\tcall=eve#u=alice"))
+        assertNull(linkUrl("twogether:/calls/#u=alice"))
+        assertNull(linkUrl("https://family.example/calls/"))
+    }
+
+    @Test
+    fun readsALinksServerAsTheWebViewWill() {
+        assertEquals("https://family.example/", linkServer("https://family.example/calls/#accept=id1"))
+        assertEquals("https://family.example:8443/", linkServer("https://family.example:8443"))
+        assertEquals("http://family.example/", linkServer("http://family.example?x=1"))
+        // "#", "?" and "\" end the server as "/" does: what follows isn't user info.
+        assertEquals("https://family.example/", linkServer("https://family.example#@evil.example/"))
+        assertEquals("https://family.example/", linkServer("https://family.example?@evil.example/"))
+        assertEquals("https://evil.example/", linkServer("https://evil.example\\@family.example/"))
+        // Reads as family.example, is evil.example.
+        assertNull(linkServer("https://family.example:443@evil.example/calls/"))
+        assertNull(linkServer("https://family.example@evil.example"))
+        // Chromium skips the extra slashes: evil.example. Refused by what reads the server next.
+        assertEquals("https:///", linkServer("https:///evil.example/"))
+        assertNull(serverName("https:///"))
+        assertNull(linkServer("https:/family.example/?x=://evil.example"))
+        assertNull(linkServer("twogether://family.example/"))
+        assertEquals("https://Family.Example/", linkServer("HTTPS://Family.Example/calls/"))
+    }
+
+    @Test
+    fun takesPushesOnlyFromTheServersProject() {
+        val server = "https://family.example"
+        assertTrue(ownPush("123456789012", "123456789012", "https://family.example/", server))
+        // Saved by an older version: no server with it until the next registration.
+        assertTrue(ownPush("123456789012", "123456789012", null, server))
+        // Another project's (a server used earlier), naming this server.
+        assertFalse(ownPush("210987654321", "123456789012", "https://family.example/", server))
+        assertFalse(ownPush("210987654321", "123456789012", null, server))
+        // The project saved is still the earlier server's.
+        assertFalse(ownPush("123456789012", "123456789012", "https://evil.example/", server))
+        // No project saved: nothing is this server's.
+        assertFalse(ownPush("123456789012", null, null, server))
+        assertFalse(ownPush(null, null, null, server))
     }
 
     @Test

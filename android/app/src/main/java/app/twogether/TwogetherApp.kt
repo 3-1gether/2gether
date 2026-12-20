@@ -10,6 +10,8 @@ class TwogetherApp : Application() {
         val prefs = getSharedPreferences(MainActivity.PREFS, MODE_PRIVATE)
         val pins = prefs.all.keys.filter { it.startsWith("pin:") }
         if (pins.isNotEmpty()) prefs.edit().apply { pins.forEach { remove(it) } }.apply()
+        // Before a push can ring: the process died ringing louder, and the alarm volume stayed at its highest.
+        Ringer.restoreAlarmVolume(this)
         Push.startFirebase(this)
     }
 }

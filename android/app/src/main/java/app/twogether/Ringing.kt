@@ -50,6 +50,8 @@ object Push {
     private const val KEY_SESSION = "calls.session"
     private const val KEY_TOKEN = "calls.token"
     private const val KEY_FIREBASE = "calls.firebase"
+    /** The server [KEY_FIREBASE] was fetched from; absent while it's one an older version saved. */
+    private const val KEY_FIREBASE_SERVER = "calls.firebase-server"
 
     private fun prefs(context: Context) = context.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE)
 
@@ -88,9 +90,10 @@ object Push {
         prefs(context).edit().putString(KEY_SERVER, server).putString(KEY_SESSION, session).apply()
         val app = context.applicationContext
         thread {
-            // The server's Firebase project, as it says now (unreachable: the one saved last).
-            account(app)?.firebase()?.onSuccess { ids ->
-                prefs(app).edit().apply { if (ids == null) remove(KEY_FIREBASE) else putString(KEY_FIREBASE, ids) }.apply()
+            // The server's Firebase project, as it says now (unreachable: the one saved last), with the server it's of ([sentBy]).
+            CallsAccount(server, session).firebase().onSuccess { ids ->
+                prefs(app).edit().apply { if (ids == null) remove(KEY_FIREBASE) else putString(KEY_FIREBASE, ids) }
+                    .putString(KEY_FIREBASE_SERVER, server).apply()
             }
             startFirebase(app)
             val ids = prefs(app).getString(KEY_FIREBASE, null) ?: return@thread
@@ -100,6 +103,13 @@ object Push {
             ready()
             FirebaseMessaging.getInstance().token.addOnSuccessListener { token -> thread { sendToken(app, token) } }
         }
+    }
+
+    /** Whether a push's [sender] (RemoteMessage.from: its Firebase project's number) is the project saved for [server] ([ownPush]). */
+    fun sentBy(context: Context, sender: String?, server: String): Boolean {
+        val prefs = prefs(context)
+        val senderId = prefs.getString(KEY_FIREBASE, null)?.let { runCatching { JSONObject(it).getString("senderId") }.getOrNull() }
+        return ownPush(sender, senderId, prefs.getString(KEY_FIREBASE_SERVER, null), server)
     }
 
     /** Blocking. Also called when FCM rotates the token. */
@@ -134,6 +144,7 @@ class CallMessagingService : FirebaseMessagingService() {
             is Incoming -> {
                 val account = Push.account(this) ?: return
                 if (!sameOrigin(push.server, account.server)) return
+                if (!Push.sentBy(this, message.from, account.server)) return // push.server is only what the sender wrote
                 if (MainActivity.callActive) return // the call's page shows it: call waiting
                 if (isCallsPage(MainActivity.resumedUrl, account.server)) {
                     // The page shows the call and the app rings for it (Ringer.ringHere): louder, if asked.
@@ -148,6 +159,7 @@ class CallMessagingService : FirebaseMessagingService() {
                 val call = push.missed ?: return
                 val account = Push.account(this) ?: return
                 if (!sameOrigin(call.server, account.server)) return
+                if (!Push.sentBy(this, message.from, account.server)) return
                 if (isCallsPage(MainActivity.resumedUrl, account.server)) return // the page shows it
                 Missed.notify(this, call, account.server, Avatars.get(this, account, call.from, call.avatar))
             }
@@ -344,9 +356,10 @@ object Ringer {
      *  ringing stops), for [RING_MS] at most.
      *  shortcut: played by this process without a foreground service, so it stops if Android ends
      *  the process meanwhile; move it into one if phones turn out to cut it short. */
+    @SuppressLint("ApplySharedPref") // on disk before the volume rises: a process that dies ringing gives it back at its next start (TwogetherApp)
     private fun louden(context: Context, audio: AudioManager, id: String) {
         val prefs = context.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE)
-        if (!prefs.contains(KEY_ALARM_VOLUME)) prefs.edit().putInt(KEY_ALARM_VOLUME, audio.getStreamVolume(AudioManager.STREAM_ALARM)).apply()
+        if (!prefs.contains(KEY_ALARM_VOLUME)) prefs.edit().putInt(KEY_ALARM_VOLUME, audio.getStreamVolume(AudioManager.STREAM_ALARM)).commit()
         runCatching { audio.setStreamVolume(AudioManager.STREAM_ALARM, audio.getStreamMaxVolume(AudioManager.STREAM_ALARM), 0) }
         synchronized(this) {
             if (loud?.first == id) return // asked again
@@ -374,7 +387,9 @@ object Ringer {
         restoreAlarmVolume(context)
     }
 
-    private fun restoreAlarmVolume(context: Context) {
+    /** The alarm volume as it was before a louder ring, unless one is ringing; also at the app's start, for a process that died ringing. */
+    fun restoreAlarmVolume(context: Context) {
+        if (loud != null) return // another call's: it gives the volume back when it stops
         val prefs = context.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE)
         val volume = prefs.getInt(KEY_ALARM_VOLUME, -1)
         if (volume >= 0) {

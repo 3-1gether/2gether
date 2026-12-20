@@ -1,6 +1,8 @@
 # Performance: twogether vs Galène
 
-CPU and memory of the twogether server compared with the reference Galène (Go) under the same load: real browsers publishing and receiving camera and microphone through each server, measured with [`tests/bench-servers.mjs`](../tests/bench-servers.mjs).
+CPU and memory of the twogether server compared with the reference Galène (Go) under the same load: real browsers publishing and receiving camera and microphone through each server, measured with `tests/bench-servers.mjs`.
+
+> The measuring scripts (`tests/bench-servers.mjs`, `tests/video-integrity.mjs`) and the meeting page they drove (`tests/meeting-ui/`) were removed after 1.9.6: they need Galène's group pages, which this server no longer serves. They are in the repository's history, last in the 1.9.6 commit.
 
 This document has two parts:
 
@@ -155,7 +157,7 @@ Both servers ran with the same command line and a minimal environment (`PATH` an
 
 ### Method
 
-For each server, scenario and repeat, [`tests/bench-servers.mjs`](../tests/bench-servers.mjs) does the following:
+For each server, scenario and repeat, `tests/bench-servers.mjs` does the following:
 
 1. Starts a fresh server process. Only one server runs at a time, on a port in 127.0.0.1:8600–8619.
 2. Reads `VmRSS` and `Threads` as soon as the HTTP port is listening ("at listen"), and again 10 s later.
@@ -366,6 +368,8 @@ This is the performance problem this comparison found: **twogether's per-packet 
 - **Tuning.** Galène is a plain `go build` (no PGO). In the original comparison twogether used the default release profile; since optimisation step 2 it builds with fat LTO and `codegen-units = 1`. Neither uses PGO.
 
 ## Reproducing
+
+With the scripts from the repository's history (see the note at the top) and a server built with Galène's group pages:
 
     cargo build --release -p twogether
     TWOGETHER_BIN=target/release/twogether GALENE_BIN=/path/to/galene \

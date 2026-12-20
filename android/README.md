@@ -5,7 +5,8 @@ to six people, see [../docs/calls-api.md](../docs/calls-api.md)); an address wit
 "This address isn't a 2gether server." The web page does the call; the app adds what a browser
 tab lacks on a phone:
 
-- asks Android for camera and microphone when the page wants them;
+- asks Android for camera and microphone when the page wants them, and asks once more before
+  another server's pages get them;
 - incoming calls ring while the app is closed (Firebase Cloud Messaging, through the server's
   own Firebase project, see below): a full-screen call screen over the lock screen, or a call
   notification with Accept and Decline; it tells the caller how the phone rings (sound,
@@ -17,11 +18,12 @@ tab lacks on a phone:
 - keeps the call alive in the background (foreground service with an "In a call"
   notification), keeps the screen on, and turns it off at your ear during voice calls;
 - picture-in-picture when you leave the app during a call;
-- downloads save to Downloads; file pickers work;
+- file pickers work;
 - only https, with a certificate the phone trusts: an invalid one (self-signed, expired, for
   another name) is refused, with no way to trust it anyway, since on a fake Wi-Fi that one tap
-  would hand over the calls ("Change server" then offers the picker); debug builds also allow
-  plain http, for a local test server;
+  would hand over the calls ("Change server" then offers the picker); the page ends under this
+  or any other error screen, and a call in it too; debug builds also allow plain http, for a
+  local test server;
 - opens `twogether://host:port/…` links (as `https://host:port/…`), asking first when the link
   names a server other than the saved one; https links stay in the browser;
 - shows the caller's name and picture on the incoming-call screen and notification;

@@ -5,6 +5,64 @@ and on the server (the calls app and back office come from the server, so a serv
 every phone without a new app). The iOS app is source only, not built or released yet; it carries
 the same version.
 
+## 1.9.7 (2026-12-19)
+
+Security and reliability, after a second review of everything.
+
+- Calls through strict networks keep working. The server's relay stopped taking TCP connections
+  after the first call that used it, until the next restart.
+- Nobody can freeze the server by opening a thousand idle connections. A connection that joins
+  no call is closed after 20 seconds, the server raises its own limit on open files, and a
+  person can publish at most eight streams at once.
+- A participant can no longer replace someone else's video with a second connection: the 1.9.6
+  fix could be got round.
+- Android: another app on the phone can no longer make 2gether call someone or answer a call.
+- Android: the phone keeps ringing for later calls after the app was swiped away during a call.
+- The apps ask before another server's pages get the camera and microphone ("Allow
+  family.example to use the camera and microphone?"): a link can point the app at a stranger's
+  server. A server the phone used before can no longer ring it as the current one.
+- Someone in your call can't keep a "wants to see your screen" question over the Hang up
+  button: after you say not now, they can't ask again in that call, and the question closes
+  with the call.
+- Nobody can take a name or username that someone else already has, and "… is calling" during
+  a call shows the username too. Persian names with a half-space are accepted again.
+- A wait after wrong passwords is the guesser's own: someone guessing at your account no longer
+  locks you out, and the wait no longer tells which usernames exist.
+- An incoming call can be answered while a dialog is open.
+- A reset or invite link works on the first tap, also on a phone that held an old sign-in.
+- "… is listening in" can't be dodged by reconnecting, also pops up as a message (the line
+  under the name is hidden after a tap on the video), and no longer appears for a real
+  participant added while your phone was offline.
+- An account rings on at most eight phones; older registrations make way for newer ones.
+- The calls page and the back office have one address each and stricter content rules: no
+  other site can frame them through another spelling of the address.
+- Data files are on disk before they replace the old ones (a power cut could wipe one), and a
+  file the server can't read is kept aside, not overwritten.
+- The server's log holds no addresses and no names: it says what happened, not who or from where.
+- A sign-in link waits for a tap on Sign in, in the app too: a link someone sends you can no
+  longer sign your app into their account by itself.
+- Android: an error screen (no connection, a certificate that isn't valid) or the server
+  picker now ends the page under it, and a call in it: the call used to go on unseen, with
+  the microphone and camera on.
+- Android: the alarm volume goes back to what it was when the app starts, if the app was
+  closed while it rang louder: it could stay at its highest.
+- Android: a link with an unusual character ("|", a space) no longer leaves the app without
+  its call service and ringing until the next start.
+- Android: someone's drawing over your shared screen no longer risks blocking your taps in
+  other apps (Android 12 and later), and is on the screen only while there is a line to show.
+- A photo that claims more than 2048 pixels a side is refused: a few bytes could claim a
+  picture too large for a phone to show.
+- A call partner can't make your screen show a made-up battery level, and the page ignores
+  Galène's file-transfer messages, which it never used.
+- An account keeps at most 16 pages connected for events (the oldest makes way), and one that
+  stops reading is closed after 20 seconds. The session is no longer accepted in that
+  connection's address, where very old pages put it: addresses end up in logs.
+- A question asked right after another was closed (Remove? Delete?) could be answered "no" by
+  itself and then do nothing; each question now gets its own answer.
+- The server reads its settings file only when it changed, not on every request.
+- Removed: the old meeting page kept for tests, and a file-saving bridge in the Android app
+  that nothing used.
+
 ## 1.9.6 (2026-12-19)
 
 Security, after a review of the server, the calls page and the apps.

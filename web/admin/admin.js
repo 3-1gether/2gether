@@ -399,8 +399,9 @@ function confirmAction(text, action) {
         $('confirm-text').textContent = text;
         $('confirm-ok').textContent = action;
         $('confirm-ok').onclick = () => { $('confirm-dialog').close(); resolve(true); };
-        $('confirm-dialog').onclose = () => resolve(false);
         $('confirm-dialog').showModal();
+        // Not while it's open: that is the close event of an earlier question, on its way still.
+        $('confirm-dialog').onclose = () => $('confirm-dialog').open || resolve(false);
     });
 }
 
@@ -416,7 +417,7 @@ const LINKS = {
     plain: {title: 'Invite link', points: [OPENS, 'Their username is filled in: they type their password and they’re signed in.',
         'It works any number of times and doesn’t expire.', IGNORED]},
     signin: {title: 'Sign-in link', points: [OPENS,
-        'It signs them in without their password (in a phone’s browser, after a tap on Sign in).',
+        'It signs them in without their password, after a tap on Sign in.',
         'Their password stays the same, and their other phones stay signed in.', IGNORED]},
     reset: {title: 'Password reset link', points: [OPENS, 'They choose a new password, and they’re signed in.',
         'Until then they can’t sign in: their old password no longer works, and their phones are signed out.', IGNORED]},

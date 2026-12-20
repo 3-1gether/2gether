@@ -41,8 +41,8 @@ const TOKEN_HOURS: i64 = 12;
 
 // ---------- settings and state ----------
 
-/// `data/calls.json`, re-read on every use.
-#[derive(Deserialize)]
+/// `data/calls.json`, read again whenever it changes.
+#[derive(Clone, Deserialize)]
 #[serde(default)]
 pub struct Settings {
     pub group: String,
@@ -89,8 +89,22 @@ pub fn is_call_group(name: &str) -> bool {
 }
 
 pub fn settings() -> Settings {
+    // Asked for on every request: the file is read again only when it changed.
+    // shortcut: a change in the same clock tick that keeps the length isn't seen until the next one; hash the file if settings are ever written by a program.
+    type Stamp = Option<(std::time::SystemTime, u64)>;
+    static LAST: Mutex<Option<(PathBuf, Stamp, Settings)>> = Mutex::new(None);
     let path = data_dir().join("calls.json");
-    match std::fs::read(&path) {
+    let stamp = std::fs::metadata(&path)
+        .ok()
+        .and_then(|m| Some((m.modified().ok()?, m.len())));
+    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    if let Some((p, s, v)) = &*last
+        && *p == path
+        && *s == stamp
+    {
+        return v.clone();
+    }
+    let v = match std::fs::read(&path) {
         Ok(data) => serde_json::from_slice(&data).unwrap_or_else(|e| {
             log::info!("{}: {e}", path.display());
             Settings::default()
@@ -101,7 +115,9 @@ pub fn settings() -> Settings {
             }
             Settings::default()
         }
-    }
+    };
+    *last = Some((path, stamp, v.clone()));
+    v
 }
 
 /// Sets the directories and creates the calls groups if they don't exist: the accounts group, and
@@ -219,11 +235,47 @@ pub fn new_username(u: &str) -> bool {
 }
 
 /// A name as entered: trimmed, at most 64 characters, no control characters and none that could
-/// make it display as something else.
+/// make it display as something else. The zero-width non-joiner stays: Persian spelling needs it
+/// (and [`name_key`] ignores it, so it can't make a look-alike).
 fn clean_name(n: &str) -> Option<String> {
     let n = n.trim();
-    let bad = |c: char| c.is_control() || deceptive(c);
+    let bad = |c: char| c.is_control() || (deceptive(c) && c != '\u{200c}');
     (n.chars().count() <= 64 && !n.chars().any(bad)).then(|| n.to_owned())
+}
+
+/// How names are compared for look-alikes: without case, spaces, and the characters that show as
+/// nothing (Unicode's default-ignorable ones, and the blank Braille pattern).
+fn name_key(n: &str) -> String {
+    let unseen = |c: char| {
+        c.is_whitespace()
+            || c.is_control()
+            || deceptive(c)
+            || matches!(c, '\u{ad}' | '\u{34f}' | '\u{61c}' | '\u{115f}' | '\u{1160}' | '\u{17b4}' | '\u{17b5}'
+                | '\u{180b}'..='\u{180f}' | '\u{2060}'..='\u{206f}' | '\u{2800}' | '\u{3164}'
+                | '\u{fe00}'..='\u{fe0f}' | '\u{ffa0}' | '\u{fff0}'..='\u{fffb}' | '\u{1bca0}'..='\u{1bca3}'
+                | '\u{1d173}'..='\u{1d17a}' | '\u{e0000}'..='\u{e0fff}')
+    };
+    n.chars()
+        .filter(|c| !unseen(*c))
+        .flat_map(char::to_lowercase)
+        .collect()
+}
+
+/// Whether `name` is how another account than `user` is shown, by its name or its username: nobody
+/// passes for someone else. Names taken before this rule stay.
+fn name_taken(st: &mut State, user: &str, name: &str) -> bool {
+    let key = name_key(name);
+    // shortcut: reads every account's name, fine for a family-sized server; index the keys if that grows.
+    let users = config::store()
+        .get_description(&settings().group)
+        .ok()
+        .and_then(|d| d.users.clone())
+        .unwrap_or_default();
+    !key.is_empty()
+        && users
+            .keys()
+            .filter(|u| *u != user)
+            .any(|u| name_key(u) == key || name_key(&st.user(u).name) == key)
 }
 
 fn now() -> OffsetDateTime {
@@ -423,6 +475,10 @@ async fn register(body: Bytes) -> ApiResult {
         return Err(err(StatusCode::BAD_REQUEST, "invalid username"));
     }
     check_password(&c.password)?;
+    // Until they choose a name, the username is what others see.
+    if name_taken(&mut lock(), &c.username, &c.username) {
+        return Err(err(StatusCode::CONFLICT, "this username is taken"));
+    }
     let pw = hash_password(c.password).await?;
     let (g, u, p) = (group.clone(), c.username.clone(), pw.clone());
     // As the admin API does: create the user, then set its password.
@@ -435,7 +491,7 @@ async fn register(body: Bytes) -> ApiResult {
         ConfError::TagMismatch => err(StatusCode::CONFLICT, "this username is taken"),
         e => internal(e),
     })?;
-    log::info!("Calls: registered {}", c.username);
+    log::info!("Calls: an account registered");
     let session = new_session(&c.username, &pw);
     Ok(reply(
         StatusCode::CREATED,
@@ -444,10 +500,13 @@ async fn register(body: Bytes) -> ApiResult {
 }
 
 /// Checks a password against the account, delaying failures as Galène does. After a few wrong
-/// ones the account's password isn't checked for a while (galene-config's throttle, shared with
-/// Galène's own password checks): 429.
+/// ones from the same sender, that sender's passwords for the account aren't checked for a while
+/// (galene-config's throttle, shared with Galène's own password checks): 429. Names that don't
+/// exist count the same, so the 429 doesn't tell which do.
 async fn verify(group: &str, user: &str, password: String) -> Result<Password, ApiError> {
-    if galene_config::throttle::wait(group, user).is_some() {
+    use galene_config::throttle;
+    let who = galene::web::sender();
+    if throttle::from_sender(who, || throttle::wait(group, user)).is_some() {
         return Err(err(
             StatusCode::TOO_MANY_REQUESTS,
             "Too many wrong passwords. Try again in a few minutes.",
@@ -462,13 +521,19 @@ async fn verify(group: &str, user: &str, password: String) -> Result<Password, A
     let good = match entry {
         Some(a) => {
             blocking(move || {
-                galene_config::throttle::matches(&g, &u, &a.password, &password)
+                throttle::from_sender(who, || throttle::matches(&g, &u, &a.password, &password))
                     .unwrap_or(false)
                     .then_some(a.password)
             })
             .await?
         }
-        None => None,
+        None => {
+            // Not a name too long to be one: the table of failures would hold whatever was sent.
+            if valid_username(user) {
+                throttle::from_sender(who, || throttle::record(group, user, false));
+            }
+            None
+        }
     };
     if good.is_none() {
         tokio::time::sleep(Duration::from_millis(200)).await;
@@ -560,6 +625,10 @@ fn rename(user: &str, body: &Bytes) -> ApiResult {
         )
     })?;
     let mut st = lock();
+    // Their own name as it is can be saved again, even one taken before the rule.
+    if st.user(user).name != name && name_taken(&mut st, user, &name) {
+        return Err(err(StatusCode::CONFLICT, "this name is taken"));
+    }
     st.user(user).name = name;
     st.save_user(user);
     profile_changed(&mut st, user);
@@ -608,7 +677,7 @@ async fn claim(body: Bytes) -> ApiResult {
     blocking(move || config::store().set_user_password(&g, &u, false, p))
         .await?
         .map_err(internal)?;
-    log::info!("Calls: {} chose a password", c.username);
+    log::info!("Calls: an account chose its password with an invite");
     let session = new_session(&c.username, &pw);
     let (name, avatar) = lock().profile(&c.username);
     ok(json!({"session": session, "username": c.username, "name": name, "avatar": avatar}))
@@ -648,7 +717,7 @@ async fn sign_in(body: Bytes) -> ApiResult {
             "this sign-in link has expired or was already used",
         ));
     };
-    log::info!("Calls: {} signed in with a link", c.username);
+    log::info!("Calls: an account signed in with a link");
     let session = new_session(&c.username, &pw);
     let (name, avatar) = lock().profile(&c.username);
     ok(json!({"session": session, "username": c.username, "name": name, "avatar": avatar}))
@@ -656,8 +725,37 @@ async fn sign_in(body: Bytes) -> ApiResult {
 
 const MAX_AVATAR: usize = 256 * 1024;
 
-/// A JPEG of at most 256 KiB (the web app sends 256×256), kept as sent: the server never
-/// decodes it, and serves it only as image/jpeg with nosniff.
+/// The most pixels a side: the web app sends at most 1024, and a picture is shown full screen to
+/// whoever its owner calls.
+const MAX_AVATAR_SIDE: u16 = 2048;
+
+/// A JPEG's width and height, from its frame header; None if it isn't where one belongs.
+fn jpeg_size(b: &[u8]) -> Option<(u16, u16)> {
+    let mut i = 2; // past the start marker
+    loop {
+        // Any number of FF may come before a segment's kind.
+        while b.get(i + 1) == Some(&0xff) {
+            i += 1;
+        }
+        // A segment: FF, its kind, and its length (which counts its own two bytes).
+        let seg = b.get(i..i + 4)?;
+        if seg[0] != 0xff {
+            return None;
+        }
+        // Frame headers are C0 to CF, but for C4, C8 and CC (tables).
+        if (0xc0..=0xcf).contains(&seg[1]) && !matches!(seg[1], 0xc4 | 0xc8 | 0xcc) {
+            let d = b.get(i + 5..i + 9)?;
+            return Some((
+                u16::from_be_bytes([d[2], d[3]]),
+                u16::from_be_bytes([d[0], d[1]]),
+            ));
+        }
+        i += 2 + usize::from(u16::from_be_bytes([seg[2], seg[3]])).max(2);
+    }
+}
+
+/// A JPEG of at most 256 KiB and 2048 pixels a side, kept as sent: the server reads only its
+/// size, and serves it only as image/jpeg with nosniff.
 async fn set_avatar(headers: HeaderMap, body: Bytes) -> ApiResult {
     let a = auth(&headers)?;
     store_avatar(&a.user, &body)
@@ -672,6 +770,20 @@ fn store_avatar(user: &str, body: &Bytes) -> ApiResult {
     }
     if !(body.starts_with(&[0xff, 0xd8, 0xff]) && body.ends_with(&[0xff, 0xd9])) {
         return Err(err(StatusCode::BAD_REQUEST, "the picture must be a JPEG"));
+    }
+    // What it says it is, before anyone's phone believes it: a few bytes can claim 65535 × 65535.
+    match jpeg_size(body) {
+        Some((w, h)) if w == 0 || h == 0 => {
+            return Err(err(StatusCode::BAD_REQUEST, "the picture must be a JPEG"));
+        }
+        Some((w, h)) if w.max(h) <= MAX_AVATAR_SIDE => {}
+        Some(_) => {
+            return Err(err(
+                StatusCode::PAYLOAD_TOO_LARGE,
+                "the picture is too large",
+            ));
+        }
+        None => return Err(err(StatusCode::BAD_REQUEST, "the picture must be a JPEG")),
     }
     let mut st = lock();
     let file = st.avatar_file(user);
@@ -864,10 +976,15 @@ struct PushRegistration {
     device: String,
 }
 
+/// The most devices an account gets its calls on.
+const MAX_PUSH_TOKENS: usize = 8;
+
 async fn add_push(headers: HeaderMap, body: Bytes) -> ApiResult {
     let a = auth(&headers)?;
     let p: PushRegistration = parse(&body)?;
-    if p.token.is_empty() || p.token.len() > 4096 {
+    // Firebase gives no format for its tokens: at least text without spaces, as it sends them.
+    if p.token.is_empty() || p.token.len() > 4096 || !p.token.bytes().all(|b| b.is_ascii_graphic())
+    {
         return Err(err(StatusCode::BAD_REQUEST, "bad token"));
     }
     let version = clean_name(&p.version)
@@ -924,6 +1041,9 @@ async fn add_push(headers: HeaderMap, body: Bytes) -> ApiResult {
         device: p.device,
         registered,
     });
+    // The oldest go: pushes are sent in turn, so one account's pile would delay everyone's ringing.
+    let extra = d.push.len().saturating_sub(MAX_PUSH_TOKENS);
+    d.push.drain(..extra);
     st.save_user(&a.user);
     no_content()
 }
@@ -1423,9 +1543,9 @@ fn people(st: &mut State, users: &[String]) -> Value {
     )
 }
 
-/// Tells everyone in a call who is in it, and who is ringing for it.
-fn members(st: &mut State, id: &str) {
-    let Some(c) = st.calls.get(id) else { return };
+/// The `members` event of a call (who is in it, and who is ringing for it), and who is in it.
+fn members_event(st: &mut State, id: &str) -> Option<(Vec<String>, Value)> {
+    let c = st.calls.get(id)?;
     let joined = c.joined();
     let ringing: Vec<(String, String)> = c
         .ringing_added()
@@ -1443,6 +1563,14 @@ fn members(st: &mut State, id: &str) {
         );
     }
     let ev = json!({"type": "members", "id": id, "members": list});
+    Some((joined, ev))
+}
+
+/// Tells everyone in a call who is in it, and who is ringing for it.
+fn members(st: &mut State, id: &str) {
+    let Some((joined, ev)) = members_event(st, id) else {
+        return;
+    };
     for u in &joined {
         st.emit(u, &ev);
     }
@@ -1583,7 +1711,7 @@ fn add(mut st: MutexGuard<'_, State>, id: &str, a: &Auth, body: &Bytes) -> ApiRe
     let targets = push_targets(&mut st, &p.to, None);
     let ring = st.ring_timeout;
     drop(st);
-    log::info!("Calls: {} added {} to a call", a.user, p.to);
+    log::info!("Calls: someone was added to a call");
     push::send(
         targets,
         incoming_push_data(id, &a.user, &name, avatar, video),
@@ -1705,25 +1833,12 @@ fn accept(mut st: MutexGuard<'_, State>, id: &str, a: &Auth) -> ApiResult {
 
 // ---------- events ----------
 
-#[derive(Deserialize)]
-struct EventsQuery {
-    #[serde(default)]
-    session: String,
-}
-
-async fn events(Query(q): Query<EventsQuery>, req: Request) -> Response {
+async fn events(req: Request) -> Response {
     if galene::web::origin_allowed(req.headers(), false).is_none() {
         return err(StatusCode::FORBIDDEN, "origin not allowed").into_response();
     }
-    // The session comes as the socket's first message, not in the URL, which servers and
-    // proxies log. ?session= still works for pages loaded before that.
-    let a = match q.session.as_str() {
-        "" => None,
-        token => match session_auth(token) {
-            Ok(a) => Some(a),
-            Err(e) => return e.into_response(),
-        },
-    };
+    // The session comes as the socket's first message, never in the URL, which servers and
+    // proxies log (?session= worked until 1.9.7, for pages loaded before 1.9.6).
     match WebSocketUpgrade::from_request(req, &()).await {
         // Pages send only their session, so nobody gets to make the server read (or parse) 64 MiB
         // before signing in.
@@ -1731,14 +1846,10 @@ async fn events(Query(q): Query<EventsQuery>, req: Request) -> Response {
             up.max_message_size(4096)
                 .max_frame_size(4096)
                 .on_upgrade(move |mut ws| async move {
-                    let a = match a {
-                        Some(a) => a,
-                        None => match first_message_auth(&mut ws).await {
-                            Some(a) => a,
-                            None => return, // closed: the page asks the API, gets 401 and signs out
-                        },
-                    };
-                    event_socket(ws, a).await
+                    // Closed without one: the page asks the API, gets 401 and signs out.
+                    if let Some(a) = first_message_auth(&mut ws).await {
+                        event_socket(ws, a).await
+                    }
                 })
         }
         Err(e) => e.into_response(),
@@ -1762,8 +1873,12 @@ async fn first_message_auth(ws: &mut WebSocket) -> Option<Auth> {
 
 static NEXT_CONN: AtomicU64 = AtomicU64::new(1);
 
-/// Registers an event socket: replays the calls ringing for the user, and tells the
-/// user's contacts that they are online if this is their first socket.
+/// The most event sockets an account keeps open (its phones and browser tabs): each gets every
+/// event for the account.
+const MAX_EVENT_SOCKETS: usize = 16;
+
+/// Registers an event socket: replays the calls ringing for the user and who is in the calls
+/// they're in, and tells the user's contacts that they are online if this is their first socket.
 fn connect(a: &Auth, tx: tokio::sync::mpsc::UnboundedSender<Option<String>>) -> u64 {
     let id = NEXT_CONN.fetch_add(1, Ordering::Relaxed);
     let mut st = lock();
@@ -1792,12 +1907,30 @@ fn connect(a: &Auth, tx: tokio::sync::mpsc::UnboundedSender<Option<String>>) -> 
         }
         let _ = tx.send(Some(json!({"type": "incoming", "call": call}).to_string()));
     }
+    // Someone may have been added while this device was offline: it would take them for a stranger.
+    let active: Vec<String> = st
+        .calls
+        .iter()
+        .filter(|(_, c)| c.joined().contains(&a.user))
+        .map(|(cid, _)| cid.clone())
+        .collect();
+    for cid in active {
+        if let Some((_, ev)) = members_event(&mut st, &cid) {
+            let _ = tx.send(Some(ev.to_string()));
+        }
+    }
     let first = !st.conns.contains_key(&a.user);
-    st.conns.entry(a.user.clone()).or_default().push(Conn {
+    let list = st.conns.entry(a.user.clone()).or_default();
+    list.push(Conn {
         id,
         session: a.session.clone(),
         tx,
     });
+    // The oldest make way: a page that is still open connects again.
+    let extra = list.len().saturating_sub(MAX_EVENT_SOCKETS);
+    for old in list.drain(..extra) {
+        let _ = old.tx.send(None);
+    }
     if first {
         presence(&mut st, &a.user, true);
     }
@@ -1839,6 +1972,9 @@ fn tell_contacts_of(st: &mut State, user: &str, ev: &Value) {
     }
 }
 
+/// How long an event may take to go out to a socket before the socket is given up.
+const SEND_WITHIN: Duration = Duration::from_secs(20);
+
 async fn event_socket(mut ws: WebSocket, a: Auth) {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
     let id = connect(&a, tx);
@@ -1847,7 +1983,11 @@ async fn event_socket(mut ws: WebSocket, a: Auth) {
     loop {
         tokio::select! {
             m = rx.recv() => match m {
-                Some(Some(text)) => if ws.send(Message::Text(text.into())).await.is_err() { break },
+                // One that doesn't read is dropped: its events would pile up here without end.
+                Some(Some(text)) => match tokio::time::timeout(SEND_WITHIN, ws.send(Message::Text(text.into()))).await {
+                    Ok(Ok(())) => {}
+                    _ => break,
+                },
                 _ => break,
             },
             m = ws.recv() => match m {

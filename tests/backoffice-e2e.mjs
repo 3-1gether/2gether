@@ -494,8 +494,11 @@ try {
     await boss.click('#confirm-dialog [data-close]');
     if (!await boss.ev(`!!${row(NEWBIE)}`)) throw new Error('deleted without confirming');
     await manage(boss, NEWBIE);
-    await boss.click('#account-delete');
-    await boss.waitFor(visible('#confirm-dialog'), 'confirm again');
+    // Asked, closed and asked again in one go: the first question's close event comes after the
+    // second is open, and isn't its answer.
+    await boss.ev(`document.getElementById('account-delete').click(); document.querySelector('#confirm-dialog [data-close]').click(); document.getElementById('account-delete').click(); true`);
+    await sleep(300);
+    await boss.waitFor(visible('#confirm-dialog'), 'confirm again, still open');
     await boss.click('#confirm-ok');
     await boss.waitFor(`!${row(NEWBIE)} && ${text('#toast')} === 'Nina was deleted'`, 'deleted');
     if ((await call('GET', 'admin/accounts')).body.some((a) => a.username === NEWBIE)) throw new Error('still on the server');

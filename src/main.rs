@@ -5,7 +5,7 @@
 mod calls;
 
 use axum::Router;
-use axum::extract::Request;
+use axum::extract::{RawQuery, Request};
 use axum::http::{HeaderValue, header};
 use axum::response::{IntoResponse, Redirect, Response};
 use axum::routing::get;
@@ -24,6 +24,8 @@ fn app() -> galene::App {
         // 2gether has no start page: the site is the calls app.
         home: Some("/calls/"),
         codecs,
+        // Only a call's room: the accounts group holds passwords to try, and nothing to join.
+        joinable: calls::is_call_group,
         init: |s| {
             calls::init(&s.data_dir, &s.groups_dir);
             calls::first_run(&s.data_dir);
@@ -37,6 +39,14 @@ fn routes() -> Router {
         .route("/calls", get(|| async { Redirect::permanent("/calls/") }))
         .route("/calls/", get(calls_page))
         .route("/admin/", get(admin_page))
+        .route(
+            "/calls.html",
+            get(|q: RawQuery| async { to_page("/calls/", q) }),
+        )
+        .route(
+            "/admin/index.html",
+            get(|q: RawQuery| async { to_page("/admin/", q) }),
+        )
         .route("/invite/{username}", get(calls::invite))
 }
 
@@ -50,19 +60,40 @@ async fn admin_page(req: Request) -> Response {
     page("admin/index.html", req).await
 }
 
-/// An app page: Galène's CSP, and no other site may frame it or keep a handle on its window
-/// (to post messages to it or change its address: the calls page acts on its fragment).
+/// A page's file name leads to its route: as a static file it would go without page()'s headers.
+fn to_page(page: &str, RawQuery(q): RawQuery) -> Redirect {
+    Redirect::permanent(&q.map_or(page.to_owned(), |q| format!("{page}?{q}")))
+}
+
+/// An app page: its own CSP (no eval, sockets only to this server), and no other site may frame it
+/// or keep a handle on its window (to post messages to it or change its address: the calls page
+/// acts on its fragment).
 async fn page(asset: &str, req: Request) -> Response {
     if let Some(r) = web::canonical_redirect(req.headers(), req.uri().path()) {
         return r;
     }
+    // Spelled out, both schemes (a proxy may do the TLS): not every web view takes 'self' for sockets.
+    let ws = web::request_base_url(req.headers())
+        .filter(|b| {
+            !b.host.is_empty()
+                && b.host
+                    .bytes()
+                    .all(|c| c.is_ascii_alphanumeric() || b".-:[]".contains(&c))
+        })
+        .map(|b| format!(" ws://{0} wss://{0}", b.host))
+        .unwrap_or_default();
+    let policy = format!(
+        "default-src 'self'; script-src 'self'; style-src 'self' 'unsafe-inline'; \
+         img-src 'self' data: blob:; media-src 'self' blob:; worker-src 'self' blob:; \
+         connect-src 'self'{ws}; base-uri 'none'; form-action 'self'; object-src 'none'; \
+         frame-ancestors 'none'"
+    );
     let mut res = web::serve_asset(asset, req).await;
     let h = res.headers_mut();
-    web::csp(h, "");
-    h.append(
-        header::CONTENT_SECURITY_POLICY,
-        HeaderValue::from_static("frame-ancestors 'none'"),
-    );
+    web::csp(h, ""); // for its other headers: the policy is replaced
+    if let Ok(v) = HeaderValue::from_str(&policy) {
+        h.insert(header::CONTENT_SECURITY_POLICY, v);
+    }
     h.insert(
         "cross-origin-opener-policy",
         HeaderValue::from_static("same-origin"),

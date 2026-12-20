@@ -6,6 +6,9 @@
 "ok" = "OK";
 "switch_server_title" = "Connect to %@?";
 "switch_server" = "A link asks the app to use this server from now on. Only connect if you know it.";
+"allow_media" = "Allow %@ to use the camera and microphone?";
+"allow" = "Allow";
+"dont_allow" = "Don't allow";
 "bad_address" = "That doesn't look like a server address.";
 "not_twogether" = "This address isn't a 2gether server.";
 "cannot_reach" = "Couldn't reach the server: %@";

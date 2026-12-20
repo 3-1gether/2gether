@@ -14,7 +14,8 @@ feature; nothing here changes Galène's protocol, files or API, so Galène clien
   A new server needs no file edited by hand: at startup, without a `data/config.json` it writes
   `{"writableGroups": true}` (so the back office may add accounts), and while no administrator
   has a password it makes the account `admin` (an administrator without a password) and logs
-  an invite link for it (a new one at each start, see Invite links).
+  an invite link for it (a new one at each start, see Invite links; with
+  `<this server's address>` where the address goes: the log never names it).
 - **Settings** live in `data/calls.json` (2gether-only file; absent means defaults):
 
   ```json
@@ -45,12 +46,13 @@ feature; nothing here changes Galène's protocol, files or API, so Galène clien
   `app.twogether` (builds from Android Studio, and the retired APK; either or both) in the
   same project as the `fcm` key. Its public IDs go to the apps in `GET config`; the Android
   app has no Firebase project of its own and sets up Firebase with them, so its tokens are for
-  this server's project. Absent → the app can't set up Firebase (calls ring only in open apps). Re-read on
-  every request.
+  this server's project. Absent → the app can't set up Firebase (calls ring only in open apps). Read
+  again whenever the file changes.
 - **A call** is the auto-subgroup `calls-rooms/<id>` (`id`: 22 random base64url characters) of
   the rooms group, `<accounts group>-rooms` (`groups/calls-rooms.json`, created at startup if
   missing with `{"auto-subgroups": true}`). The rooms group has no users, so nobody gets in with
-  a password: each participant joins with a Galène stateful token the server issues for that
+  a password, and only a call's subgroup can be joined at all (the accounts group and the rooms
+  group answer as groups that don't exist): each participant joins with a Galène stateful token the server issues for that
   subgroup, their username and permissions `present`, `message`; it expires 12 hours after
   issue and is revoked when they leave or the call ends. Deleting an account, or resetting its
   password, takes it out of its calls (as hanging up, or declining or cancelling one still
@@ -72,39 +74,56 @@ feature; nothing here changes Galène's protocol, files or API, so Galène clien
   are dropped and its event sockets closed.
 - **Username and name**: the *username* is the account's fixed identity: it signs in, and
   contacts are added and calls placed by it. The *name* is what others see, set by the user
-  (`PUT name`) and empty until then, when clients show the username instead. Clients keep
-  the username visible next to a name, since anyone can choose any name.
-- **Picture**: optional, a JPEG of at most 256 KiB (the web app crops and scales it to
-  256×256 before sending), stored as sent in `data/var/calls/avatars/<username>.jpg`. Its
+  (`PUT name`) and empty until then, when clients show the username instead. Nobody passes for
+  someone else: a name that is another account's name or username is refused (409 `this name
+  is taken`), and so is a new account whose username is another account's name or username
+  (409 `this username is taken`). They are compared without case, spaces and invisible
+  characters (`Alice Liddell`, `alice  LIDDELL` and `A l i c e` against the account `alice`
+  named `Alice Liddell`). Names from before this rule stay, and an account can always save its
+  own name as it is. Letters of different alphabets that look alike are not caught, so clients
+  keep the username visible next to a name.
+- **Picture**: optional, a JPEG of at most 256 KiB and 2048 pixels a side (the web app crops it
+  to a square of at most 1024 before sending; the server reads only the size it states), stored
+  as sent in `data/var/calls/avatars/<username>.jpg`. Its
   *version* (`avatar`, the upload time in ms; 0 for none) changes with every upload, so
   clients fetch `avatars/<username>?v=<version>` and cache it for good.
 - **Name**, **contacts** (per user, by exact username), **call history** (last 200 calls per user) and
   **push tokens** (each with the session and the server URL it was registered with, the app's
   version, its device ID and when it last registered; a token or device belongs to the last
-  account that registered it, and a device keeps only its latest token)
+  account that registered it, a device keeps only its latest token, and an account the 8
+  tokens that registered last)
   are stored in `data/var/calls/<username>.json`.
 - **Past calls** for the back office (the last 1000, with each person's connection quality) are
   stored in `data/var/call-log.json`.
+- **A file of `data/var` that can't be read** (cut short by a power cut, say) starts again empty,
+  and the server first renames it `<name>.unreadable-<unix seconds>` and logs its directory, so it
+  can be repaired and put back by hand (with the server stopped). Files are written whole and
+  flushed to disk under another name, then renamed.
 
 ## HTTP API
 
 Base path `/calls-api/v1/`. JSON bodies, `Authorization: Bearer <session>` unless noted.
 Errors: `{"error": "<message>"}` with 400 (bad input), 401 (no/expired session or bad
-login), 403 (registration closed, or accounts not writable), 404 (no such user/call), 409 (username taken, call state).
-Failed logins are delayed 200 ms, as Galène does for passwords.
+login), 403 (registration closed, or accounts not writable), 404 (no such user/call), 409 (username or name taken, call state).
+Failed logins are delayed 200 ms, as Galène does for passwords. After five wrong passwords for a
+username from one sender, that sender gets 429 for it for a while (30 seconds, doubling up to 15
+minutes), whether the username exists or not, and even with the right password; other senders
+aren't affected until fifty wrong ones from all of them together. The sender is the peer, or
+behind a reverse proxy on the same host the last address in `X-Forwarded-For`; it is only
+compared in memory, never stored or logged.
 
 | Method and path | Body → response |
 |---|---|
 | `GET config` (no auth) | → `{"registration": bool, "push": bool, "firebase"?: {"projectId", "senderId", "appId", "apiKey", "apps": {<package>: {"appId", "apiKey"}}}}`; `firebase`: the Firebase app's public IDs from `data/google-services.json` (`project_info.project_id`, `project_info.project_number`, and for each client whose `package_name` is `app.twogether` or `you.me.twogether`: `mobilesdk_app_id`, `api_key[0].current_key`); the app (1.9+) takes its own package's from `apps`, older ones the top-level `appId` and `apiKey` (`app.twogether`'s, else `you.me.twogether`'s); absent without that file or either client |
-| `POST register` (no auth) | `{"username", "password"}` → 201 `{"session", "username"}`. Usernames: 1–64 chars, no `/`, `\` or control characters, not starting with `.`; password ≥ 8 chars, ≤ 72 bytes (bcrypt). |
+| `POST register` (no auth) | `{"username", "password"}` → 201 `{"session", "username"}`. Usernames: 1–64 chars, no `/`, `\` or control characters, not starting with `.`; password ≥ 8 chars, ≤ 72 bytes (bcrypt). 409 `this username is taken`: it is an account's username, or looks like another account's name or username (Username and name, above). |
 | `POST sign-in` (no auth) | `{"username", "code"}` → `{"session", "username", "name", "avatar"}`: the holder of a sign-in link's code (`POST admin/sign-ins/<username>`) is signed in without the password, which stays, as do the account's other sessions. The code then stops working. 410 if the code is wrong, expired or used, or the account has no password. |
 | `POST claim` (no auth) | `{"username", "code", "password"}` → `{"session", "username", "name", "avatar"}`: the holder of an invite code chooses the password of an account that has none, and is signed in. The code then stops working. 410 if the code is wrong, expired or used, or the account has a password; 400 for a bad password (the code still works). |
 | `POST login` (no auth) | `{"username", "password"}` → `{"session", "username", "name", "avatar"}` |
 | `POST logout` | → 204 (this session only) |
 | `GET me` | → `{"username", "name", "avatar", "settings": {"simple": bool, "lang": ""\|"system"\|"en"\|"fa", "voice": bool}, "server"}`: `server` is the server's name, set in the back office (`GET admin/server`; "" until then), which the app shows in its settings |
 | `PUT settings` | `{"simple"?: bool, "lang"?: "system"\|"en"\|"fa", "voice"?: bool}` → 204 (400 for another language): the account's settings, which the back office can change too. `simple` is simple mode (the home screen is big photos of the contacts, in the order added; one tap starts a video call, or a voice call with `voice`; no Recent, no adding, the settings open when their button is held). `lang` is empty until chosen in the app or the back office; until then each device keeps its own. Sends a `settings` event. |
-| `PUT name` | `{"name"}` → 204. Trimmed; at most 64 characters, no control characters or bidirectional overrides (400 otherwise); empty clears it. Sends a `profile` event. |
-| `PUT avatar` | body: the JPEG (any `Content-Type`) → `{"avatar": version}`; 400 if not a JPEG, 413 over 256 KiB. Sends a `profile` event. |
+| `PUT name` | `{"name"}` → 204. Trimmed; at most 64 characters, no control characters or bidirectional overrides (400 otherwise); empty clears it. 409 `this name is taken` if it is another account's name or username (Username and name, above). Sends a `profile` event. |
+| `PUT avatar` | body: the JPEG (any `Content-Type`) → `{"avatar": version}`; 400 if not a JPEG, 413 over 256 KiB or 2048 pixels a side. Sends a `profile` event. |
 | `DELETE avatar` | → 204. Sends a `profile` event if there was one. |
 | `GET avatars/<username>` | → the picture, `image/jpeg`, cacheable for a year (ask with `?v=<version>`); 404 if none. Any signed-in user may fetch any picture, as with names. |
 | `POST password` | `{"old", "new"}` → 204; 400 if `old` is wrong |
@@ -120,7 +139,7 @@ Failed logins are delayed 200 ms, as Galène does for passwords.
 | `POST calls/<id>/louder` | → 204 (the caller, while it rings): the callee's Android devices ring again at full volume, even on silent or vibrate (see Ring status). 403 unless the caller is in the callee's contacts. |
 | `POST calls/<id>/end` | → 204 (anyone in it, after answer). Two people: the call ends for both. A group call (anyone was added): they leave, and it goes on while two people are in it, or one with someone ringing; otherwise it ends. |
 | `GET calls` | → history, newest first: `[{"id", "peer", "name", "avatar" (the peer's current ones), "direction": "in"\|"out", "video", "started", "answered", "ended", "status": "ringing"\|"active"\|"completed"\|"missed"\|"declined"\|"cancelled"\|"busy", "with"?}]` (times RFC 3339, `null` until set). In a group call `peer` is whom you called or who added you, and `with` the others who were in it, `[{"username", "name"}]`. |
-| `POST push` | `{"token": "<FCM registration token>", "platform": "android", "version"?: "1.3 (4)", "device"?: "<ANDROID_ID>"}`, or the iOS app's VoIP push token (hex) with `"platform": "ios"` (`"ios-sandbox"` when run from Xcode) → 204; another platform, an iOS token that isn't hex, a `version` over 32 characters or with control characters, or a `device` over 64 characters or with anything but letters, digits and `-` → 400. The apps register on every start, which keeps the version and registration time up to date. `device` (Android 1.8+) stays the same after a reinstall: the device's older entries, under any account, are dropped. An Android app with a `version` also drops the account's Android entries without one: Android 1.0 left them behind when it was reinstalled. |
+| `POST push` | `{"token": "<FCM registration token>", "platform": "android", "version"?: "1.3 (4)", "device"?: "<ANDROID_ID>"}`, or the iOS app's VoIP push token (hex) with `"platform": "ios"` (`"ios-sandbox"` when run from Xcode) → 204; another platform, a token that is empty, over 4096 bytes or with anything but visible ASCII characters, an iOS token that isn't hex, a `version` over 32 characters or with control characters, or a `device` over 64 characters or with anything but letters, digits and `-` → 400. The apps register on every start, which keeps the version and registration time up to date. An account keeps 8 tokens: a ninth drops the one that registered longest ago (pushes go out one after the other, so a pile of dead tokens would delay everyone's ringing). `device` (Android 1.8+) stays the same after a reinstall: the device's older entries, under any account, are dropped. An Android app with a `version` also drops the account's Android entries without one: Android 1.0 left them behind when it was reinstalled. |
 | `DELETE push/<token>` | → 204 |
 
 ### Back office
@@ -135,7 +154,7 @@ cached with any site's requests). An administrator can't remove their own role o
 | Request | |
 |---|---|
 | `GET admin/accounts` | → `[{"username", "name", "avatar", "admin": bool, "password": bool, "invite", "online": bool, "seen", "lastCall", "devices", "contacts": [username, …], "settings"}, …]`: `contacts` in the order added, `settings` as in `GET me`; `password` false for an account that hasn't chosen one (then `invite` is its pending invite's expiry, or null if it expired); `seen` as in `GET contacts`; `lastCall` the start of the latest call in its history (or null); `devices` the phones that get its calls (push tokens), `[{"platform": "android"\|"ios"\|"ios-sandbox", "version": "1.3 (4)" ("" if the app didn't say), "registered": ms since the epoch (0 if unknown)}]` |
-| `POST admin/accounts` | `{"username", "name"?}` → 201 `{"code", "expires"}`: a new account without a password, and its invite. 400 bad username or name, 409 taken. A deleted account's leftovers never reach a new one with the same name. |
+| `POST admin/accounts` | `{"username", "name"?}` → 201 `{"code", "expires"}`: a new account without a password, and its invite. 400 bad username or name; 409 `this username is taken` or `this name is taken`, as for `POST register` and `PUT name`. A deleted account's leftovers never reach a new one with the same name. |
 | `POST admin/sign-ins/<username>` | → `{"code", "expires"}`: a sign-in link's code for an account with a password (`POST sign-in`), valid once for 24 hours; it replaces an earlier one. Kept with the invites, which only accounts without a password have. 409 if the account has no password (send an invite), 404 if no such account. |
 | `PUT admin/passwords/<username>` | `{"password"}` → 204: sets the account's password (the rules of `POST register`; 400 otherwise, 404 if no such account). Its phones stay signed in (sessions a password change elsewhere already ended stay ended); a pending invite or sign-in link stops working, since with a password an invite's code would sign in like a sign-in link. `POST admin/invites` with `reset` is the way to sign someone out everywhere. |
 | `POST admin/invites/<username>` | → `{"code", "expires"}` for an account without a password: its current invite code, or a new one valid for 90 days (`data/var/call-invites.json`). 409 if it has a password, unless the body is `{"reset": true}`: then the password goes, the account is signed out everywhere, and a new code is made. 404 if no such account. |
@@ -160,10 +179,11 @@ and `TWOGETHER_APNS_URL` Apple's (`http://` for HTTP/2 without TLS).
 
 `GET /calls-api/v1/events` upgrades to a WebSocket. The client's first message is
 `{"session": "<session>"}`, within 10 s; a missing, wrong or expired session closes the socket
-(the client then learns from the API why, a 401). `events?session=<session>` is still accepted,
-but a session in a URL ends up in server and proxy logs. The server then sends JSON text frames;
-the client sends nothing else (pings are handled by the WebSocket layer). An open event socket
-also counts as being *online*.
+(the client then learns from the API why, a 401). A session in the address is ignored (until
+1.9.7 `events?session=<session>` worked too): a URL ends up in server and proxy logs. The server
+then sends JSON text frames; the client sends nothing else (pings are handled by the WebSocket
+layer). An open event socket also counts as being *online*. An account keeps at most 16 open:
+one more closes the oldest, and a socket that takes no event for 20 s is closed.
 
 ```json
 {"type": "incoming", "call": {"id", "from", "name", "avatar", "video": true, "with"?: [{"username", "name"}]}}
@@ -182,7 +202,9 @@ also counts as being *online*.
 {"type": "ringer",    "id": "…", "ringer": {"ringer": "silent", "volume": 0, "dnd": true}}
 ```
 
-On connect the server first sends `incoming` for any call currently ringing for this user.
+On connect the server first sends `incoming` for any call currently ringing for this user, then
+`members` for each answered call they are in (someone may have been added while the device was
+offline; the page would take them for a stranger).
 `declined`, `cancelled`, `missed` and `ended` go to both users (so the callee's other devices
 stop ringing); `answered-elsewhere` goes to all the callee's sockets, including the one of the
 device that accepted, which ignores it for the call it is accepting. When someone is added
@@ -226,6 +248,9 @@ Galène user messages in the call's group (the web app; no server state):
 - `screen-request`, `{"to": "<username>"}`, to the group: "Can I see your screen?". The person
   asked confirms, and shares as with its own button; or answers `screen-reply`,
   `{"to": "<asker>", "why": "declined"|"cannot"}` (`cannot`: a phone browser or an iPhone).
+  A request that arrives while the question is open is ignored, and after a `declined` the same
+  person's later requests in that call get `declined` without a question: the question covers
+  the call's buttons.
 - `draw`, to the sharer's peer id: `{"p": [x, y, …], "start": bool}`, points as fractions
   (0–1) of the shared picture, batched every 50 ms; `start` begins a stroke. Both sides show
   strokes for 2 s, then fade them over 1 s.
@@ -262,7 +287,7 @@ it or it rang out, or for someone added, it rang out or ended first), it also ca
 `"missed": "1"` and who called, as `incoming` does (`caller`, `name`, `avatar`, `video`; for
 someone added, `caller` is who added them), so the app can show a missed-call notification.
 Declined or answered on another device: no `missed`. Tokens that FCM reports as
-`UNREGISTERED` are dropped.
+`UNREGISTERED` or `SENDER_ID_MISMATCH` are dropped.
 
 iOS tokens get the same data as an Apple VoIP push (PushKit): HTTP/2 `POST /3/device/<token>` to
 `api.push.apple.com` (`api.sandbox.push.apple.com` for `ios-sandbox`), `apns-push-type: voip`,
@@ -284,6 +309,13 @@ links keep only an invite's `#u=…`; an https intent needs the app's own secret
 could otherwise make the page call someone, or answer, with the camera on. Under the call, the
 page names anyone in the call's group the server doesn't count in the call ("… is listening
 in"), which only a call's tokens could let in.
+
+Both pages come with one Content-Security-Policy of their own: scripts only from the server
+and no `eval`, connections only to it (`connect-src 'self' ws://<host> wss://<host>`, the host as
+in the server's own address: not every web view takes `'self'` for WebSockets), `base-uri 'none'`,
+`form-action 'self'`, `object-src 'none'` and `frame-ancestors 'none'` (no site may frame them),
+with `Cross-Origin-Opener-Policy: same-origin`. Their files' own addresses, `/calls.html` and
+`/admin/index.html`, redirect (308) to `/calls/` and `/admin/`, query included.
 
 **Sharing the screen** (view only; desktop browsers through `getDisplayMedia`, the Android app
 through the bridge below; phone browsers and iPhones can't): a second up stream labelled
@@ -318,10 +350,11 @@ sign in until its owner chooses one: its invite link carries a one-time code,
 then asks for a new password and sends `POST claim`.
 
 A sign-in link, `/invite/<username>?signin=<code>` (passed on as `&signin=<code>`), signs an
-account with a password in without it: the page hides the password field and sends `POST sign-in`,
-at once in the app; in a browser it waits for a tap (in a phone's, so the person can open the app
-instead; anywhere, as mail and chat apps' link checkers open links in browsers and would use it
-up). A device that is already signed in ignores it and says so.
+account with a password in without it: the page hides the password field and sends `POST sign-in`
+after a tap on Sign in (until 1.9.7 the app sent it at once). It waits in the app so that a link
+someone sends can't sign a signed-out app into their account unasked; in a phone's browser so the
+person can open the app instead; anywhere, as mail and chat apps' link checkers open links in
+browsers and would use it up. A device that is already signed in ignores it and says so.
 
 `/calls/#u=<username>` fills in the username on the sign-in form (unless someone is signed in
 on that device) and is then removed from the address; being a fragment, it never reaches the

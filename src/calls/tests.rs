@@ -99,6 +99,17 @@ async fn history(session: &str) -> Vec<Value> {
     v.as_array().unwrap().clone()
 }
 
+/// A made-up JPEG that says it is `w` × `h`: a frame header, `n` bytes of filler, the end marker.
+fn jpeg_sized(w: u16, h: u16, n: usize) -> Vec<u8> {
+    let (w, h) = (w.to_be_bytes(), h.to_be_bytes());
+    let frame = [0xff, 0xc0, 0, 11, 8, h[0], h[1], w[0], w[1], 1, 1, 0x11, 0];
+    [&[0xff, 0xd8][..], &frame, &vec![7; n], &[0xff, 0xd9]].concat()
+}
+
+fn jpeg(n: usize) -> Vec<u8> {
+    jpeg_sized(64, 64, n)
+}
+
 /// An event socket, minus the socket.
 struct Events {
     rx: UnboundedReceiver<Option<String>>,
@@ -2382,7 +2393,7 @@ async fn setting_up_a_phone() {
             .0,
         StatusCode::BAD_REQUEST
     );
-    let jpeg = [&[0xff, 0xd8, 0xff, 0xe0][..], &[7; 100], &[0xff, 0xd9]].concat();
+    let jpeg = jpeg(100);
     let (code, _, body) = raw("PUT", "admin/avatars/bob", &a, jpeg.clone()).await;
     assert_eq!(code, StatusCode::OK);
     let v = serde_json::from_slice::<Value>(&body).unwrap()["avatar"]
@@ -2568,7 +2579,6 @@ async fn avatars() {
     );
     api("PUT", "contacts/alice", &b, Value::Null).await;
     let mut eb = listen(&b);
-    let jpeg = |n: usize| [&[0xff, 0xd8, 0xff, 0xe0][..], &vec![7; n], &[0xff, 0xd9]].concat();
 
     assert_eq!(
         raw("PUT", "avatar", "", jpeg(10)).await.0,
@@ -2585,6 +2595,30 @@ async fn avatars() {
         raw("PUT", "avatar", &a, jpeg(256 * 1024)).await.0,
         StatusCode::PAYLOAD_TOO_LARGE
     );
+    // What it says it is counts too: a few bytes can claim more pixels than a phone can hold.
+    for (w, h, code) in [
+        (2048, 2048, StatusCode::OK),
+        (2049, 64, StatusCode::PAYLOAD_TOO_LARGE),
+        (64, 65535, StatusCode::PAYLOAD_TOO_LARGE),
+        (0, 64, StatusCode::BAD_REQUEST),
+    ] {
+        let sent = raw("PUT", "avatar", &a, jpeg_sized(w, h, 10)).await.0;
+        assert_eq!(sent, code, "{w} × {h}");
+    }
+    // No frame header, or one cut short: not a picture.
+    for bytes in [
+        [&[0xff, 0xd8, 0xff, 0xe0][..], &[7; 100], &[0xff, 0xd9]].concat(),
+        vec![0xff, 0xd8, 0xff, 0xc0, 0, 11, 8, 0, 0xff, 0xd9],
+        vec![0xff, 0xd8, 0xff, 0xd9],
+    ] {
+        let sent = raw("PUT", "avatar", &a, bytes).await.0;
+        assert_eq!(sent, StatusCode::BAD_REQUEST);
+    }
+    assert_eq!(
+        raw("DELETE", "avatar", &a, vec![]).await.0,
+        StatusCode::NO_CONTENT
+    );
+    eb.pending(); // bob heard of the one that was taken, and of its removal
     assert_eq!(
         raw("GET", "avatars/alice", &b, vec![]).await.0,
         StatusCode::NOT_FOUND,
@@ -3472,6 +3506,12 @@ async fn abuse_limits() {
         assert_eq!(code, StatusCode::BAD_REQUEST, "{name:?}");
     }
     assert!(clean_name("Mo\u{200f}m").is_none());
+    // A Persian name with its half-space is a name, and compares as the same without it.
+    assert_eq!(
+        clean_name("علی\u{200c}رضا").as_deref(),
+        Some("علی\u{200c}رضا")
+    );
+    assert_eq!(name_key("علی\u{200c}رضا"), name_key("علیرضا"));
 
     // Cached Basic credentials (the admin API's) only from this site's pages, or no browser.
     let basic = format!(
@@ -3522,6 +3562,84 @@ async fn password_guessing_waits() {
     login("bob", "bob-pw-1").await;
 }
 
+/// A login from `peer`, as the web server sees it.
+async fn login_from(peer: &str, user: &str, pw: &str) -> StatusCode {
+    let peer: std::net::SocketAddr = format!("{peer}:40000").parse().unwrap();
+    let req = HttpRequest::builder()
+        .method("POST")
+        .uri("http://localhost/calls-api/v1/login")
+        .extension(axum::extract::ConnectInfo(peer))
+        .body(Body::from(
+            json!({"username": user, "password": pw}).to_string(),
+        ))
+        .unwrap();
+    galene::web::router().oneshot(req).await.unwrap().status()
+}
+
+#[tokio::test]
+async fn a_guesser_waits_alone_and_learns_no_names() {
+    let _serial = galene::SERIAL.lock().await;
+    let _env = setup(false);
+    galene_config::throttle::enable(true);
+    let (guesser, owner) = ("203.0.113.5", "203.0.113.6");
+    for _ in 0..5 {
+        assert_eq!(
+            login_from(guesser, "bob", "guess").await,
+            StatusCode::UNAUTHORIZED
+        );
+        // A name that isn't an account's counts the same: the wait doesn't tell which exist.
+        assert_eq!(
+            login_from(guesser, "nobody", "guess").await,
+            StatusCode::UNAUTHORIZED
+        );
+    }
+    for user in ["bob", "nobody"] {
+        assert_eq!(
+            login_from(guesser, user, "bob-pw-1").await,
+            StatusCode::TOO_MANY_REQUESTS,
+            "{user}"
+        );
+    }
+    // Bob himself, from elsewhere, isn't kept out by someone else's guesses.
+    assert_eq!(login_from(owner, "bob", "bob-pw-1").await, StatusCode::OK);
+    galene_config::throttle::reset();
+}
+
+#[tokio::test]
+async fn only_a_calls_room_can_be_joined() {
+    let _serial = galene::SERIAL.lock().await;
+    let _env = setup(false);
+    let with_password = |group: &str| {
+        let d = Arc::new(Dummy {
+            id: random(8),
+            name: StdMutex::new(String::new()),
+            stats: StdMutex::new(None),
+        });
+        let creds = ClientCredentials {
+            username: Some("alice".into()),
+            password: "alice-pw".into(),
+            ..creds("")
+        };
+        galene::group::add_client(group, d, Some(creds)).map(|_| ())
+    };
+    // The accounts group, with an account's own password: as if it weren't there.
+    for group in [settings().group, rooms_group()] {
+        assert!(
+            matches!(
+                with_password(&group),
+                Err(galene::group::JoinError::NotFound)
+            ),
+            "{group}"
+        );
+    }
+    // A call's room is asked for its pass, as before.
+    let room = format!("{}/nothing-here", rooms_group());
+    assert!(matches!(
+        with_password(&room),
+        Err(galene::group::JoinError::NotAuthorised(_))
+    ));
+}
+
 #[tokio::test]
 async fn call_tokens_go_with_a_restart() {
     let _serial = galene::SERIAL.lock().await;
@@ -3540,4 +3658,232 @@ async fn call_tokens_go_with_a_restart() {
     init(env.data.path(), env._groups.path());
     assert!(permission(group, acc["token"].as_str().unwrap()).is_err());
     assert!(config::tokens().get(&old).is_err());
+}
+
+#[tokio::test]
+async fn an_account_keeps_so_many_event_sockets() {
+    let _serial = galene::SERIAL.lock().await;
+    let _env = setup(false);
+    let a = login("alice", "alice-pw").await;
+    let mut sockets: Vec<Events> = (0..MAX_EVENT_SOCKETS).map(|_| listen(&a)).collect();
+    assert!(sockets[0].rx.try_recv().is_err(), "the first is still open");
+    // One more: the oldest is asked to close, and the newest gets the events.
+    let mut newest = listen(&a);
+    assert_eq!(sockets[0].rx.try_recv(), Ok(None));
+    assert_eq!(lock().conns["alice"].len(), MAX_EVENT_SOCKETS);
+    api("PUT", "name", &a, json!({"name": "Alice"})).await;
+    assert_eq!(newest.wait("profile").await["name"], "Alice");
+    assert!(sockets[0].pending().is_empty());
+    assert_eq!(sockets[1].wait("profile").await["name"], "Alice");
+}
+
+#[tokio::test]
+async fn look_alike_names_are_refused() {
+    let _serial = galene::SERIAL.lock().await;
+    let env = setup(true);
+    let (a, b) = (
+        login("alice", "alice-pw").await,
+        login("bob", "bob-pw-1").await,
+    );
+    make_alice_admin();
+    let named = |n: &str| json!({"name": n});
+    let taken = |what: &str| {
+        (
+            StatusCode::CONFLICT,
+            json!({"error": format!("this {what} is taken")}),
+        )
+    };
+    assert_eq!(
+        api("PUT", "name", &a, named("Alice Liddell")).await.0,
+        StatusCode::NO_CONTENT
+    );
+
+    // Nobody else takes her name or her username, however it is spelled.
+    for n in [
+        "Alice Liddell",
+        "alice  LIDDELL",
+        "Alice\u{ad}Lid\u{3164}dell",
+        "A l i c e",
+    ] {
+        assert_eq!(
+            api("PUT", "name", &b, named(n)).await,
+            taken("name"),
+            "{n:?}"
+        );
+    }
+    assert_eq!(api("GET", "me", &b, Value::Null).await.1["name"], "");
+    // Nor in the back office, for an account or a new one; nor with a new account's username.
+    assert_eq!(
+        api("PUT", "admin/names/bob", &a, named("alice liddell")).await,
+        taken("name")
+    );
+    assert_eq!(
+        api(
+            "POST",
+            "admin/accounts",
+            &a,
+            json!({"username": "dave", "name": "Bob"})
+        )
+        .await,
+        taken("name")
+    );
+    for path in ["admin/accounts", "register"] {
+        let new = json!({"username": "Alice Liddell", "password": "a-good-password"});
+        assert_eq!(
+            api("POST", path, &a, new).await,
+            taken("username"),
+            "{path}"
+        );
+    }
+    assert!(account("calls", "dave").is_none() && account("calls", "Alice Liddell").is_none());
+
+    // Her own she may save again, and her username is hers to use as a name.
+    for n in ["Alice Liddell", "ALICE"] {
+        assert_eq!(
+            api("PUT", "name", &a, named(n)).await.0,
+            StatusCode::NO_CONTENT,
+            "{n:?}"
+        );
+    }
+    // A name taken before this rule stays, and can be saved as it is.
+    lock().user("bob").name = "Alice".into();
+    assert_eq!(
+        api("PUT", "name", &b, named("Alice")).await.0,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(api("PUT", "name", &b, named("alice")).await, taken("name"));
+    drop(env);
+}
+
+#[tokio::test]
+async fn push_tokens_are_limited() {
+    let _serial = galene::SERIAL.lock().await;
+    let _env = setup(false);
+    let a = login("alice", "alice-pw").await;
+    let push = |token: String| {
+        let a = a.clone();
+        async move { api("POST", "push", &a, json!({"token": token})).await.0 }
+    };
+    for i in 0..10 {
+        assert_eq!(
+            push(format!("alice-phone-{i}")).await,
+            StatusCode::NO_CONTENT
+        );
+    }
+    // The eight that registered last stay.
+    let newest: Vec<String> = (2..10).map(|i| format!("alice-phone-{i}")).collect();
+    assert_eq!(tokens_of("alice"), newest);
+    // Nothing that can't be a token changes them.
+    for bad in ["alice phone", "alice\nphone", "alice-phöne"] {
+        assert_eq!(push(bad.into()).await, StatusCode::BAD_REQUEST, "{bad:?}");
+    }
+    assert_eq!(tokens_of("alice"), newest);
+}
+
+/// A page, as a browser asks for it at `family.example`.
+async fn get_page(path: &str) -> Response {
+    let r = HttpRequest::builder()
+        .uri(format!("http://family.example{path}"))
+        .body(Body::empty())
+        .unwrap();
+    galene::web::router().oneshot(r).await.unwrap()
+}
+
+#[tokio::test]
+async fn page_files_lead_to_their_routes() {
+    let _serial = galene::SERIAL.lock().await;
+    let _env = setup(false);
+    for (file, route) in [
+        ("/calls.html?u=bob", "/calls/?u=bob"),
+        ("/admin/index.html", "/admin/"),
+    ] {
+        let res = get_page(file).await;
+        assert_eq!(
+            (res.status(), res.headers()["location"].to_str().unwrap()),
+            (StatusCode::PERMANENT_REDIRECT, route),
+            "{file}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn pages_have_their_own_content_policy() {
+    let _serial = galene::SERIAL.lock().await;
+    let _env = setup(false);
+    for page in ["/calls/", "/admin/"] {
+        let res = get_page(page).await;
+        let all: Vec<_> = res
+            .headers()
+            .get_all("content-security-policy")
+            .iter()
+            .collect();
+        assert_eq!(all.len(), 1, "{page}: one policy");
+        let csp = all[0].to_str().unwrap();
+        assert!(!csp.contains("eval") && !csp.contains(" ws: "), "{csp}");
+        for part in [
+            "script-src 'self';",
+            "connect-src 'self' ws://family.example wss://family.example;",
+            "base-uri 'none';",
+            "form-action 'self';",
+            "object-src 'none';",
+            "frame-ancestors 'none'",
+        ] {
+            assert!(csp.contains(part), "{page}: {part} in {csp}");
+        }
+    }
+}
+
+#[tokio::test]
+async fn members_replayed_on_connect() {
+    let _serial = galene::SERIAL.lock().await;
+    let _env = setup(false);
+    let (a, b, c) = (
+        login("alice", "alice-pw").await,
+        login("bob", "bob-pw-1").await,
+        login("carol", "carol-pw").await,
+    );
+    let (_, call) = api("POST", "calls", &a, json!({"to": "bob"})).await;
+    let id = call["id"].as_str().unwrap();
+    api("POST", &format!("calls/{id}/accept"), &b, Value::Null).await;
+    // Carol is added and joins while alice's app is offline.
+    let add = json!({"to": "carol"});
+    api("POST", &format!("calls/{id}/add"), &b, add).await;
+    api("POST", &format!("calls/{id}/accept"), &c, Value::Null).await;
+    let mut ea = listen(&a);
+    let joined = |u: &str| json!({"username": u, "name": "", "avatar": 0, "state": "joined"});
+    assert_eq!(
+        ea.pending(),
+        vec![
+            json!({"type": "members", "id": id, "members": [joined("alice"), joined("bob"), joined("carol")]})
+        ]
+    );
+}
+
+#[tokio::test]
+async fn unreadable_files_are_kept() {
+    let _serial = galene::SERIAL.lock().await;
+    let env = setup(false);
+    let dir = env.data.path().join("var/calls");
+    std::fs::create_dir_all(&dir).unwrap();
+    // Cut short, as a power cut could leave it.
+    let half = r#"{"name": "Alice Lid"#;
+    std::fs::write(dir.join("alice.json"), half).unwrap();
+    let a = login("alice", "alice-pw").await;
+    // The next save would have been the end of it.
+    assert_eq!(
+        api("PUT", "name", &a, json!({"name": "Alice"})).await.0,
+        StatusCode::NO_CONTENT
+    );
+    let kept: Vec<String> = std::fs::read_dir(&dir)
+        .unwrap()
+        .filter_map(|e| e.ok()?.file_name().into_string().ok())
+        .filter(|n| n.contains(".unreadable-"))
+        .collect();
+    assert_eq!(
+        kept.len(),
+        1,
+        "alice's, and none for a file that isn't there: {kept:?}"
+    );
+    assert!(kept[0].starts_with("alice.json.unreadable-"), "{kept:?}");
+    assert_eq!(std::fs::read_to_string(dir.join(&kept[0])).unwrap(), half);
 }

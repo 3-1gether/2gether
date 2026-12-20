@@ -251,18 +251,28 @@ struct ServerFile {
     name: String,
 }
 
+/// A file that is there but can't be read starts again empty, and is kept under another name
+/// (`<name>.unreadable-<unix seconds>`) to recover by hand: the next save would overwrite it.
 fn read_json<T: serde::de::DeserializeOwned + Default>(path: &Path) -> T {
-    match std::fs::read(path) {
-        Ok(data) => serde_json::from_slice(&data).unwrap_or_else(|e| {
-            log::info!("{}: {e}", path.display());
-            T::default()
-        }),
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => T::default(),
-        Err(e) => {
-            log::info!("{}: {e}", path.display());
-            T::default()
-        }
+    let why = match std::fs::read(path) {
+        Ok(data) => match serde_json::from_slice(&data) {
+            Ok(v) => return v,
+            // Not the error's text: it can quote the file, and so someone's name.
+            Err(e) => format!("line {} column {}", e.line(), e.column()),
+        },
+        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return T::default(),
+        Err(e) => e.to_string(),
+    };
+    let suffix = format!(".unreadable-{}", OffsetDateTime::now_utc().unix_timestamp());
+    let mut aside = path.as_os_str().to_owned();
+    aside.push(&suffix);
+    // The directory, not the file: its name can be a username.
+    let dir = path.parent().unwrap_or(path).display();
+    match std::fs::rename(path, &aside) {
+        Ok(()) => log::warn!("{dir}: a file can't be read ({why}); kept as <name>{suffix}"),
+        Err(e) => log::warn!("{dir}: a file can't be read ({why}), nor set aside: {e}"),
     }
+    T::default()
 }
 
 /// Write to a temporary file and rename, so a crash never leaves half a file. Only the server's
@@ -282,16 +292,20 @@ pub fn write_file(path: &Path, data: &[u8]) -> std::io::Result<()> {
                 .create(d)
         })
         .and_then(|()| {
-            std::fs::OpenOptions::new()
+            let mut f = std::fs::OpenOptions::new()
                 .write(true)
                 .create_new(true)
                 .mode(0o600)
-                .open(&tmp)?
-                .write_all(data)
+                .open(&tmp)?;
+            f.write_all(data)?;
+            // On disk before it takes the name: a power cut must not leave the name on an empty file.
+            f.sync_all()
         })
         .and_then(|()| std::fs::rename(&tmp, path));
     if let Err(e) = &r {
-        log::info!("Write {}: {e}", path.display());
+        // The directory, not the file: its name can be a username.
+        let dir = path.parent().unwrap_or(path).display();
+        log::info!("Write a file in {dir}: {e}");
     }
     r
 }

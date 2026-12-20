@@ -151,12 +151,8 @@ pub fn first_run(data_dir: &Path) -> Option<String> {
         }
     }
     let i = new_invite(&mut lock(), FIRST_ADMIN);
-    let proxy = config::conf().proxy_url;
-    let base = if proxy.is_empty() {
-        "https://<this server's address>"
-    } else {
-        proxy.trim_end_matches('/')
-    };
+    // Never the server's address in the log, even the one in its settings.
+    let base = "https://<this server's address>";
     log::info!(
         "Calls: no administrator yet. Within {INVITE_DAYS} days, open {base}/invite/{FIRST_ADMIN}?code={} to choose the \
          password of the account {FIRST_ADMIN}; the back office is then at {base}/admin/",
@@ -178,7 +174,7 @@ struct NewAccount {
 
 /// Creates an account without a password, and its invite (`POST claim` chooses the password).
 pub(super) async fn create(headers: HeaderMap, body: Bytes) -> AdminResult {
-    let by = check(&headers).await?;
+    check(&headers).await?;
     let n: NewAccount = parse(&body).map_err(fail)?;
     if !super::new_username(&n.username) {
         return Err(fail(err(StatusCode::BAD_REQUEST, "invalid username")));
@@ -195,6 +191,13 @@ pub(super) async fn create(headers: HeaderMap, body: Bytes) -> AdminResult {
             "the name can have at most 64 characters, without control characters",
         ))
     })?;
+    // The username too: until they choose a name, it is what others see.
+    if name_taken(&mut lock(), &n.username, &n.username) {
+        return Err(fail(err(StatusCode::CONFLICT, "this username is taken")));
+    }
+    if name_taken(&mut lock(), &n.username, &name) {
+        return Err(fail(err(StatusCode::CONFLICT, "this name is taken")));
+    }
     let (g, u) = (settings().group, n.username.clone());
     blocking(move || config::store().update_user(&g, &u, false, "", &UserDescription::default()))
         .await
@@ -203,11 +206,7 @@ pub(super) async fn create(headers: HeaderMap, body: Bytes) -> AdminResult {
             ConfError::TagMismatch => fail(err(StatusCode::CONFLICT, "this username is taken")),
             e => fail(internal(e)),
         })?;
-    log::info!(
-        "Calls: {} added {}",
-        by.as_deref().unwrap_or("the admin"),
-        n.username
-    );
+    log::info!("Calls: an administrator added an account");
     let mut st = lock();
     st.forget(&n.username); // a deleted account's leftovers never reach a new one
     if !name.is_empty() {
@@ -232,7 +231,7 @@ pub(super) async fn invite(
     UrlPath(user): UrlPath<String>,
     body: Bytes,
 ) -> AdminResult {
-    let by = check(&headers).await?;
+    check(&headers).await?;
     let o: InviteOptions = if body.is_empty() {
         InviteOptions::default()
     } else {
@@ -257,10 +256,7 @@ pub(super) async fn invite(
             .map_err(|e| fail(internal(e)))?;
         lock().revoke(|_, s| s.username == user);
         super::out_of_calls(lock(), &user);
-        log::info!(
-            "Calls: {} reset the password of {user}",
-            by.as_deref().unwrap_or("the admin")
-        );
+        log::info!("Calls: an administrator reset an account's password");
     }
     let mut st = lock();
     let i = match st.invites.get(&user) {
@@ -283,7 +279,7 @@ pub(super) async fn set_password(
     UrlPath(user): UrlPath<String>,
     body: Bytes,
 ) -> AdminResult {
-    let by = check(&headers).await?;
+    check(&headers).await?;
     let p: NewPassword = parse(&body).map_err(fail)?;
     check_password(&p.password).map_err(fail)?;
     if !config::writable_groups() {
@@ -319,10 +315,7 @@ pub(super) async fn set_password(
     if st.invites.remove(&user).is_some() {
         st.save_invites();
     }
-    log::info!(
-        "Calls: {} set the password of {user}",
-        by.as_deref().unwrap_or("the admin")
-    );
+    log::info!("Calls: an administrator set an account's password");
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 
@@ -334,7 +327,7 @@ pub(super) async fn sign_in_link(
     headers: HeaderMap,
     UrlPath(user): UrlPath<String>,
 ) -> AdminResult {
-    let by = check(&headers).await?;
+    check(&headers).await?;
     let Some(account) = account(&settings().group, &user) else {
         return Err(fail(err(StatusCode::NOT_FOUND, "no such user")));
     };
@@ -351,10 +344,7 @@ pub(super) async fn sign_in_link(
     let mut st = lock();
     st.invites.insert(user.clone(), i.clone());
     st.save_invites();
-    log::info!(
-        "Calls: {} made a sign-in link for {user}",
-        by.as_deref().unwrap_or("the admin")
-    );
+    log::info!("Calls: an administrator made a sign-in link for an account");
     Ok(invite_reply(StatusCode::OK, &i))
 }
 
@@ -509,8 +499,7 @@ pub(super) async fn set_role(
         e => fail(internal(e)),
     })?;
     log::info!(
-        "Calls: {} made {user} {}",
-        by.as_deref().unwrap_or("the admin"),
+        "Calls: an administrator made an account {}",
         if r.admin { "an admin" } else { "a user" }
     );
     Ok(StatusCode::NO_CONTENT.into_response())
@@ -551,10 +540,7 @@ pub(super) async fn delete_account(
         st.save_invites();
     }
     st.forget(&user);
-    log::info!(
-        "Calls: {} deleted {user}",
-        by.as_deref().unwrap_or("the admin")
-    );
+    log::info!("Calls: an administrator deleted an account");
     Ok(StatusCode::NO_CONTENT.into_response())
 }
 

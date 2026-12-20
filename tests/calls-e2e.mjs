@@ -187,6 +187,10 @@ async function fromMenu(t, sel) {
   await t.waitFor(`!document.getElementById('call-menu').open`, 'the menu closed');
 }
 const toast = (s) => `(${visible('#toast')} && ${text('#toast')}.includes(${JSON.stringify(s)}))`;
+// A real tap reaches it: nothing is over it, and no modal dialog is open.
+const tappable = (sel) => `(() => { const e = document.querySelector(${JSON.stringify(sel)}), r = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); })()`;
+const confirmTitle = (s) => `(document.getElementById('confirm-dialog').open && ${text('#confirm-title')} === ${JSON.stringify(s)})`;
+const shareAsked = (title) => `(document.getElementById('share-dialog').open && ${text('#share-title')} === ${JSON.stringify(title)})`;
 // What the peer connections have received: {audio: {bytes}, video: {bytes, frames}}.
 const received = `(async () => {
   const r = {};
@@ -327,8 +331,30 @@ try {
     await carol.waitFor(`document.activeElement.id === 'auth-submit' && !${visible('#auth-password')}`, 'sign-in link on a computer');
     await sleep(500);
     if (await carol.ev(text('#auth-error'))) throw new Error('used without a tap');
+    // In the app too: a link someone sends must not sign a signed-out app into their account unasked.
+    await carol.ev(`window.TwogetherNative = {}; location.hash = ${JSON.stringify(`#u=${encodeURIComponent(CAROL)}&signin=nope`)}; true`);
+    await carol.waitFor(`location.hash === '' && document.activeElement.id === 'auth-submit' && !${visible('#open-app')}`, 'sign-in link in the app');
+    await sleep(500);
+    if (await carol.ev(`delete window.TwogetherNative; ${text('#auth-error')}`)) throw new Error('used in the app without a tap');
     await carol.click('#auth-submit');
     await carol.waitFor(`${text('#auth-error')}.startsWith('This sign-in link has expired') && ${visible('#auth-password')}`, 'used sign-in link');
+  });
+
+  await step('a link opened where a dead session is saved works the first time', async () => {
+    // A cold start with what a phone keeps after its session was revoked.
+    const coldStart = async (link) => {
+      await carol.ev(`localStorage.setItem('twogether-calls-session', 'gone'); localStorage.setItem('twogether-calls-user', ${JSON.stringify(CAROL)}); true`);
+      await carol.goto('about:blank');
+      await carol.goto(`${APP}#u=${encodeURIComponent(CAROL)}&${link}`);
+    };
+    const forCarol = `document.getElementById('auth-username').value === ${JSON.stringify(CAROL)} && location.hash === '' && localStorage.getItem('twogether-calls-session') === null`;
+    await coldStart('code=nope');
+    await carol.waitFor(`${text('#auth-title')} === 'Choose your password' && ${forCarol}`, 'the invite link is followed');
+    // A sign-in link too, and in a browser it still waits for the tap.
+    await coldStart('signin=nope');
+    await carol.waitFor(`document.activeElement.id === 'auth-submit' && !${visible('#auth-password')} && ${forCarol}`, 'the sign-in link is followed');
+    await sleep(500);
+    if (await carol.ev(text('#auth-error'))) throw new Error('used without a tap');
   });
 
   await step('sign out, sign in again; the session survives a reload', async () => {
@@ -536,6 +562,15 @@ try {
     if ((await history(alice))[0].status !== 'declined') throw new Error('history');
   });
 
+  await step('an incoming call closes an open dialog, so it can be answered', async () => {
+    await bob.click('#add-open');
+    await bob.waitFor(visible('#add-dialog'), 'a dialog open');
+    await alice.ev(`${contactButton(BOB, 'call-voice')}.click(); true`, true);
+    await bob.waitFor(`${ringingFrom(ALICE)} && !document.querySelector('dialog[open]') && ${tappable('#decline')} && ${tappable('#accept-voice')}`, 'bob rings, the dialog gone');
+    await bob.click('#decline');
+    for (const t of [alice, bob]) await t.waitFor(idle, `${t.name} idle`);
+  });
+
   await step('cancel: the caller hangs up while it rings', async () => {
     await alice.ev(`${contactButton(BOB, 'call-video')}.click(); true`, true);
     await bob.waitFor(ringingFrom(ALICE), 'bob rings');
@@ -599,6 +634,12 @@ try {
   });
 
   await step('adding people: one leaves and the others go on; an add declined; hanging up ends it', async () => {
+    // The server says someone left a moment before their connection goes: not named for that,
+    // however long they were in the call (the page's clock is a minute ahead while it's checked).
+    if (await alice.ev(`(() => { const all = current.members, now = Date.now; Date.now = () => now() + 60000;
+      handleEvent({type: 'members', id: current.id, members: all.filter((m) => m.username !== ${JSON.stringify(CAROL)})});
+      const named = ${text('#call-alerts')}.includes('listening in'); handleEvent({type: 'members', id: current.id, members: all}); Date.now = now; return named; })()`))
+      throw new Error('someone who just left was named as listening in');
     await carol.click('#hangup');
     await carol.waitFor(idle, 'carol out');
     for (const t of [alice, bob])
@@ -715,9 +756,7 @@ try {
     // "Can I see your screen?": alice asks, bob says yes (Android then asks him once more).
     await alice.waitFor(inMenu('#ask-screen'), "alice can ask for bob's screen");
     await fromMenu(alice, '#ask-screen');
-    const confirmTitle = (s) => `(document.getElementById('confirm-dialog').open && ${text('#confirm-title')} === ${JSON.stringify(s)})`;
     // Asked, with the small window off unless he turns it on (it would be in his shared screen).
-    const shareAsked = (title) => `(document.getElementById('share-dialog').open && ${text('#share-title')} === ${JSON.stringify(title)})`;
     const pipOff = `(${visible('#share-pip-row')} && !document.getElementById('share-pip').checked && ${text('#share-pip-label')} === ${JSON.stringify(`Show ${ALICE}'s camera in a small window`)})`;
     await bob.waitFor(`${shareAsked(`${ALICE} wants to see your screen`)} && ${pipOff}`, 'bob is asked, the small window off');
     await bob.shot('screen-asked-phone');
@@ -752,12 +791,15 @@ try {
     await fromMenu(bob, '#share-screen');
     await bob.waitFor(`bridgeCalls.at(-1)[0] === 'stopScreenShare' && ${pressed} === 'false'`, 'bob stopped');
     if (await bob.ev(`bridgeCalls.some((c) => c[0] === 'allowDrawOnScreen')`)) throw new Error("Android's switch opened though bob said not now");
-    // Asked again, bob says not now.
+    // Asked again (he said yes before), bob says not now; after that he isn't asked in this call.
     await alice.waitFor(inMenu('#ask-screen'), 'alice can ask again');
     await fromMenu(alice, '#ask-screen');
     await bob.waitFor(shareAsked(`${ALICE} wants to see your screen`), 'bob is asked again');
     await bob.click('#share-dialog .dialog-close');
     await alice.waitFor(toast(`${BOB} said not now`), 'alice told not now');
+    await fromMenu(alice, '#ask-screen');
+    await sleep(700);
+    if (await bob.ev(`document.getElementById('share-dialog').open`)) throw new Error('bob asked again after not now');
     // Bob shares by himself, keeping alice in a small window this time.
     await fromMenu(bob, '#share-screen');
     await bob.waitFor(`${shareAsked('Share your screen')} && ${pipOff}`, 'bob asked first, the small window off');
@@ -787,9 +829,54 @@ try {
     await alice.shot('alerts-phone');
     await bob.ev(`current.weak = false; nativeBattery({ level: 0.1, charging: true }); true`);
     await alice.waitFor(`document.getElementById('call-alerts').hidden`, 'fine again');
+    // Only a percentage is shown: the number is the other side's to choose.
+    for (const battery of [1e21, -5, 101]) {
+      await alice.ev(`gotStatus('x', ${JSON.stringify(BOB)}, {battery: ${battery}}); current.status.delete('x'); true`);
+      if (await alice.ev(`${text('#toast')}.includes(${JSON.stringify(`(${Math.round(battery)}%)`)})`)) throw new Error(`battery ${battery} shown`);
+    }
     await bob.click('#hangup');
     for (const t of [alice, bob]) await t.waitFor(idle, `${t.name} idle`);
     if (await bob.ev(`!document.getElementById('audio-route').hidden || ${visible('#call-menu-button')}`)) throw new Error('audio output after the call');
+  });
+
+  await step('asking to see a screen: not again after a no, never over an open dialog; a call takes its dialogs with it', async () => {
+    const call = async () => {
+      await alice.ev(`${contactButton(BOB, 'call-voice')}.click(); true`, true);
+      await bob.waitFor(ringingFrom(ALICE), 'bob rings');
+      await bob.click('#accept-voice');
+      for (const t of [alice, bob]) await t.waitFor(inCall, `${t.name} in call`);
+    };
+    const over = async () => { for (const t of [alice, bob]) await t.waitFor(`${idle} && !document.querySelector('dialog[open]')`, `${t.name} idle, no dialog left`); };
+    await call();
+    // Bob is about to share by himself: a request doesn't take his dialog over.
+    await fromMenu(bob, '#share-screen');
+    await bob.waitFor(shareAsked('Share your screen'), "bob's own dialog");
+    await alice.waitFor(inMenu('#ask-screen'), "alice can ask for bob's screen");
+    await fromMenu(alice, '#ask-screen');
+    await sleep(700);
+    if (!(await bob.ev(shareAsked('Share your screen')))) throw new Error("a request took over bob's dialog");
+    await bob.click('#share-dialog .dialog-close');
+    // Asked, bob says not now. Asked again and again, he isn't: nothing keeps him from hanging up.
+    await fromMenu(alice, '#ask-screen');
+    await bob.waitFor(shareAsked(`${ALICE} wants to see your screen`), 'bob is asked');
+    await bob.click('#share-dialog .dialog-close');
+    await alice.waitFor(toast(`${BOB} said not now`), 'alice told not now');
+    await alice.ev(`for (let i = 0; i < 5; i++) sc.userMessage('screen-request', '', { to: ${JSON.stringify(BOB)} }, true); true`);
+    await sleep(700);
+    if (!(await bob.ev(`!document.querySelector('dialog[open]') && ${tappable('#hangup')}`))) throw new Error('bob asked again in the same call');
+    // The call ends while bob is asked about drawing on his screen, then about sharing it.
+    await bob.ev(`window.drawAllowed = false; true`);
+    await fromMenu(bob, '#share-screen');
+    await bob.waitFor(shareAsked('Share your screen'), 'bob asked first');
+    await bob.click('#share-ok');
+    await bob.waitFor(confirmTitle(`Let ${ALICE} point at things on your screen?`), 'bob asked about drawing');
+    await alice.click('#hangup');
+    await over();
+    await call();
+    await fromMenu(bob, '#share-screen');
+    await bob.waitFor(shareAsked('Share your screen'), "bob's dialog again");
+    await alice.click('#hangup');
+    await over();
   });
 
   await step("ring status: how the callee's phone rings, and Ring louder (only for their contacts)", async () => {
@@ -805,8 +892,6 @@ try {
     await alice.waitFor(`!!current && !!current.id && current.state === 'ringing'`, 'alice calls dave');
     const id = await alice.ev('current.id');
     const alerts = text('#call-alerts');
-    // A real tap reaches it (the text around it lets taps through to the video).
-    const tappable = (sel) => `(() => { const e = document.querySelector(${JSON.stringify(sel)}), r = e.getBoundingClientRect(); return e.contains(document.elementFromPoint(r.x + r.width / 2, r.y + r.height / 2)); })()`;
     // Dave's phone (the app) says it's on silent, with Do Not Disturb.
     if ((await asDave('POST', `calls/${id}/ringer`, { ringer: 'silent', volume: 0, dnd: true })).status !== 204) throw new Error('ringer report');
     await alice.waitFor(`${alerts}.includes(${JSON.stringify(`${DAVE}'s phone is on silent`)}) && ${alerts}.includes('Do Not Disturb') && ${visible('#ring-louder')} && ${tappable('#ring-louder')} && !${visible('#toast')}`, "alice sees dave's phone is silent; a tap reaches the button");
@@ -888,10 +973,24 @@ try {
     await bob.waitFor(inCall + ` && location.hash === ''`, 'bob accepted through the link');
     await alice.waitFor(inCall, 'alice in call');
     await mediaFlows(alice, ['video']);
-    // Anyone in the call's group whom the server doesn't count in the call is named under it.
-    await alice.ev(`sc.users.stranger = {username: 'mallory'}; sc.onuser('stranger', 'add'); true`);
-    await alice.waitFor(`${text('#call-alerts')}.includes('mallory is listening in')`, 'someone unseen named');
-    await alice.ev(`delete sc.users.stranger; renderAlerts(); true`);
+    // Anyone in the call's group whom the server doesn't count in the call is named under it, and in
+    // a toast: also one who reconnects before the 3 s are over, with connection ids that objects have as keys.
+    const user = (kind, id) => `sc.socket.onmessage({data: JSON.stringify({type: 'user', kind: '${kind}', id: '${id}', username: 'mallory'})});`;
+    await alice.ev(`${user('add', 'constructor')} true`);
+    await sleep(2000);
+    await alice.ev(`${user('delete', 'constructor')} ${user('add', '__proto__')} true`);
+    await alice.waitFor(`${text('#call-alerts')}.includes('mallory is listening in') && ${toast('mallory is listening in')}`, 'someone unseen named, though they reconnected', 2500);
+    await alice.ev(`${user('delete', '__proto__')} true`);
+    await alice.waitFor(`!${text('#call-alerts')}.includes('mallory')`, 'gone with them');
+    // Galène's file transfer isn't part of this page: an offer of a file is dropped, not answered.
+    const answered = await alice.ev(`(() => { const send = sc.socket.send, sent = []; sc.socket.send = (d) => sent.push(d);
+      sc.socket.onmessage({data: JSON.stringify({type: 'usermessage', kind: 'filetransfer', source: 'x', username: 'mallory', value: {type: 'invite', version: ['1'], id: 'f1', name: 'a.txt', size: 1, mimetype: 'text/plain'}})});
+      sc.socket.send = send; return sent.length + Object.keys(sc.transferredFiles).length; })()`);
+    if (answered) throw new Error('a file offer was answered');
+    // A stream's label is a key too: none reaches every object of the page.
+    const clean = await alice.ev(`(() => { const s = Object.values(sc.down)[0], label = s.label; s.label = '__proto__'; recomputeUserStreams(sc, s.source);
+      const clean = !('audio' in {}) && !('video' in {}); s.label = label; recomputeUserStreams(sc, s.source); return clean; })()`);
+    if (!clean) throw new Error("a stream's label changed every object");
     await bob.click('#hangup');
     await alice.waitFor(idle, 'alice idle');
     await alice.ev(`${contactButton(BOB, 'call-voice')}.click(); true`, true);
@@ -938,6 +1037,17 @@ try {
     await bob.click('#tab-history');
     await bob.waitFor(`document.querySelector('#history .row .row-title')?.firstChild.textContent === ${JSON.stringify(NAME)}`, 'history shows the name');
     await bob.click('#tab-contacts');
+    // Calling during a call: the bar shows her username with the name too.
+    await carol.ev(`${contactButton(BOB, 'call-voice')}.click(); true`, true);
+    await bob.waitFor(ringingFrom(CAROL), 'bob rings for carol');
+    await bob.click('#accept-voice');
+    await bob.waitFor(inCall, 'bob with carol');
+    await alice.ev(`${contactButton(BOB, 'call-voice')}.click(); true`, true);
+    await bob.waitFor(`${visible('#waiting-username')} && ${text('#waiting-text')} === ${JSON.stringify(`${NAME} is calling`)} && ${text('#waiting-username')} === ${JSON.stringify(ALICE)}`, 'the waiting call, with her username');
+    await bob.shot('call-waiting-named-phone');
+    await alice.click('#hangup');
+    await carol.click('#hangup');
+    for (const t of [alice, bob, carol]) await t.waitFor(idle, `${t.name} idle`);
     // Refused by the server: the dialog stays open and says why.
     await saveName('x'.repeat(65));
     await alice.waitFor(`${text('#name-error')}.includes('64 characters') && document.getElementById('name-dialog').open`, 'too long refused');
@@ -1017,8 +1127,11 @@ try {
     // Android's back button closes the dialog on top only, one a press (MainActivity, closeTopDialog).
     if (await alice.ev(`closeTopDialog()`) !== true) throw new Error('back closed nothing');
     await alice.waitFor(`!document.getElementById('confirm-dialog').open && ${visible('#name-dialog')} && !!${img('#settings-avatar')}`, 'back: the question closed, the photo kept, the profile still open');
-    await alice.click('#photo-remove');
-    await alice.waitFor(`document.getElementById('confirm-dialog').open`, 'asked again');
+    // Asked, closed and asked again in one go: the first question's close event comes after the
+    // second is open, and isn't its answer.
+    await alice.ev(`document.getElementById('photo-remove').click(); closeTopDialog(); document.getElementById('photo-remove').click(); true`);
+    await sleep(300);
+    await alice.waitFor(`document.getElementById('confirm-dialog').open`, 'asked again, still open');
     await alice.click('#confirm-ok');
     await alice.waitFor(`!${img('#settings-avatar')} && !${img('#me-avatar')} && document.getElementById('me-avatar').textContent === document.getElementById('settings-name').textContent[0] && ${toast('photo was removed')} && document.getElementById('photo-remove').hidden`, 'photo removed: the initial on the settings button');
     if (await alice.ev(`closeTopDialog()`) !== true) throw new Error('back left the profile open');
@@ -1199,19 +1312,23 @@ try {
   await step('event socket: the session goes inside it, never in its address', async () => {
     const urls = await alice.ev('wsUrls');
     if (!urls.some((u) => u.endsWith('/calls-api/v1/events')) || urls.some((u) => /session=/.test(u))) throw new Error(`event socket URLs: ${urls}`);
-    // A page from before still connects with ?session=; a wrong session is closed.
+    // A session in the address counts for nothing (no event comes, however right it is); a wrong one inside is closed.
     const r = await alice.ev(`(async () => {
       const url = API.replace(/^http/, 'ws') + 'events';
       const opened = (ws) => new Promise((ok) => { ws.onopen = () => ok('open'); ws.onclose = () => ok('closed'); });
       const old = new WebSocket(url + '?session=' + encodeURIComponent(session));
-      const a = await opened(old); old.close();
+      let got = 0; old.onmessage = () => got++;
+      await opened(old);
+      await api('PUT', 'name', {name: document.getElementById('settings-name').textContent});
+      await new Promise((ok) => setTimeout(ok, 700));
+      old.close();
       const bad = new WebSocket(url);
       await opened(bad);
       const closed = new Promise((ok) => { bad.onclose = () => ok('closed'); setTimeout(() => ok('still open'), 5000); });
       bad.send(JSON.stringify({session: 'nope'}));
-      return { old: a, bad: await closed };
+      return { old: got, bad: await closed };
     })()`);
-    if (r.old !== 'open' || r.bad !== 'closed') throw new Error(JSON.stringify(r));
+    if (r.old !== 0 || r.bad !== 'closed') throw new Error(JSON.stringify(r));
   });
 
   await step("contacts: a person's card, to call or remove them (no remove button in the list)", async () => {

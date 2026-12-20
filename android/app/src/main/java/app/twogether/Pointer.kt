@@ -6,6 +6,10 @@ import android.graphics.Paint
 import android.graphics.Path
 import android.graphics.PixelFormat
 import android.hardware.display.DisplayManager
+import android.hardware.input.InputManager
+import android.os.Build
+import android.os.Handler
+import android.os.Looper
 import android.os.SystemClock
 import android.provider.Settings
 import android.util.DisplayMetrics
@@ -22,6 +26,9 @@ import android.view.WindowManager.LayoutParams
 class Pointer(private val context: Context) {
     private val windows = context.getSystemService(WindowManager::class.java)
     private var view: Strokes? = null
+    private val handler = Handler(Looper.getMainLooper())
+    /** No window once the strokes have faded: only while it draws is it over the other apps. */
+    private val faded = Runnable { stop() }
 
     fun allowed() = Settings.canDrawOverlays(context)
 
@@ -36,14 +43,19 @@ class Pointer(private val context: Context) {
                 PixelFormat.TRANSLUCENT,
             )
             params.layoutInDisplayCutoutMode = LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES
+            // Android 12+ lets touches through another app's overlay only up to this opacity of the window, whatever it draws (FLAG_NOT_TOUCHABLE).
+            if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.S) params.alpha = context.getSystemService(InputManager::class.java).maximumObscuringOpacityForTouch
             if (runCatching { windows.addView(it, params) }.isFailure) return
             view = it
         }
         v.add(points, start)
+        handler.removeCallbacks(faded)
+        handler.postDelayed(faded, HOLD_MS + FADE_MS)
     }
 
-    /** Sharing stopped. UI thread. */
+    /** Sharing stopped, or nothing left to show. UI thread. */
     fun stop() {
+        handler.removeCallbacks(faded)
         view?.let { runCatching { windows.removeView(it) } }
         view = null
     }
@@ -102,10 +114,8 @@ private class Strokes(context: Context) : View(context) {
         }
         if (strokes.isNotEmpty()) postInvalidateOnAnimation()
     }
-
-    private companion object {
-        // As the drawer sees them (calls.js DRAW_HOLD and DRAW_FADE).
-        const val HOLD_MS = 2000L
-        const val FADE_MS = 1000L
-    }
 }
+
+// As the drawer sees them (calls.js DRAW_HOLD and DRAW_FADE).
+private const val HOLD_MS = 2000L
+private const val FADE_MS = 1000L

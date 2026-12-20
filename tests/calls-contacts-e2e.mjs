@@ -22,8 +22,9 @@ const RUN = Math.random().toString(36).slice(2, 8);
 const A = `ann-${RUN}`, B = `ben-${RUN}`, PW = 'contacts-pw-1';
 const sleep = (ms) => new Promise((r) => setTimeout(r, ms));
 const adminAuth = 'Basic ' + Buffer.from(`${ADMIN_USER}:${ADMIN_PASS}`).toString('base64');
-const admin = (method, path, body, headers = {}) =>
-  fetch(`${BASE}/galene-api/v0/${path}`, { method, body, headers: { Authorization: adminAuth, ...headers } });
+// The back office's API (docs/calls-api.md): this server is built without Galène's own admin API.
+const admin = (method, path, body) =>
+  fetch(`${BASE}/calls-api/v1/admin/${path}`, { method, body: body && JSON.stringify(body), headers: { Authorization: adminAuth, 'Content-Type': 'application/json' } });
 
 const profile = mkdtempSync(join(tmpdir(), 'twogether-calls-contacts-'));
 const chrome = spawn(process.env.CHROMIUM || '/usr/bin/chromium', [
@@ -95,9 +96,9 @@ const contact = (name) => `document.querySelector('#contacts li[data-username=${
 try {
   await step('two calling accounts; the first signs in and adds the second', async () => {
     for (const u of [A, B]) {
-      const r = await admin('PUT', `.groups/calls/.users/${u}`, '{}', { 'Content-Type': 'application/json', 'If-None-Match': '*' });
+      const r = await admin('POST', 'accounts', { username: u });
       if (r.status !== 201) throw new Error(`create ${u}: ${r.status}`);
-      await admin('POST', `.groups/calls/.users/${u}/.password`, PW, { 'Content-Type': 'text/plain' });
+      await admin('PUT', `passwords/${u}`, { password: PW });
     }
     await goto(`${BASE}/calls/`);
     await waitFor(visible('#auth-form'), 'sign-in form');
@@ -139,7 +140,7 @@ try {
 
   await step('no script errors', async () => { if (errors.length) throw new Error(errors.join(' | ')); });
 } finally {
-  for (const u of [A, B]) await admin('DELETE', `.groups/calls/.users/${u}`).catch(() => {});
+  for (const u of [A, B]) await admin('DELETE', `accounts/${u}`).catch(() => {});
   try { await browser.call('Browser.close'); } catch {}
   chrome.kill();
   await sleep(300);

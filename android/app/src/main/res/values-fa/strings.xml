@@ -12,9 +12,9 @@
     <string name="https_only">2gether فقط از راه https به سرورها وصل می‌شود.</string>
     <string name="try_again">تلاش دوباره</string>
     <string name="change_server">تغییر سرور</string>
-    <string name="downloading">در حال دریافت %1$s</string>
-    <string name="saved">%1$s در «Downloads» ذخیره شد</string>
-    <string name="save_failed">ذخیرهٔ %1$s ممکن نشد</string>
+    <string name="allow_media">به %1$s اجازه می‌دهید از دوربین و میکروفون استفاده کند؟</string>
+    <string name="allow">اجازه دادن</string>
+    <string name="dont_allow">اجازه ندادن</string>
     <string name="channel_name">تماس در جریان</string>
     <string name="in_call">در تماس</string>
     <string name="ringing_channel">تماس‌های ورودی</string>

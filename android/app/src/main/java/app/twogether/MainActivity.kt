@@ -3,12 +3,10 @@ package app.twogether
 import android.Manifest
 import android.annotation.SuppressLint
 import android.app.AlertDialog
-import android.app.DownloadManager
 import android.app.LocaleManager
 import android.app.NotificationManager
 import android.app.PictureInPictureParams
 import android.app.UiModeManager
-import android.content.ContentValues
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
@@ -21,14 +19,11 @@ import android.net.Uri
 import android.net.http.SslError
 import android.os.Build
 import android.os.Bundle
-import android.os.Environment
 import android.os.LocaleList
 import android.os.PowerManager
 import android.os.SystemClock
-import android.provider.MediaStore
 import android.provider.Settings
 import android.security.NetworkSecurityPolicy
-import android.util.Base64
 import android.util.Rational
 import android.view.KeyEvent
 import android.view.View
@@ -49,7 +44,6 @@ import android.webkit.WebViewClient
 import android.widget.Button
 import android.widget.EditText
 import android.widget.TextView
-import android.widget.Toast
 import androidx.activity.ComponentActivity
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
@@ -63,7 +57,6 @@ import com.google.android.play.core.install.model.UpdateAvailability
 import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
-import java.io.File
 import java.security.SecureRandom
 import kotlin.math.roundToInt
 import org.json.JSONArray
@@ -71,7 +64,7 @@ import org.json.JSONArray
 /**
  * A thin shell around the server's web UI: it adds what a browser tab lacks on a phone
  * (runtime permissions, staying alive in the background, picture-in-picture, file
- * transfer) and leaves everything else to the web page.
+ * pickers) and leaves everything else to the web page.
  */
 class MainActivity : ComponentActivity() {
     private lateinit var web: WebView
@@ -136,15 +129,18 @@ class MainActivity : ComponentActivity() {
         }
     }
 
-    /** The web page's pending camera/microphone request, while Android asks the user. */
+    /** The web page's pending camera/microphone request, while Android or [mediaQuestion] asks the user. */
     private var pendingPermission: PermissionRequest? = null
+    /** "Allow family.example to use the camera and microphone?", while it's open. */
+    private var mediaQuestion: AlertDialog? = null
     private var pendingFiles: ValueCallback<Array<Uri>>? = null
 
     private val askPermissions =
-        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { _ ->
-            val request = pendingPermission ?: return@registerForActivityResult
-            pendingPermission = null
-            grantWhatWeHave(request)
+        registerForActivityResult(ActivityResultContracts.RequestMultiplePermissions()) { granted ->
+            // Not while the app's own question is open: this answers something else (the notifications' question, an earlier request).
+            val request = pendingPermission?.takeIf { mediaQuestion == null } ?: return@registerForActivityResult
+            // Android's question was the one for this server too: no second one.
+            answered(request, granted[Manifest.permission.CAMERA] == true || granted[Manifest.permission.RECORD_AUDIO] == true)
             MeetingService.refresh(this)
         }
 
@@ -186,9 +182,14 @@ class MainActivity : ComponentActivity() {
                 }
             }
         })
-        if (savedInstanceState != null && web.restoreState(savedInstanceState) != null) {
+        // Once: the server in use before the app asked (1.9.6 and older) had the camera and microphone already, so no question for it.
+        if (!prefs.contains(KEY_MEDIA_SERVER)) prefs.edit().putString(KEY_MEDIA_SERVER, prefs.getString(KEY_SERVER, "")).apply()
+        val restored = savedInstanceState?.let { web.restoreState(it) }
+        // Recreated under an error or setup screen: its blank page ([stopPage]) isn't one to show, so a plain start.
+        val blank = restored?.currentItem?.url == BLANK
+        if (restored != null && !blank) {
             web.visibility = View.VISIBLE // recreated (e.g. a new language): the same pages
-        } else if (!open(intent)) {
+        } else if (blank || !open(intent)) {
             val server = prefs.getString(KEY_SERVER, null)
             if (server == null) showSetup(null) else load(server + CALLS)
         }
@@ -236,6 +237,8 @@ class MainActivity : ComponentActivity() {
     }
 
     override fun onDestroy() {
+        if (inCall) callActive = false // this activity's call dies with it; another's (a newer activity's) isn't its to clear
+        denyPending()
         screen?.stop()
         routes.stop()
         MeetingService.stop(this)
@@ -250,21 +253,21 @@ class MainActivity : ComponentActivity() {
     private fun open(intent: Intent?): Boolean {
         intent?.getStringExtra(Ringer.EXTRA_ID)?.let { Ringer.stop(this, it) } // accepted from the notification
         intent?.getStringExtra(Missed.EXTRA_ID)?.let { Missed.cancel(this, it) } // called back or opened from it
-        val data = intent?.data ?: return false
-        val uri = when (data.scheme) {
+        // The link's text, which is what the WebView reads: another app's Uri, built in parts, can say otherwise.
+        val link = intent?.data?.toString() ?: return false
+        val url = when (link.substringBefore(':')) {
             // Any web page can open these: never during a call (a new page ends it), and never to call or answer.
             "twogether" -> {
                 if (inCall) return true
-                data.buildUpon().scheme("https").encodedFragment(linkFragment(data.encodedFragment)).build()
+                linkUrl(link) ?: return false
             }
             // Only the app's own (notifications): this activity is exported, so any app could send one.
-            "http", "https" -> if (intent.getStringExtra(EXTRA_SECRET) == intentSecret(this)) data else return false
+            "http", "https" -> if (intent.getStringExtra(EXTRA_SECRET) == intentSecret(this)) link else return false
             else -> return false
         }
-        if (uri.userInfo != null) return false // "family.example:443@evil.example" is evil.example
-        val server = "${uri.scheme}://${uri.encodedAuthority}/"
+        val server = linkServer(url) ?: return false // "family.example:443@evil.example" is evil.example
         if (sameOrigin(server, prefs.getString(KEY_SERVER, null))) {
-            load(uri.toString())
+            load(url)
             return true
         }
         // Any web page can open a twogether:// link: only the user may point the app at another server.
@@ -276,7 +279,7 @@ class MainActivity : ComponentActivity() {
                 prefs.edit().putString(KEY_SERVER, server).apply()
                 findViewById<EditText>(R.id.server).setText(server) // the picker shows the server in use
                 fromPicker = true // as from the form: a failure shows it, success starts a fresh history
-                load(uri.toString())
+                load(url)
             }
             .setNegativeButton(android.R.string.cancel) { _, _ ->
                 if (web.url == null) { // nothing open yet: what a plain start would show
@@ -326,7 +329,7 @@ class MainActivity : ComponentActivity() {
         web.loadUrl(url)
     }
 
-    /** The page at [url] couldn't be loaded: the picker while connecting from it, else a retry screen;
+    /** The page at [url] (null: retry opens the calls page) couldn't be loaded: the picker while connecting from it, else a retry screen;
      *  for an [unusable] server (an invalid certificate, plain http), whose retry can't help, the picker too. */
     private fun loadFailed(url: String?, message: String, unusable: Boolean = false) {
         if (fromPicker) {
@@ -336,6 +339,7 @@ class MainActivity : ComponentActivity() {
         }
         failedUrl = url
         MeetingService.stop(this)
+        stopPage()
         web.visibility = View.GONE
         offline.visibility = View.VISIBLE
         findViewById<TextView>(R.id.offline_text).text = message
@@ -344,6 +348,7 @@ class MainActivity : ComponentActivity() {
 
     private fun showSetup(error: String?) {
         MeetingService.stop(this)
+        stopPage()
         web.visibility = View.GONE
         offline.visibility = View.GONE
         setup.visibility = View.VISIBLE
@@ -351,6 +356,14 @@ class MainActivity : ComponentActivity() {
             text = error ?: ""
             visibility = if (error == null) View.GONE else View.VISIBLE
         }
+    }
+
+    /** An error or setup screen covers the page: it ends, as a call in it would go on unseen, with the
+     *  microphone, the camera and a shared screen. */
+    private fun stopPage() {
+        if (inCall) setInCall(false, true) // as the page's callState('idle')
+        denyPending()
+        web.loadUrl(BLANK)
     }
 
     /** A call keeps the screen on and stays alive in the background. */
@@ -543,7 +556,6 @@ class MainActivity : ComponentActivity() {
             setSupportMultipleWindows(false)
         }
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, false)
-        web.addJavascriptInterface(BlobSaver(), "twogetherAndroid")
         web.addJavascriptInterface(CallsBridge(), "TwogetherNative")
 
         web.webViewClient = object : WebViewClient() {
@@ -562,9 +574,12 @@ class MainActivity : ComponentActivity() {
             }
 
             override fun onPageFinished(view: WebView, url: String?) {
-                if (fromPicker && url != null && url.startsWith("http")) {
+                if (url != null && url.startsWith("http")) {
+                    val pages = view.copyBackForwardList()
+                    // Back never returns to the previous server's pages, nor to the blank one an error screen left ([stopPage]).
+                    val afterBlank = pages.currentIndex > 0 && pages.getItemAtIndex(pages.currentIndex - 1).url == BLANK
+                    if (fromPicker || afterBlank) view.clearHistory()
                     fromPicker = false
-                    view.clearHistory() // back never returns to the previous server's pages
                 }
                 onPageChanged(url)
             }
@@ -584,7 +599,8 @@ class MainActivity : ComponentActivity() {
             // Never an exception for an invalid certificate: one tap on a fake Wi-Fi would hand it the calls.
             override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
                 handler.cancel()
-                loadFailed(error.url, getString(R.string.certificate_rejected), unusable = true)
+                // No address to retry: this comes for a picture or a request of the page too, and Android doesn't say which.
+                loadFailed(null, getString(R.string.certificate_rejected), unusable = true)
             }
         }
 
@@ -608,41 +624,52 @@ class MainActivity : ComponentActivity() {
                 }
             }
         }
-
-        web.setDownloadListener { url, userAgent, contentDisposition, mimeType, _ ->
-            val name = URLUtil.guessFileName(url, contentDisposition, mimeType)
-            if (url.startsWith("blob:")) {
-                // File transfer hands us an in-page blob; only the page can read it.
-                web.evaluateJavascript(blobScript(url, name, mimeType), null)
-            } else {
-                val request = DownloadManager.Request(Uri.parse(url))
-                    .setMimeType(mimeType)
-                    .addRequestHeader("User-Agent", userAgent)
-                    .addRequestHeader("Cookie", CookieManager.getInstance().getCookie(url) ?: "")
-                    .setNotificationVisibility(DownloadManager.Request.VISIBILITY_VISIBLE_NOTIFY_COMPLETED)
-                    .setDestinationInExternalPublicDir(Environment.DIRECTORY_DOWNLOADS, name)
-                getSystemService(DownloadManager::class.java).enqueue(request)
-                Toast.makeText(this, getString(R.string.downloading, name), Toast.LENGTH_SHORT).show()
-            }
-        }
     }
 
-    /** The page wants the camera and/or microphone: ask Android first if needed. */
+    /** The page wants the camera and/or microphone: ask Android first if needed, and the user once for each server. */
     private fun askFor(request: PermissionRequest) {
-        val needed = request.resources.mapNotNull {
+        val wanted = request.resources.mapNotNull {
             when (it) {
                 PermissionRequest.RESOURCE_VIDEO_CAPTURE -> Manifest.permission.CAMERA
                 PermissionRequest.RESOURCE_AUDIO_CAPTURE -> Manifest.permission.RECORD_AUDIO
                 else -> null
             }
-        }.filter { ContextCompat.checkSelfPermission(this, it) != PackageManager.PERMISSION_GRANTED }
-        if (needed.isEmpty()) {
-            grantWhatWeHave(request)
-        } else {
-            pendingPermission?.deny()
-            pendingPermission = request
-            askPermissions.launch(needed.toTypedArray())
         }
+        if (wanted.isEmpty()) return request.deny() // neither the camera nor the microphone: nothing to give, so nothing to ask
+        val needed = wanted.filter { !has(it) }
+        val origin = request.origin.toString()
+        if (needed.isEmpty() && sameOrigin(origin, prefs.getString(KEY_MEDIA_SERVER, null))) return grantWhatWeHave(request)
+        denyPending()
+        pendingPermission = request
+        // Android's own question is the one for this server too: no second one.
+        if (needed.isNotEmpty()) return askPermissions.launch(needed.toTypedArray())
+        val name = serverName(origin)
+        if (name == null || isFinishing) return answered(request, false) // no name to ask about, or no screen to ask on
+        // Android's permissions were given for another server: a link can point the app at a stranger's.
+        mediaQuestion = AlertDialog.Builder(this)
+            .setMessage(getString(R.string.allow_media, name))
+            .setPositiveButton(R.string.allow) { _, _ -> answered(request, true) }
+            .setNegativeButton(R.string.dont_allow) { _, _ -> answered(request, false) }
+            .setCancelable(false)
+            .show()
+    }
+
+    /** The user's answer to the pending [request]: [allow] makes its server the one allowed, and no other server gets anything. */
+    private fun answered(request: PermissionRequest, allow: Boolean) {
+        if (pendingPermission !== request) return // denied meanwhile: another request came
+        pendingPermission = null
+        mediaQuestion = null
+        val origin = request.origin.toString()
+        if (allow) prefs.edit().putString(KEY_MEDIA_SERVER, origin).apply()
+        if (sameOrigin(origin, prefs.getString(KEY_MEDIA_SERVER, null))) grantWhatWeHave(request) else request.deny()
+    }
+
+    /** Denies the request still waiting for an answer, so the page isn't left waiting: another came, or the activity is going. */
+    private fun denyPending() {
+        mediaQuestion?.dismiss()
+        mediaQuestion = null
+        pendingPermission?.deny()
+        pendingPermission = null
     }
 
     private fun grantWhatWeHave(request: PermissionRequest) {
@@ -664,26 +691,6 @@ class MainActivity : ComponentActivity() {
     private fun fromServer(server: String? = null): Boolean {
         val home = prefs.getString(KEY_SERVER, null)
         return sameOrigin(pageUrl, home) && (server == null || sameOrigin(server, home))
-    }
-
-    /** Receives files the page reads out of blob: URLs and saves them to Downloads. */
-    private inner class BlobSaver {
-        @JavascriptInterface
-        fun save(base64: String, name: String, mimeType: String) {
-            if (!fromServer()) return
-            val values = ContentValues().apply {
-                put(MediaStore.Downloads.DISPLAY_NAME, name)
-                put(MediaStore.Downloads.MIME_TYPE, mimeType.ifEmpty { "application/octet-stream" })
-            }
-            val saved = runCatching {
-                val uri = contentResolver.insert(MediaStore.Downloads.EXTERNAL_CONTENT_URI, values)!!
-                contentResolver.openOutputStream(uri)!!.use { it.write(Base64.decode(base64, Base64.DEFAULT)) }
-            }.isSuccess
-            runOnUiThread {
-                val text = if (saved) getString(R.string.saved, name) else getString(R.string.save_failed, name)
-                Toast.makeText(this@MainActivity, text, Toast.LENGTH_SHORT).show()
-            }
-        }
     }
 
     /**
@@ -842,7 +849,11 @@ class MainActivity : ComponentActivity() {
         const val EXTRA_SECRET = "secret"
         private const val KEY_SECRET = "intent-secret"
         private const val KEY_SERVER = "server"
+        /** The one server the user let use the camera and microphone ("": none yet). */
+        private const val KEY_MEDIA_SERVER = "media-server"
         private const val CALLS = "calls/"
+        /** What the WebView holds while an error or setup screen is up ([stopPage]). */
+        private const val BLANK = "about:blank"
         /** For whoever has the app but no server yet. */
         private const val SETUP_GUIDE = "https://github.com/3-1gether/2gether/blob/main/docs/server-setup.md"
         private const val CALL_MAX_MS = 12 * 60 * 60 * 1000L // a call's token lifetime
@@ -869,19 +880,6 @@ class MainActivity : ComponentActivity() {
             val secret = ByteArray(32).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
             prefs.edit().putString(KEY_SECRET, secret).apply()
             return secret
-        }
-
-        /** Page-side half of [BlobSaver]: reads the blob and hands it over as base64. */
-        private fun blobScript(url: String, name: String, mimeType: String): String {
-            val q = { s: String -> org.json.JSONObject.quote(s) }
-            return """
-                (async () => {
-                  const blob = await (await fetch(${q(url)})).blob();
-                  const reader = new FileReader();
-                  reader.onload = () => twogetherAndroid.save(reader.result.split(',')[1] || '', ${q(name)}, ${q(mimeType)} || blob.type);
-                  reader.readAsDataURL(blob);
-                })();
-            """.trimIndent()
         }
     }
 }

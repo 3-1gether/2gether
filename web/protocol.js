@@ -99,7 +99,8 @@ function ServerConnection() {
      *
      * @type {Record<string,user>}
      */
-    this.users = {};
+    // No prototype, as up, down and a user's streams: their keys come from the network ("__proto__").
+    this.users = Object.create(null);
     /**
      * The underlying websocket.
      *
@@ -117,13 +118,13 @@ function ServerConnection() {
      *
      * @type {Record<string,Stream>}
      */
-    this.up = {};
+    this.up = Object.create(null);
     /**
      * The set of all down streams, indexed by their id.
      *
      * @type {Record<string,Stream>}
      */
-    this.down = {};
+    this.down = Object.create(null);
     /**
      * The ICE configuration used by all associated streams.
      *
@@ -503,9 +504,11 @@ ServerConnection.prototype.connect = function(url) {
                 );
             break;
         case 'usermessage':
-            if(m.kind === 'filetransfer')
-                sc.fileTransfer(m.source, m.username, m.value);
-            else if(sc.onusermessage)
+            if(m.kind === 'filetransfer') {
+                // 2gether: a page without file transfer drops these, unanswered.
+                if(sc.onfiletransfer)
+                    sc.fileTransfer(m.source, m.username, m.value);
+            } else if(sc.onusermessage)
                 sc.onusermessage.call(
                     sc, m.source, m.dest, m.username, parseTime(m.time),
                     m.privileged, m.kind, m.error, m.value,
@@ -1303,7 +1306,7 @@ function recomputeUserStreams(sc, id) {
 
     let streams = id === sc.id ? sc.up : sc.down;
     let old = user.streams;
-    user.streams = {};
+    user.streams = Object.create(null);
     for(let streamid in streams) {
         let c = streams[streamid];
         if(!c.stream)

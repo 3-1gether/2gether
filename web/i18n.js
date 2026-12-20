@@ -283,6 +283,7 @@ const FA = {
     'the password must have at least 8 characters': 'رمز عبور باید دست‌کم ۸ نویسه داشته باشد.',
     'the picture is too large': 'تصویر بیش از حد بزرگ است.',
     'the picture must be a JPEG': 'تصویر باید JPEG باشد.',
+    'this name is taken': 'این نام گرفته شده است.',
     'this username is taken': 'این نام کاربری گرفته شده است.',
     'wrong password': 'رمز عبور نادرست است.',
     "you can't call yourself": 'نمی‌توانید با خودتان تماس بگیرید.',

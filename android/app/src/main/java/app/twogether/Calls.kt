@@ -72,19 +72,21 @@ fun sameOrigin(a: String?, b: String?): Boolean {
     return origin != null && origin == origin(b)
 }
 
+/** A plain host or a bracketed IPv6 address, and a port: what java.net.URI took for a host too, nothing Chromium might read as another. */
+private val AUTHORITY = Regex("""([A-Za-z0-9.-]+|\[[0-9A-Fa-f:.]+\])(?::([0-9]{0,5}))?""")
+
+/** From [linkServer] alone, never the path or query: java.net.URI refuses characters there that Chromium loads ("|", "^", "{", a space). */
 private fun origin(url: String?): String? {
-    if (url == null) return null
-    val uri = runCatching { URI(url.trim()) }.getOrNull() ?: return null
-    val scheme = uri.scheme?.lowercase() ?: return null
-    val host = uri.host?.lowercase() ?: return null
-    val port = if (uri.port != -1) uri.port else if (scheme == "https") 443 else 80
-    return "$scheme://$host:$port"
+    val server = linkServer(url?.trim() ?: return null) ?: return null
+    val scheme = server.substringBefore("://")
+    val (host, port) = AUTHORITY.matchEntire(server.substring(scheme.length + 3).dropLast(1))?.destructured ?: return null
+    return "$scheme://${host.lowercase()}:${port.toIntOrNull() ?: if (scheme == "https") 443 else 80}"
 }
 
 /** The server's calls web app, which rings by itself. */
 fun isCallsPage(url: String?, server: String): Boolean {
     if (!sameOrigin(url, server)) return false
-    val path = URI(url!!.trim()).path ?: ""
+    val path = url!!.trim().substringAfter("://").dropWhile { it !in "/\\?#" }.takeWhile { it !in "?#" }
     return path == "/calls" || path.startsWith("/calls/")
 }
 
@@ -100,6 +102,26 @@ fun callUrl(server: String, user: String, video: Boolean) =
 /** A twogether:// link's fragment, kept only for an invite (#u=…&code=…): any web page can open
  *  these links, and #call=, #accept= or #decline= would make the page call or answer at once. */
 fun linkFragment(fragment: String?): String? = fragment?.takeIf { it.startsWith("u=") }
+
+/** A twogether:// link's text as the https URL to load, cut at the first "#" as the WebView cuts it: a Uri built in parts can hold "#call=" in its path. */
+fun linkUrl(link: String): String? {
+    if (!link.startsWith("twogether://")) return null
+    val url = "https" + link.removePrefix("twogether")
+    val fragment = linkFragment(url.substringAfter('#', "")) ?: return url.substringBefore('#')
+    return url.substringBefore('#') + "#" + fragment
+}
+
+/** The server ("https://host:port/") in a URL's text, ending where Chromium ends it; null with user info ("family.example:443@evil.example" is evil.example). */
+fun linkServer(url: String): String? {
+    val scheme = url.substringBefore("://", "").lowercase() // the picker takes "HTTPS://family.example" too
+    if (scheme != "http" && scheme != "https") return null
+    val authority = url.substring(scheme.length + 3).takeWhile { it !in "/\\?#" }
+    return if ('@' in authority) null else "$scheme://$authority/"
+}
+
+/** A push counts only from [server]'s own Firebase project, as a server used earlier can name this one: [sender] must be the saved [senderId], fetched from [of] (null: saved by an older version). */
+fun ownPush(sender: String?, senderId: String?, of: String?, server: String): Boolean =
+    sender != null && sender == senderId && (of == null || sameOrigin(of, server))
 
 /**
  * How the switch-server question names [server] ("host" or "host:port"); null for an address it

@@ -79,7 +79,7 @@ crates.io as `galene` (the server), `galene-config`, `galene-ice`, `galene-rtput
 | `web/` | The web UI, built into the binary: the calls app and the back office (`web/admin/`) |
 | `android/` | The Android app (a WebView shell with call support) |
 | `ios/` | The iOS app, the same for iPhone (WKWebView, CallKit); source only, see `ios/README.md` |
-| `tests/` | Browser end-to-end tests (headless Chromium over CDP); `tests/meeting-ui/` is the old meeting page, kept as a fixture for the media tests |
+| `tests/` | Browser end-to-end tests (headless Chromium over CDP) |
 
 ## Differences from Galène
 

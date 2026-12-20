@@ -324,10 +324,12 @@ fn deliver(agent: &ureq::Agent, job: Job) {
         let text = res.body_mut().read_to_string().unwrap_or_default();
         let v: Value = serde_json::from_str(&text).unwrap_or_default();
         if let Some(why) = dead_token(&v) {
-            log::info!("FCM: dropping a token of {user} ({why})");
+            log::info!("FCM: dropping a device's token ({why})");
             super::drop_push_token(&user, &token);
         } else {
-            log::info!("FCM: {} {text}", res.status());
+            // Not the reply's text: it can quote the message, and so the caller's name.
+            let why = v["error"]["status"].as_str().unwrap_or_default();
+            log::info!("FCM: {} {why}", res.status());
             if res.status() == 401 {
                 let _ = with_key(|k| k.access = None);
             }

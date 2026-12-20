@@ -103,9 +103,14 @@ HTTPS, one of:
       proxy_set_header Upgrade $http_upgrade;
       proxy_set_header Connection "upgrade";
       proxy_set_header Host $host;
+      proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
       proxy_read_timeout 1h;
   }
   ```
+
+  The `X-Forwarded-For` line tells the server who is asking, so that someone guessing at a
+  password makes only themselves wait, not the account's owner. The server only compares that
+  address; it never stores or logs it.
 
 Behind a home router, add `-turn <public address>:1194` to `ExecStart`. The other flags are
 in the [README](../README.md#run).
@@ -149,8 +154,10 @@ When a new server starts and no administrator has a password yet, it makes the a
 and writes a link to its log:
 
 ```
-Calls: no administrator yet. Within 90 days, open https://calls.example.com/invite/admin?code=… to choose the password of the account admin; the back office is then at https://calls.example.com/admin/
+Calls: no administrator yet. Within 90 days, open https://<this server's address>/invite/admin?code=… to choose the password of the account admin; the back office is then at https://<this server's address>/admin/
 ```
+
+Put your server's address in its place: the log never holds an address or a name.
 
 Open the link, choose a password, and you're signed in. The back office is at
 `https://<your server>/admin/`, in a web browser. Each restart makes a new link until `admin`

@@ -1,3 +1,4 @@
+import AVFoundation
 import UIKit
 import WebKit
 
@@ -8,6 +9,8 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
     WKDownloadDelegate, UITextFieldDelegate {
     static let keyTheme = "theme"
     private static let keyServer = "server"
+    /// The one server the user let use the camera and microphone.
+    private static let keyMediaServer = "media-server"
     private static let calls = "calls/"
 
     /// window.TwogetherNative for the calls web app (docs/calls-api.md, app bridge). Messages, so
@@ -464,11 +467,27 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         loadFailed(url, L("cannot_reach", e.localizedDescription))
     }
 
-    /// The server's pages get the camera and microphone without WebKit asking each time; iOS asks once.
+    /// The server's pages get the camera and microphone without WebKit asking each time; iOS asks once,
+    /// and the app once for each server, as on Android: a link can point it at a stranger's.
     func webView(_ webView: WKWebView, requestMediaCapturePermissionFor origin: WKSecurityOrigin,
                  initiatedByFrame frame: WKFrameInfo, type: WKMediaCaptureType,
                  decisionHandler: @escaping (WKPermissionDecision) -> Void) {
-        decisionHandler(sameOrigin(Self.origin(origin), server) ? .grant : .prompt)
+        let asking = Self.origin(origin)
+        guard sameOrigin(asking, server) else { return decisionHandler(.prompt) }
+        if sameOrigin(asking, defaults.string(forKey: Self.keyMediaServer)) { return decisionHandler(.grant) }
+        // iOS's own question, still to come, is the one for this server too: no second one.
+        let kinds: [AVMediaType] = type == .camera ? [.video] : type == .microphone ? [.audio] : [.audio, .video]
+        if kinds.contains(where: { AVCaptureDevice.authorizationStatus(for: $0) == .notDetermined }) {
+            defaults.set(asking, forKey: Self.keyMediaServer)
+            return decisionHandler(.grant)
+        }
+        let alert = UIAlertController(title: nil, message: L("allow_media", origin.host), preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: L("dont_allow"), style: .cancel) { _ in decisionHandler(.deny) })
+        alert.addAction(UIAlertAction(title: L("allow"), style: .default) { [self] _ in
+            defaults.set(asking, forKey: Self.keyMediaServer)
+            decisionHandler(.grant)
+        })
+        show(alert)
     }
 
     // MARK: Downloads (file transfer hands over blob: links)

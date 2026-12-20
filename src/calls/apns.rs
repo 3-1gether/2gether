@@ -242,7 +242,7 @@ async fn deliver(
                 if status == 410
                     || matches!(reason.as_str(), "BadDeviceToken" | "DeviceTokenNotForTopic")
                 {
-                    log::info!("APNs: dropping a token of {user} ({reason})");
+                    log::info!("APNs: dropping a device's token ({reason})");
                     dead.push((user, token));
                 } else {
                     log::info!("APNs: {status} {reason}");

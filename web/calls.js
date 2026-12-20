@@ -1009,6 +1009,23 @@ function closeTopDialog() {
     return true;
 }
 
+/** What a dialog just shown is closed with; '' if it's shown again before that is known. Its
+ *  close event comes after the closing, so an earlier showing's can still be on its way: taken
+ *  for this one's, a question asked right after another would be answered no while still open. */
+function closing(d) {
+    let order = d.dataset.order; // this showing (showModal above)
+    return new Promise(resolve => {
+        let closed = () => {
+            let mine = d.dataset.order === order;
+            if(mine && d.open)
+                return;
+            d.removeEventListener('close', closed);
+            resolve(mine ? d.returnValue : '');
+        };
+        d.addEventListener('close', closed);
+    });
+}
+
 function confirmDialog(title, text, ok, safe = false) {
     let d = $('confirm-dialog');
     $('confirm-title').textContent = title;
@@ -1018,8 +1035,7 @@ function confirmDialog(title, text, ok, safe = false) {
     d.returnValue = '';
     d.showModal();
     d.querySelector('.dialog-close').focus(); // nothing happens unless chosen
-    return new Promise(resolve => d.addEventListener(
-        'close', () => resolve(d.returnValue === 'ok'), {once: true}));
+    return closing(d).then(v => v === 'ok');
 }
 
 
@@ -1320,7 +1336,16 @@ function gotIncoming(call) {
         showIncoming(call);
 }
 
+/** A caller's username beside the name they chose (anyone can pick any name); nothing without a name. */
+function setCallerUsername(e, call) {
+    e.textContent = call.from;
+    e.hidden = !call.name;
+}
+
 function showIncoming(call) {
+    // A modal dialog makes the rest of the page inert: Accept and Decline wouldn't react.
+    for(let d of document.querySelectorAll('dialog[open]'))
+        d.close('cancel');
     shownIncoming = call.id;
     let label = shown(call.name, call.from);
     setAvatar($('incoming-avatar'), label, call.from, call.avatar);
@@ -1336,8 +1361,7 @@ function showIncoming(call) {
             }
         });
     $('incoming-name').textContent = label;
-    $('incoming-username').textContent = call.from;
-    $('incoming-username').hidden = !call.name;
+    setCallerUsername($('incoming-username'), call);
     let others = call.with || [];
     $('incoming-kind').textContent = others.length ? t(call.video ? 'Group video call' : 'Group voice call') :
         t(call.video ? 'Incoming video call' : 'Incoming voice call');
@@ -1490,10 +1514,9 @@ function readInvite() {
         inApp.set('signin', signin);
     $('open-app').href = `twogether://${location.host}${location.pathname}#${inApp}`;
     $('open-app').hidden = !!window.TwogetherNative || !/Android|iPhone|iPad/i.test(navigator.userAgent);
-    // In the app a sign-in link signs in at once. In a browser it waits for a tap: mail and chat
-    // apps' link checkers open links in browsers too, and would use it up (and stay signed in).
-    if(signin && window.TwogetherNative)
-        $('auth-form').requestSubmit();
+    // A sign-in link waits for a tap on Sign in, in the app too: a link someone sends would
+    // otherwise sign a signed-out app into their account unasked, and mail and chat apps' link
+    // checkers open links in browsers, and would use it up (and stay signed in).
     return true;
 }
 
@@ -1782,7 +1805,7 @@ function joinCall() {
         if(sc !== conn || current !== c || !id || !username)
             return;
         if(kind === 'camera') {
-            (c.cameraOff ||= {})[id] = !(value && value.on);
+            (c.cameraOff ||= new Map()).set(id, !(value && value.on));
             renderStage();
         } else if(kind === 'status') {
             gotStatus(id, username, value);
@@ -1807,12 +1830,7 @@ function joinCall() {
         }
     };
     // Everyone in the call's group: anyone the server doesn't count in the call is named under it.
-    conn.onuser = id => {
-        if(sc !== conn || current !== c)
-            return;
-        (c.userSince ||= {})[id] ||= Date.now();
-        setTimeout(() => current === c && renderAlerts(), STRANGER_MS + 100);
-    };
+    conn.onuser = () => sc === conn && current === c && renderAlerts();
     conn.ondownstream = s => {
         // they (re)joined: tell them how our camera, connection and battery are
         sendCamera(conn);
@@ -1917,7 +1935,7 @@ function renderStage() {
     let isScreen = s => s.label === 'screenshare';
     let others = (c.members || []).filter(m => m.username !== me);
     let group = others.length > 1 || streams.length > 1;
-    let cameraOff = s => !!(c.cameraOff && c.cameraOff[s.source]);
+    let cameraOff = s => !!(c.cameraOff && c.cameraOff.get(s.source));
     $('call').classList.toggle('group', group);
     let v = $('remote-video');
     if(!group) {
@@ -2168,6 +2186,9 @@ function endCall(reason) {
     $('call-menu').close();
     $('add-person-dialog').close();
     $('audio-dialog').close();
+    // Left open, these would keep the page under them from reacting.
+    $('share-dialog').close();
+    $('confirm-dialog').close();
     audioRoutes = null;
     updateAudioButton();
     $('waiting').hidden = true;
@@ -2483,12 +2504,12 @@ function shareDialog(c, title) {
     d.returnValue = '';
     d.showModal();
     d.querySelector('.dialog-close').focus();
-    return new Promise(resolve => d.addEventListener('close', () => {
-        let yes = d.returnValue === 'ok';
+    return closing(d).then(v => {
+        let yes = v === 'ok';
         if(yes && pip)
             native('setSharingPip', $('share-pip').checked);
-        resolve(yes);
-    }, {once: true}));
+        return yes;
+    });
 }
 
 
@@ -2646,9 +2667,18 @@ async function askedForScreen(username) {
         reply('cannot');
         return;
     }
-    if(!await shareDialog(c, t('{name} wants to see your screen', {name})))
+    // A modal dialog stops Hang up and Mute: never over an open one, and someone told no isn't
+    // shown again in this call (after a yes they can ask again: the screen may have been stopped).
+    if($('share-dialog').open)
+        return;
+    if((c.screenRefused ||= new Set()).has(username)) {
         reply('declined');
-    else
+        return;
+    }
+    if(!await shareDialog(c, t('{name} wants to see your screen', {name}))) {
+        c.screenRefused.add(username);
+        reply('declined');
+    } else
         startSharing(c); // Android, or the browser, asks once more
 }
 
@@ -2796,6 +2826,7 @@ function showWaiting() {
     box.dataset.id = call.id;
     setAvatar($('waiting-avatar'), label, call.from, call.avatar);
     $('waiting-text').textContent = t('{name} is calling', {name: label});
+    setCallerUsername($('waiting-username'), call);
     if(box.hidden) {
         box.hidden = false;
         tone('waiting');
@@ -2906,9 +2937,10 @@ function gotStatus(id, username, value) {
     let c = current;
     if(!value || typeof value !== 'object')
         return;
-    let before = (c.status ||= {})[id];
-    let low = Number.isFinite(value.battery) ? Math.round(value.battery) : null;
-    c.status[id] = {username, weak: !!value.weak, battery: low};
+    let before = (c.status ||= new Map()).get(id);
+    // A percentage, or nothing: it is shown as they sent it.
+    let low = Number.isFinite(value.battery) && value.battery >= 0 && value.battery <= 100 ? Math.round(value.battery) : null;
+    c.status.set(id, {username, weak: !!value.weak, battery: low});
     if(low != null && (!before || before.battery == null))
         toast(t("{name}'s battery is low ({n}%)", {name: nameIn(c, username), n: digits(low)}));
     renderAlerts();
@@ -2921,7 +2953,6 @@ function nameIn(c, username) {
     return shown(m && m.name, username);
 }
 
-/** "Your connection is weak", "Alice's battery is low (12%)": under the name, while true. */
 /** How long someone may be in the call's group before the server says they're in the call: one
  *  just added joins the group first. */
 const STRANGER_MS = 3000;
@@ -2930,12 +2961,21 @@ const STRANGER_MS = 3000;
  *  let anyone in, so never, unless something is wrong. */
 function strangers(c) {
     let known = new Set([me, c.peer, ...(c.members || []).filter(m => m.state === 'joined').map(m => m.username)]);
-    let names = Object.entries(sc && current === c ? sc.users : {})
-        .filter(([id, u]) => !known.has(u.username) && Date.now() - ((c.userSince || {})[id] || Date.now()) >= STRANGER_MS)
-        .map(([, u]) => u.username || '?');
-    return [...new Set(names)];
+    // Since when, by username and kept when they leave the group: reconnecting doesn't start the wait again.
+    let since = c.strangerSince ||= new Map(), now = Date.now();
+    // Forgotten while the server counts them in: one who leaves is still connected for a moment.
+    for(let name of known)
+        since.delete(name);
+    let names = Object.values(sc && current === c ? sc.users : {}).filter(u => !known.has(u.username)).map(u => u.username || '?');
+    for(let name of names)
+        if(!since.has(name)) {
+            since.set(name, now);
+            setTimeout(() => current === c && renderAlerts(), STRANGER_MS + 100);
+        }
+    return [...new Set(names.filter(name => now - since.get(name) >= STRANGER_MS))];
 }
 
+/** "Your connection is weak", "Alice's battery is low (12%)": under the name, while true. */
 function renderAlerts() {
     let c = current, box = $('call-alerts');
     box.textContent = '';
@@ -2966,15 +3006,21 @@ function renderAlerts() {
     // Louder rings through silent, vibrate and Do Not Disturb, but not with notifications off.
     $('ring-louder').hidden = !r || c.askedLouder || r.ringer === 'blocked' || r.ringer === 'loud' || r.ringer === 'open' ||
         (r.ringer === 'sound' && !(r.volume < 30) && !r.dnd);
-    for(let name of strangers(c))
+    for(let name of strangers(c)) {
         lines.push(['eye', t('{name} is listening in', {name})]);
+        // Once each as a toast too: the line is hidden with the name and buttons (a tap on the video).
+        if(!(c.strangersTold ||= new Set()).has(name)) {
+            c.strangersTold.add(name);
+            toast(t('{name} is listening in', {name}));
+        }
+    }
     if(c.weak)
         lines.push(['signal', t('Your connection is weak')]);
     let low = batteryLow();
     if(low != null)
         lines.push(['battery-low', t('Your battery is low ({n}%)', {n: digits(low)})]);
     let here = new Set([...(c.remotes || new Map()).values()].map(s => s.source));
-    for(let [id, st] of Object.entries(c.status || {})) {
+    for(let [id, st] of c.status || []) {
         if(!here.has(id))
             continue;
         let name = nameIn(c, st.username);
@@ -3045,7 +3091,6 @@ async function start() {
     if(location.hash === '#settings')
         history.replaceState(null, '', location.pathname + location.search);
     readLink();
-    let invited = !session && (location.hash.startsWith('#u=') || new URLSearchParams(location.search).has('u'));
     if(session) {
         try {
             let r = await api('GET', 'me');
@@ -3064,7 +3109,8 @@ async function start() {
     }
     showScreen('auth');
     setRegistering(false);
-    if(!(invited && readInvite()))
+    // Read only now: a saved session that turned out to be dead (the 401 above) must not hide the link.
+    if(!readInvite())
         $('auth-username').focus();
 }
 
