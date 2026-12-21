@@ -525,6 +525,37 @@ try {
       return v.dataset.corner === 'bl' && Math.abs(l.left - 16) < 1 && l.bottom < h.top && getComputedStyle(v).translate === 'none';
     })()`, 'self view in the bottom left corner');
     await bob.shot('in-call-moved-self-view');
+    // A tap on it: big, then just the picture (in the same corner, also tappable), then small again.
+    const tapAt = async (sel) => {
+      const p = await bob.ev(`(() => { const r = document.querySelector('${sel}').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+      await mouse('mousePressed', p);
+      await mouse('mouseReleased', p);
+    };
+    const smallW = await bob.ev(`document.getElementById('local-video').getBoundingClientRect().width`);
+    await tapAt('#local-video');
+    await bob.waitFor(`document.getElementById('call').dataset.self === 'big' && document.getElementById('local-video').getBoundingClientRect().width > ${smallW} * 1.5 && Math.abs(document.getElementById('local-video').getBoundingClientRect().left - 16) < 1`, 'self view big, still in its corner');
+    await new Promise((r) => setTimeout(r, 700));
+    await bob.shot('in-call-self-view-big');
+    await bob.waitFor(`!document.getElementById('call').classList.contains('bare')`, 'the tap left the buttons alone');
+    await new Promise((r) => setTimeout(r, 700));
+    await tapAt('#local-video');
+    await bob.waitFor(`(() => {
+      const i = document.getElementById('self-icon'), r = i.getBoundingClientRect();
+      const ok = document.getElementById('call').dataset.self === 'icon' && !${visible('#local-video')} && ${visible('#self-icon')} && i.dataset.corner === 'bl' && Math.abs(r.left - 16) < 1 && i.textContent.length > 0;
+      if (!ok) window.__diag = JSON.stringify([document.getElementById('call').dataset.self, ${visible('#local-video')}, ${visible('#self-icon')}, i.dataset.corner, r.left, i.textContent]);
+      return ok;
+    })()`, 'self view as a picture in the same corner').catch(async (e) => { throw new Error(e.message + ' ' + await bob.ev('window.__diag')); });
+    await new Promise((r) => setTimeout(r, 700));
+    await bob.shot('in-call-self-view-icon');
+    await tapAt('#self-icon');
+    await bob.waitFor(`document.getElementById('call').dataset.self === 'small' && ${visible('#local-video')} && !${visible('#self-icon')}`, 'self view small again');
+    await new Promise((r) => setTimeout(r, 700));
+    // Back in a top corner, with the buttons hidden it goes to the very top.
+    await bob.ev(`document.getElementById('local-video').dataset.corner = 'tr'; document.getElementById('call').classList.add('bare'); true`);
+    await bob.waitFor(`Math.abs(document.getElementById('local-video').getBoundingClientRect().top - 16) < 1`, 'self view at the very top');
+    await bob.shot('in-call-self-view-top-bare');
+    await bob.ev(`document.getElementById('local-video').dataset.corner = 'bl'; document.getElementById('call').classList.remove('bare'); true`);
+    await new Promise((r) => setTimeout(r, 400));
     const bridge = await bob.ev(`bridgeCalls.map((c) => c.join(':'))`);
     if (!bridge.includes('callState:incall:true')) throw new Error(`bridge: ${bridge}`);
   });

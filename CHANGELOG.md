@@ -31,6 +31,9 @@ phone without a new app.
 - An invite or sign-in link can't be used twice, even across a server crash.
 - Android: a declined call stops ringing on the phone at once, and an old ring can't come back
   after the call ended. Updated phones get a fresh notification token at first start.
+- In a call, a tap on your own picture makes it big, then just your photo or initials, then small
+  again, with a little wobble. With the buttons hidden it moves to the very top, as it already
+  moved to the very bottom, and the ⋮ button stays readable over a bright picture.
 
 ## 1.9.7 (2026-12-20)
 

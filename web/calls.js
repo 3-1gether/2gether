@@ -435,6 +435,7 @@ function setMyProfile(name, avatar) {
     $('settings-username').textContent = me;
     setAvatar($('settings-avatar'), shown(name, me), me, avatar);
     setAvatar($('me-avatar'), shown(name, me), me, avatar);
+    setAvatar($('self-icon'), shown(name, me), me, avatar);
     setAvatar($('profile-avatar'), shown(name, me), me, avatar);
     $('name-button').setAttribute('aria-label', t('Your profile: {name}. Change your name or photo', {name: shown(name, me)}));
     $('photo-remove').hidden = !avatar;
@@ -2276,7 +2277,7 @@ $('add-person').onclick = () => {
 };
 
 // The self view (and the other's camera over a shared screen) can be dragged; it settles in the nearest corner.
-function draggable(v, can) {
+function draggable(v, can, tap, twin) {
     let start = null;
     v.onclick = e => can() && e.stopPropagation(); // not a tap on the call (that hides the buttons)
     v.onpointerdown = e => {
@@ -2290,10 +2291,17 @@ function draggable(v, can) {
         if(start)
             v.style.translate = `${e.clientX - start.x}px ${e.clientY - start.y}px`;
     };
-    v.onpointerup = v.onpointercancel = () => {
+    v.onpointerup = v.onpointercancel = e => {
         if(!start)
             return;
+        let moved = Math.hypot(e.clientX - start.x, e.clientY - start.y);
         start = null;
+        if(tap && moved < 10) {
+            v.style.translate = '';
+            v.style.transition = '';
+            tap();
+            return;
+        }
         let r = v.getBoundingClientRect();
         v.dataset.corner = (r.top + r.height / 2 < innerHeight / 2 ? 't' : 'b') +
             (r.left + r.width / 2 < innerWidth / 2 ? 'l' : 'r');
@@ -2304,9 +2312,45 @@ function draggable(v, can) {
         v.getBoundingClientRect();
         v.style.transition = '';
         v.style.translate = '';
+        if(twin)
+            twin.dataset.corner = v.dataset.corner;
     };
 }
-draggable($('local-video'), () => !$('call').classList.contains('preview'));
+
+// A tap on the self view makes it big, then just your picture (or initials), then small again,
+// each change with a wobble that shows where it went.
+let selfTimer = null;
+function wobble(e, name) {
+    // The icon grows out of its corner. Not the video: its mirror flip turns about the same origin.
+    if(e.id === 'self-icon') {
+        let c = e.dataset.corner || (document.dir === 'rtl' ? 'tl' : 'tr');
+        e.style.transformOrigin = (c[0] === 'b' ? 'bottom ' : 'top ') + (c[1] === 'l' ? 'left' : 'right');
+    }
+    e.classList.remove('wobble', 'pop-in');
+    void e.offsetWidth; // restart the animation
+    e.classList.add(name);
+}
+function nextSelfSize() {
+    let call = $('call'), v = $('local-video'), i = $('self-icon');
+    clearTimeout(selfTimer);
+    v.classList.remove('to-icon');
+    let now = call.dataset.self || 'small';
+    if(now === 'big') {
+        // Shrink into a circle first, then become the picture.
+        v.classList.add('to-icon');
+        selfTimer = setTimeout(() => {
+            v.classList.remove('to-icon');
+            call.dataset.self = 'icon';
+            wobble(i, 'pop-in');
+        }, matchMedia('(prefers-reduced-motion: reduce)').matches ? 0 : 220);
+        return;
+    }
+    call.dataset.self = now === 'small' ? 'big' : 'small';
+    wobble(v, now === 'icon' ? 'pop-in' : 'wobble');
+}
+const notPreview = () => !$('call').classList.contains('preview');
+draggable($('local-video'), notPreview, nextSelfSize, $('self-icon'));
+draggable($('self-icon'), notPreview, nextSelfSize, $('local-video'));
 
 $('mute').onclick = () => {
     let t = localStream && localStream.getAudioTracks()[0];

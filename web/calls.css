@@ -177,15 +177,32 @@ label.settings-row, .settings-row label { cursor: pointer; color: var(--text); f
   border-radius: 14px; background: #111; box-shadow: 0 10px 30px -8px rgb(0 0 0 / .7);
 }
 #local-video.mirror { transform: scaleX(-1); }
-#local-video, .tile.float { touch-action: none; cursor: grab; transition: translate .2s ease-out, bottom .2s; }
-:is(#local-video, .tile.float)[data-corner^="b"] { top: auto; bottom: calc(env(safe-area-inset-bottom) + 140px); }
-.call:is(.remote-video, .group).bare :is(#local-video, .tile.float)[data-corner^="b"] { bottom: calc(env(safe-area-inset-bottom) + 16px); }
+#local-video, .tile.float { touch-action: none; cursor: grab; transition: translate .2s ease-out, top .2s, bottom .2s; }
+/* Tapping the self view makes it big, then a circle with your picture, then small again. */
+#call { --self-w: min(28vw, 150px); }
+#call[data-self="big"] { --self-w: min(50vw, 270px); }
+#call[data-self="icon"] { --self-w: 56px; }
+#local-video { width: var(--self-w); transition: translate .2s ease-out, top .2s, bottom .2s, width .45s cubic-bezier(.34, 1.56, .64, 1); }
+#local-video.to-icon { width: 56px; border-radius: 50%; opacity: .5; transition: width .22s ease-in, border-radius .22s, opacity .22s; }
+.wobble { animation: wobble .6s ease-out; }
+.pop-in { animation: pop-in .6s ease-out; }
+@keyframes wobble { 30% { scale: 1.08 .93; } 55% { scale: .96 1.04; } 75% { scale: 1.02 .99; } }
+@keyframes pop-in { 0% { scale: .4; } 45% { scale: 1.15 .9; } 65% { scale: .94 1.06; } 82% { scale: 1.03 .98; } 100% { scale: 1; } }
+@media (prefers-reduced-motion: reduce) { #local-video, #local-video.to-icon { transition: none; } .wobble, .pop-in { animation: none; } }
+#self-icon { position: absolute; z-index: 2; top: calc(env(safe-area-inset-top) + 68px); inset-inline-end: 16px;
+  width: 56px; height: 56px; font-size: 22px; box-shadow: 0 10px 30px -8px rgb(0 0 0 / .7);
+  touch-action: none; cursor: grab; transition: translate .2s ease-out, top .2s, bottom .2s; }
+#call:not([data-self="icon"]) #self-icon, #call[data-self="icon"]:not(.preview) #local-video,
+.call:not(.local-video) #self-icon, .call.preview #self-icon, .call.has-screen #self-icon, .pip #self-icon { display: none; }
+:is(#local-video, .tile.float, #self-icon)[data-corner^="b"] { top: auto; bottom: calc(env(safe-area-inset-bottom) + 140px); }
+.call:is(.remote-video, .group).bare :is(#local-video, .tile.float, #self-icon)[data-corner^="b"] { bottom: calc(env(safe-area-inset-bottom) + 16px); }
+.call:is(.remote-video, .group).bare :is(#local-video, .tile.float, #self-icon):not([data-corner^="b"]) { top: calc(env(safe-area-inset-top) + 16px); }
 /* Where it was dragged (data-corner is on the screen, not in reading order). */
-:is(#local-video, .tile.float)[data-corner$="l"] { right: auto; left: 16px; }
-:is(#local-video, .tile.float)[data-corner$="r"] { left: auto; right: 16px; }
+:is(#local-video, .tile.float, #self-icon)[data-corner$="l"] { right: auto; left: 16px; }
+:is(#local-video, .tile.float, #self-icon)[data-corner$="r"] { left: auto; right: 16px; }
 /* Keep the name clear of a self view dragged to the top corner where the name starts. */
 :root:not([dir=rtl]) .call.remote-video:has(#local-video[data-corner="tl"]) .call-info,
-:root[dir=rtl] .call.remote-video:has(#local-video[data-corner="tr"]) .call-info { padding-inline: calc(min(28vw, 150px) + 28px) 20px; text-align: end; }
+:root[dir=rtl] .call.remote-video:has(#local-video[data-corner="tr"]) .call-info { padding-inline: calc(var(--self-w) + 28px) 20px; text-align: end; }
 .call.preview #local-video { inset: 0; width: 100%; height: 100%; border-radius: 0; aspect-ratio: auto; box-shadow: none; }
 .call:not(.local-video) #local-video { display: none; }
 
@@ -235,6 +252,11 @@ label.settings-row, .settings-row label { cursor: pointer; color: var(--text); f
 .call-top { position: absolute; z-index: 4; top: calc(env(safe-area-inset-top) + 12px); inset-inline-end: 12px; display: flex; gap: 10px; }
 .round.small { width: 44px; height: 44px; }
 .round.small svg { width: 20px; height: 20px; }
+/* Up here nothing darkens the video behind it, as the gradient does for the buttons below:
+   a darker tint and a light ring keep it readable over a bright picture. */
+.call-top .round { background: rgb(0 0 0 / .32); box-shadow: inset 0 0 0 1px rgb(255 255 255 / .22); }
+.call-top .round:hover { background: rgb(0 0 0 / .45); }
+#call-menu-button svg { fill: currentColor; filter: drop-shadow(0 1px 1px rgb(0 0 0 / .5)); }
 .pip .call-top { display: none; }
 
 .call-controls {
