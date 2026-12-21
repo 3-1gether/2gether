@@ -9,12 +9,13 @@ axum = { version = "0.8", features = ["ws"] }
 base64 = "0.23"
 bytes = "1"
 # Without Galène's own pages, WHIP, admin API and recording: 2gether uses none of them.
-galene = { version = "0.2.2", default-features = false }
-galene-config = "0.2.2"
+galene = { version = "0.3.0", default-features = false }
+galene-config = "0.3.0"
 # APNs (iOS VoIP pushes): HTTP/2 over TLS, ES256 provider tokens; all already in the tree
 h2 = "0.4"
 http = "1"
 log = "0.4"
+parking_lot = "0.12"
 rand = "0.10"
 ring = "0.17"
 # FCM: RS256 service-account JWTs (already built for galene-config, plus PKCS#8 decoding)
@@ -32,9 +33,23 @@ url = "2"
 webpki-roots = "1"
 
 [dev-dependencies]
-galene = { version = "0.2.2", default-features = false, features = ["test-support"] }
+galene = { version = "0.3.0", default-features = false, features = ["test-support"] }
 tempfile = "3"
 tower = { version = "0.5", features = ["util"] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+wildcard_imports = "deny"
+enum_glob_use = "deny"
+fn_params_excessive_bools = "deny"
+unused_async = "deny"
+await_holding_lock = "deny"
+rc_mutex = "deny"
+unwrap_used = "deny"
+allow_attributes_without_reason = "deny"
+needless_pass_by_value = "warn"
 
 [profile.release]
 # Whole-program optimisation: inlines across crates (webrtc-rs, tokio) on the per-packet path.

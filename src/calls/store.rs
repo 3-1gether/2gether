@@ -4,12 +4,13 @@
 //! (`data/var/calls/avatars/<username>.jpg`), the back office's log of finished calls
 //! (`data/var/call-log.json`), the server's name (`data/var/call-server.json`), ringing and active calls, and open event sockets.  Everything sits behind one lock; files are small and rewritten whole, by one thread without the lock ([`write_changes`]).
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashMap, HashSet, VecDeque};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{Condvar, Mutex, OnceLock, mpsc};
+use std::sync::{OnceLock, mpsc};
 use std::time::{Duration, Instant};
 
+use parking_lot::{Condvar, Mutex};
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use time::OffsetDateTime;
@@ -32,7 +33,7 @@ pub struct Session {
 pub struct Entry {
     pub id: String,
     pub peer: String,
-    pub direction: String,
+    pub direction: Direction,
     pub video: bool,
     #[serde(with = "time::serde::rfc3339")]
     pub started: OffsetDateTime,
@@ -40,10 +41,90 @@ pub struct Entry {
     pub answered: Option<OffsetDateTime>,
     #[serde(default, with = "time::serde::rfc3339::option")]
     pub ended: Option<OffsetDateTime>,
-    pub status: String,
+    pub status: Status,
     /// A group call: the others who were in it besides `peer`.
     #[serde(default, skip_serializing_if = "Vec::is_empty")]
     pub with: Vec<String>,
+}
+
+// Data files are read whole or not at all (`read_json` sets aside one it can't read), so every
+// value an older server wrote must still be read; one never written reads as the fallback.
+
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Direction {
+    In,
+    Out,
+    #[serde(other)]
+    Unknown,
+}
+
+/// A call's status in someone's history, and in the back office's log.
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Status {
+    Ringing,
+    Active,
+    Missed,
+    Completed,
+    Busy,
+    Declined,
+    Cancelled,
+    #[serde(other)]
+    Unknown,
+}
+
+/// Where a device's pushes go: FCM, or APNs for iOS (`ios-sandbox`: apps run from Xcode).
+#[derive(Clone, Copy, Debug, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "kebab-case")]
+pub enum Platform {
+    Android,
+    Ios,
+    IosSandbox,
+    /// The first server (1.0) kept whatever the app said.
+    #[serde(other)]
+    Unknown,
+}
+
+impl Platform {
+    /// As an app registers it (`POST push`): none is Android, as the first apps sent.
+    pub fn parse(s: &str) -> Option<Platform> {
+        match s {
+            "" | "android" => Some(Platform::Android),
+            "ios" => Some(Platform::Ios),
+            "ios-sandbox" => Some(Platform::IosSandbox),
+            _ => None,
+        }
+    }
+
+    pub fn is_ios(self) -> bool {
+        matches!(self, Platform::Ios | Platform::IosSandbox)
+    }
+}
+
+/// The app's language.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Lang {
+    System,
+    En,
+    Fa,
+    /// Not chosen in the app or the back office: each device keeps its own.
+    #[default]
+    #[serde(rename = "", other)]
+    Unset,
+}
+
+impl Lang {
+    /// As the app or the back office chooses it (`PUT settings`).
+    pub fn parse(s: &str) -> Option<Lang> {
+        match s {
+            "system" => Some(Lang::System),
+            "en" => Some(Lang::En),
+            "fa" => Some(Lang::Fa),
+            _ => None,
+        }
+    }
 }
 
 /// Lets the holder of `code` choose the password of an account that has none, once.
@@ -57,7 +138,7 @@ pub struct Invite {
 #[derive(Clone, Serialize, Deserialize)]
 pub struct PushToken {
     pub token: String,
-    pub platform: String,
+    pub platform: Platform,
     /// The (hashed) session that registered it; the token goes with the session.
     pub session: String,
     /// The base URL the device registered through: the `server` of its pushes.
@@ -82,15 +163,14 @@ pub struct UserData {
     /// The picture's version (its upload time in ms, so a URL never names two pictures); 0 if none.
     pub avatar: u64,
     pub contacts: Vec<String>,
-    pub history: Vec<Entry>,
+    /// Newest first.
+    pub history: VecDeque<Entry>,
     pub push: Vec<PushToken>,
     /// When the user was last online (their last event socket closed), in ms since the epoch; 0 if never.
     pub seen: u64,
     /// Simple mode: the home screen is big photos of the contacts, one tap a video call.
     pub simple: bool,
-    /// The app's language ("system", "en" or "fa"); empty until chosen in the app or the back
-    /// office, and then each device keeps its own.
-    pub lang: String,
+    pub lang: Lang,
     /// In simple mode, a tap on a photo starts a voice call instead of a video call.
     pub voice: bool,
 }
@@ -109,24 +189,57 @@ pub struct Call {
     pub video: bool,
     pub started: OffsetDateTime,
     pub answered: Option<OffsetDateTime>,
-    /// The passes to its group, with whose they are.
-    pub tokens: Vec<(String, String)>,
+    /// The passes to its group.
+    pub tokens: Vec<Pass>,
     /// People added during the call (a group call once there is one).
     pub added: Vec<Added>,
     /// The caller or callee, once they left a group call.
     pub left: Vec<String>,
-    /// How each person's connection went, by username, in the order they first showed up.
-    pub quality: Vec<(String, Quality)>,
+    /// How each person's connection went, in the order they first showed up.
+    pub quality: Vec<Quality>,
     /// How the callee's phone rings, as it said (`POST calls/<id>/ringer`): the one most likely heard.
-    pub ringer: Option<Value>,
+    pub ringer: Option<Ringer>,
     /// The caller asked the callee's phones to ring louder (once a call: each ask rings them all again).
     pub louder: bool,
+}
+
+/// A pass to a call's group, and whose it is.
+pub struct Pass {
+    pub user: String,
+    pub token: String,
+}
+
+/// How a phone rings, from the least to the most likely to be heard (docs/calls-api.md, Ring
+/// status).
+#[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord)]
+pub enum Ringer {
+    Blocked,
+    Silent,
+    Vibrate,
+    Sound,
+    Open,
+    Loud,
+}
+
+impl Ringer {
+    pub fn parse(s: &str) -> Option<Ringer> {
+        match s {
+            "blocked" => Some(Ringer::Blocked),
+            "silent" => Some(Ringer::Silent),
+            "vibrate" => Some(Ringer::Vibrate),
+            "sound" => Some(Ringer::Sound),
+            "open" => Some(Ringer::Open),
+            "loud" => Some(Ringer::Loud),
+            _ => None,
+        }
+    }
 }
 
 /// One person's connection during an answered call, from samples of what the server receives
 /// from them (`up`) and sends them (`down`), as summarised for the back office.
 #[derive(Default)]
 pub struct Quality {
+    pub user: String,
     samples: f64,
     up: f64,
     down: f64,
@@ -139,6 +252,13 @@ pub struct Quality {
 }
 
 impl Quality {
+    pub fn new(user: String) -> Quality {
+        Quality {
+            user,
+            ..Quality::default()
+        }
+    }
+
     pub fn add(&mut self, up: &Value, down: &Value) {
         // Of the two directions, the worse.
         let worst = |k: &str| {
@@ -173,11 +293,11 @@ impl Quality {
     }
 
     /// Averages (bit/s, loss 0–1, ms; null if never measured) and the worst loss.
-    pub fn json(&self, user: &str) -> Value {
+    pub fn json(&self) -> Value {
         let round = |x: f64, k: f64| (x * k).round() / k;
         let avg = |(sum, n): (f64, f64)| (n > 0.0).then(|| round(sum / n, 10.0));
         json!({
-            "username": user, "codecs": self.codecs,
+            "username": self.user, "codecs": self.codecs,
             "loss": round(self.loss / self.samples, 1e4), "maxLoss": round(self.max_loss, 1e4),
             "rtt": avg(self.rtt), "jitter": avg(self.jitter),
             "up": round(self.up / self.samples, 1.0), "down": round(self.down / self.samples, 1.0),
@@ -190,8 +310,17 @@ pub struct Added {
     pub user: String,
     /// Who added them.
     pub by: String,
-    /// "ringing", "joined", "declined", "missed" or "left".
-    pub state: String,
+    pub state: AddedState,
+}
+
+#[derive(Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
+pub enum AddedState {
+    Ringing,
+    Joined,
+    Declined,
+    Missed,
+    Left,
 }
 
 impl Call {
@@ -206,7 +335,7 @@ impl Call {
                 }
             }
         }
-        for a in self.added.iter().filter(|a| a.state == "joined") {
+        for a in self.added.iter().filter(|a| a.state == AddedState::Joined) {
             if !v.contains(&a.user) {
                 v.push(a.user.clone());
             }
@@ -215,7 +344,7 @@ impl Call {
     }
 
     pub fn ringing_added(&self) -> impl Iterator<Item = &Added> {
-        self.added.iter().filter(|a| a.state == "ringing")
+        self.added.iter().filter(|a| a.state == AddedState::Ringing)
     }
 
     /// Ringing for `user` to answer: the callee of a call not yet answered, or someone added.
@@ -232,11 +361,17 @@ impl Call {
     }
 }
 
-/// An open event socket; `None` asks it to close.
+/// An open event socket.
 pub struct Conn {
     pub id: u64,
     pub session: String,
-    pub tx: UnboundedSender<Option<String>>,
+    pub tx: UnboundedSender<ToSocket>,
+}
+
+#[derive(Debug, PartialEq)]
+pub enum ToSocket {
+    Event(String),
+    Close,
 }
 
 pub struct State {
@@ -247,15 +382,28 @@ pub struct State {
     users: HashMap<String, UserData>,
     pub calls: HashMap<String, Call>,
     /// Finished calls for the back office, newest first.
-    pub log: Vec<Value>,
+    pub log: VecDeque<Value>,
     /// The server's name, set in the back office; empty until then.
     pub server_name: String,
     pub conns: HashMap<String, Vec<Conn>>,
     pub ring_timeout: Duration,
     pub grace: Duration,
-    /// The calls each account may start at once (see `new_call`), and when that was counted.
-    pub call_credit: HashMap<String, (f64, Instant)>,
+    /// By username: the calls each account may start at once (see `new_call`).
+    pub call_credit: HashMap<String, Credit>,
     changes: Changes,
+}
+
+pub struct Credit {
+    pub calls: f64,
+    /// When it was counted.
+    pub at: Instant,
+}
+
+/// What others see of a user.
+pub struct Profile {
+    pub name: String,
+    /// The picture's version.
+    pub avatar: u64,
 }
 
 /// The files changed since the writer last took them; it writes each as it is then, so many
@@ -348,12 +496,10 @@ static CHANGED: AtomicU64 = AtomicU64::new(0);
 static WRITTEN: Mutex<u64> = Mutex::new(0);
 static ON_DISK: Condvar = Condvar::new();
 
-/// Counts a change and wakes the writer thread (started the first time), unless it is already due
-/// to run. Called with the state's lock held.
-fn wake_writer() {
-    CHANGED.fetch_add(1, Ordering::Relaxed);
+/// The writer thread's wake-up call, which starts it (`init` does, before any change).
+fn writer() -> &'static mpsc::SyncSender<()> {
     static WAKE: OnceLock<mpsc::SyncSender<()>> = OnceLock::new();
-    let wake = WAKE.get_or_init(|| {
+    WAKE.get_or_init(|| {
         let (tx, rx) = mpsc::sync_channel(1);
         std::thread::spawn(move || {
             for () in rx {
@@ -361,8 +507,18 @@ fn wake_writer() {
             }
         });
         tx
-    });
-    let _ = wake.try_send(());
+    })
+}
+
+pub fn start_writer() {
+    writer();
+}
+
+/// Counts a change and wakes the writer thread, unless it is already due to run. Called with the
+/// state's lock held.
+fn wake_writer() {
+    CHANGED.fetch_add(1, Ordering::Relaxed);
+    let _ = writer().try_send(());
 }
 
 /// Held while the changes are written: one run at a time (the writer thread's, or a flush), so a
@@ -372,18 +528,19 @@ pub(super) static WRITING: Mutex<()> = Mutex::new(());
 /// Writes the files changed since the last time, without the lock: on an SD card each takes tens
 /// of ms, and every request needs the lock.
 pub fn write_changes() {
-    let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    let _one = WRITING.lock();
     let (files, upto) = {
         let mut st = super::lock();
         (st.take_changes(), CHANGED.load(Ordering::Relaxed))
     };
     for (path, data) in files {
-        let _ = match data {
-            Some(data) => write_file(&path, &data),
-            None => std::fs::remove_file(&path),
-        };
+        match data {
+            // It logs what fails.
+            Some(data) => _ = write_file(&path, &data),
+            None => remove_file(&path),
+        }
     }
-    let mut written = WRITTEN.lock().unwrap_or_else(|e| e.into_inner());
+    let mut written = WRITTEN.lock();
     *written = (*written).max(upto);
     ON_DISK.notify_all();
 }
@@ -396,8 +553,36 @@ pub fn written() {
         let _st = super::lock();
         CHANGED.load(Ordering::Relaxed)
     };
-    let written = WRITTEN.lock().unwrap_or_else(|e| e.into_inner());
-    drop(ON_DISK.wait_while(written, |w| *w < want));
+    let mut written = WRITTEN.lock();
+    ON_DISK.wait_while(&mut written, |w| *w < want);
+}
+
+/// Removes a deleted account's data file or picture, or a picture deleted; one that isn't there is
+/// gone already.
+pub fn remove_file(path: &Path) {
+    if let Err(e) = std::fs::remove_file(path)
+        && e.kind() != std::io::ErrorKind::NotFound
+    {
+        // The directory, not the file: its name can be a username.
+        let dir = path.parent().unwrap_or(path).display();
+        log::warn!("Remove a file in {dir}: {e}");
+    }
+}
+
+fn user_file(dir: &Path, name: &str) -> PathBuf {
+    dir.join("var").join("calls").join(format!("{name}.json"))
+}
+
+/// The usernames with a data file in the data directory `dir`, read without the lock: a file the
+/// writer makes meanwhile is of data in memory, which [`State::known_users`] adds.
+pub fn user_files(dir: &Path) -> Vec<String> {
+    let dir = dir.join("var").join("calls");
+    std::fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .filter_map(|e| Some(e.file_name().to_str()?.strip_suffix(".json")?.to_owned()))
+        .collect()
 }
 
 fn secs(var: &str, default: u64) -> Duration {
@@ -492,16 +677,9 @@ impl State {
             } else {
                 None
             };
-            Some((self.user_file(&name), data))
+            Some((user_file(&self.dir, &name), data))
         }));
         files
-    }
-
-    fn user_file(&self, name: &str) -> PathBuf {
-        self.dir
-            .join("var")
-            .join("calls")
-            .join(format!("{name}.json"))
     }
 
     pub fn avatar_file(&self, name: &str) -> PathBuf {
@@ -512,10 +690,12 @@ impl State {
             .join(format!("{name}.jpg"))
     }
 
-    /// What others see of a user: their name and picture version.
-    pub fn profile(&mut self, name: &str) -> (String, u64) {
+    pub fn profile(&mut self, name: &str) -> Profile {
         let d = self.user(name);
-        (d.name.clone(), d.avatar)
+        Profile {
+            name: d.name.clone(),
+            avatar: d.avatar,
+        }
     }
 
     pub fn save_invites(&mut self) {
@@ -536,18 +716,18 @@ impl State {
     /// A user's data, read from disk the first time.  Calls that were ringing or active
     /// when the server stopped are closed.
     pub fn user(&mut self, name: &str) -> &mut UserData {
-        if !self.users.contains_key(name) {
-            let mut d: UserData = read_json(&self.user_file(name));
+        let dir = &self.dir;
+        self.users.entry(name.to_owned()).or_insert_with(|| {
+            let mut d: UserData = read_json(&user_file(dir, name));
             for e in &mut d.history {
-                match e.status.as_str() {
-                    "ringing" => e.status = "missed".into(),
-                    "active" => e.status = "completed".into(),
+                match e.status {
+                    Status::Ringing => e.status = Status::Missed,
+                    Status::Active => e.status = Status::Completed,
                     _ => {}
                 }
             }
-            self.users.insert(name.to_owned(), d);
-        }
-        self.users.get_mut(name).expect("inserted above")
+            d
+        })
     }
 
     /// Forgets a deleted account: its data and picture. Its data stays in memory, empty, so
@@ -556,7 +736,9 @@ impl State {
         self.users.insert(name.to_owned(), UserData::default());
         self.changes.users.insert(name.to_owned(), false);
         wake_writer();
-        let _ = std::fs::remove_file(self.avatar_file(name));
+        // Under the lock, unlike the data file: an upload that comes after it checks, under the
+        // lock, that its picture is still there.
+        remove_file(&self.avatar_file(name));
     }
 
     pub fn save_user(&mut self, name: &str) {
@@ -565,28 +747,24 @@ impl State {
         wake_writer();
     }
 
-    /// Usernames with data, in a file or so far only in memory (for push token moves).
-    pub fn known_users(&self) -> Vec<String> {
+    /// Usernames with data, in a file (`on_disk`, from [`user_files`]) or so far only in memory
+    /// (for push token moves).
+    pub fn known_users(&self, on_disk: Vec<String>) -> Vec<String> {
         let mut names: HashSet<String> = self.users.keys().cloned().collect();
-        let dir = self.dir.join("var").join("calls");
-        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
-            if let Some(u) = e.file_name().to_str().and_then(|n| n.strip_suffix(".json")) {
-                names.insert(u.to_owned());
-            }
-        }
+        names.extend(on_disk);
         names.into_iter().collect()
     }
 
     pub fn add_history(&mut self, name: &str, e: Entry) {
         let h = &mut self.user(name).history;
-        h.insert(0, e);
+        h.push_front(e);
         h.truncate(MAX_HISTORY);
         self.save_user(name);
     }
 
     // shortcut: the writer rewrites up to 1000 calls (~0.7 MB, serialised under the lock) after calls end, fine at a few calls an hour; append to a file if that grows.
     pub fn log_call(&mut self, call: Value) {
-        self.log.insert(0, call);
+        self.log.push_front(call);
         self.log.truncate(MAX_LOG);
         self.changes.log = true;
         wake_writer();
@@ -626,7 +804,7 @@ impl State {
                 .flatten()
                 .filter(|c| c.session == *h)
             {
-                let _ = c.tx.send(None);
+                let _ = c.tx.send(ToSocket::Close);
             }
         }
         self.save_sessions();
@@ -635,7 +813,7 @@ impl State {
     pub fn emit(&self, user: &str, ev: &Value) {
         let text = ev.to_string();
         for c in self.conns.get(user).into_iter().flatten() {
-            let _ = c.tx.send(Some(text.clone()));
+            let _ = c.tx.send(ToSocket::Event(text.clone()));
         }
     }
 
@@ -643,7 +821,107 @@ impl State {
     pub fn emit_all(&self, ev: &Value) {
         let text = ev.to_string();
         for c in self.conns.values().flatten() {
-            let _ = c.tx.send(Some(text.clone()));
+            let _ = c.tx.send(ToSocket::Event(text.clone()));
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// A data file as 1.9.8 wrote it (when these values were strings), with every status, direction
+    /// and platform.
+    const WRITTEN_BY_1_9_8: &str = r#"{"name":"Alice A.","avatar":1766307600123,"contacts":["bob","carol"],"history":[{"id":"call-0","peer":"bob","direction":"out","video":true,"started":"2026-12-21T09:00:00Z","answered":null,"ended":null,"status":"ringing"},{"id":"call-1","peer":"bob","direction":"in","video":false,"started":"2026-12-21T09:00:00Z","answered":"2026-12-21T09:00:05.25Z","ended":"2026-12-21T09:10:00.123456789Z","status":"active"},{"id":"call-2","peer":"bob","direction":"out","video":false,"started":"2026-12-21T09:00:00Z","answered":null,"ended":"2026-12-21T09:10:00.123456789Z","status":"missed"},{"id":"call-3","peer":"bob","direction":"in","video":true,"started":"2026-12-21T09:00:00Z","answered":"2026-12-21T09:00:05.25Z","ended":"2026-12-21T09:10:00.123456789Z","status":"completed","with":["carol","dave"]},{"id":"call-4","peer":"bob","direction":"out","video":false,"started":"2026-12-21T09:00:00Z","answered":null,"ended":"2026-12-21T09:10:00.123456789Z","status":"busy"},{"id":"call-5","peer":"bob","direction":"in","video":false,"started":"2026-12-21T09:00:00Z","answered":"2026-12-21T09:00:05.25Z","ended":"2026-12-21T09:10:00.123456789Z","status":"declined"},{"id":"call-6","peer":"bob","direction":"out","video":true,"started":"2026-12-21T09:00:00Z","answered":null,"ended":"2026-12-21T09:10:00.123456789Z","status":"cancelled"}],"push":[{"token":"token-0","platform":"android","session":"session-0","server":"","version":"","device":"","registered":1766307600000},{"token":"token-1","platform":"ios","session":"session-1","server":"https://calls.example","version":"1.9 (20)","device":"device-1","registered":1766307600001},{"token":"token-2","platform":"ios-sandbox","session":"session-2","server":"https://calls.example","version":"1.9 (20)","device":"device-2","registered":1766307600002}],"seen":1766307600999,"simple":false,"lang":"fa","voice":false}"#;
+
+    fn read_and_write(file: &str) -> String {
+        let d: UserData = serde_json::from_str(file).unwrap();
+        String::from_utf8(to_json(&d)).unwrap()
+    }
+
+    /// Every value of each field reads, and writes back the same bytes.
+    #[test]
+    fn data_files_read_and_write_back_the_same() {
+        assert_eq!(read_and_write(WRITTEN_BY_1_9_8), WRITTEN_BY_1_9_8);
+        let statuses = [
+            "ringing",
+            "active",
+            "missed",
+            "completed",
+            "busy",
+            "declined",
+            "cancelled",
+        ];
+        let history: Vec<String> = statuses
+            .iter()
+            .flat_map(|s| ["in", "out"].map(|d| (s, d)))
+            .map(|(status, direction)| {
+                format!(
+                    r#"{{"id":"c","peer":"bob","direction":"{direction}","video":false,"started":"2026-12-21T09:00:00Z","answered":null,"ended":null,"status":"{status}"}}"#
+                )
+            })
+            .collect();
+        let push: Vec<String> = ["android", "ios", "ios-sandbox"]
+            .iter()
+            .map(|platform| {
+                format!(
+                    r#"{{"token":"t","platform":"{platform}","session":"s","server":"","version":"","device":"","registered":0}}"#
+                )
+            })
+            .collect();
+        for lang in ["", "system", "en", "fa"] {
+            let file = format!(
+                r#"{{"name":"","avatar":0,"contacts":[],"history":[{}],"push":[{}],"seen":0,"simple":false,"lang":"{lang}","voice":false}}"#,
+                history.join(","),
+                push.join(",")
+            );
+            assert_eq!(read_and_write(&file), file);
+        }
+    }
+
+    /// A file with values no server wrote (by hand, say) is read all the same, not set aside: each
+    /// such value as its fallback. So is one from the first server, without the later fields.
+    #[test]
+    fn unknown_values_dont_lose_a_file() {
+        let dir = tempfile::tempdir().unwrap();
+        let calls = dir.path().join("var/calls");
+        std::fs::create_dir_all(&calls).unwrap();
+        let entry = |status: &str, direction: &str| json!({"id": status, "peer": "bob", "direction": direction, "video": true, "started": "2026-12-21T09:00:00Z", "status": status});
+        let file = json!({
+            "name": "Alice",
+            "history": [entry("lost", "sideways"), entry("ringing", "in"), entry("active", "out")],
+            "push": [{"token": "t1", "platform": "windows", "session": "s"}, {"token": "t2", "platform": "android", "session": "s"}],
+            "lang": "de",
+        });
+        std::fs::write(calls.join("alice.json"), file.to_string()).unwrap();
+        let mut st = State::new(dir.path());
+        let d = st.user("alice");
+        assert_eq!(d.name, "Alice");
+        let h: Vec<(Status, Direction)> =
+            d.history.iter().map(|e| (e.status, e.direction)).collect();
+        assert_eq!(
+            h,
+            [
+                (Status::Unknown, Direction::Unknown),
+                (Status::Missed, Direction::In),
+                (Status::Completed, Direction::Out)
+            ],
+            "a call ringing or going on when the server stopped is over"
+        );
+        let platforms: Vec<Platform> = d.push.iter().map(|p| p.platform).collect();
+        assert_eq!(platforms, [Platform::Unknown, Platform::Android]);
+        assert_eq!(d.lang, Lang::Unset);
+        let left: Vec<_> = std::fs::read_dir(&calls).unwrap().collect();
+        assert_eq!(left.len(), 1, "not set aside");
+        let written: Value = serde_json::from_slice(&to_json(d)).unwrap();
+        assert_eq!(
+            (
+                &written["history"][0]["status"],
+                &written["history"][0]["direction"]
+            ),
+            (&json!("unknown"), &json!("unknown"))
+        );
+        assert_eq!(written["push"][0]["platform"], "unknown");
+        assert_eq!(written["lang"], "");
     }
 }

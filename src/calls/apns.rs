@@ -4,18 +4,20 @@
 //! messages about one call keep their order.
 
 use std::path::PathBuf;
-use std::sync::{Arc, Mutex, OnceLock, mpsc};
+use std::sync::{Arc, OnceLock, mpsc};
 use std::time::{Duration, Instant, SystemTime};
 
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use bytes::Bytes;
+use parking_lot::Mutex;
 use ring::rand::SystemRandom;
 use ring::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair};
 use serde::Deserialize;
 use serde_json::{Value, json};
 
 use super::push::Target;
+use super::store::Platform;
 
 /// `apns` in `data/calls.json`.
 #[derive(Deserialize, Clone, PartialEq)]
@@ -38,10 +40,10 @@ const TIMEOUT: Duration = Duration::from_secs(15);
 
 /// Apple's server for a token: apps run from Xcode (platform `ios-sandbox`) get development
 /// tokens. `TWOGETHER_APNS_URL` overrides both (tests: `http://` is HTTP/2 without TLS).
-fn endpoint(platform: &str, over: Option<&str>) -> String {
+fn endpoint(platform: Platform, over: Option<&str>) -> String {
     match over {
         Some(url) => url.trim_end_matches('/').to_owned(),
-        None if platform == "ios-sandbox" => "https://api.sandbox.push.apple.com".into(),
+        None if platform == Platform::IosSandbox => "https://api.sandbox.push.apple.com".into(),
         None => "https://api.push.apple.com".into(),
     }
 }
@@ -112,15 +114,16 @@ fn with_key<T>(f: impl FnOnce(&mut Key) -> T) -> Result<T, String> {
     let mtime = std::fs::metadata(&file)
         .and_then(|m| m.modified())
         .map_err(|e| format!("{}: {e}", file.display()))?;
-    let mut key = KEY.lock().unwrap();
-    if !key
-        .as_ref()
-        .is_some_and(|k| k.file == file && k.mtime == mtime && k.settings == s)
-    {
-        let pem = std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
-        *key = Some(Key::new(s, file, mtime, &pem)?);
-    }
-    Ok(f(key.as_mut().expect("set above")))
+    let mut key = KEY.lock();
+    let key = match &mut *key {
+        Some(k) if k.file == file && k.mtime == mtime && k.settings == s => k,
+        stale => {
+            let pem =
+                std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+            stale.insert(Key::new(s, file, mtime, &pem)?)
+        }
+    };
+    Ok(f(key))
 }
 
 /// Whether a usable key is configured.
@@ -150,11 +153,24 @@ struct Job {
 
 /// Queues a VoIP push (the FCM data, as JSON) to the given iOS devices.
 pub fn send(targets: Vec<Target>, data: Value, deadline: Option<Instant>) {
-    static TX: OnceLock<Mutex<mpsc::Sender<Job>>> = OnceLock::new();
     if targets.is_empty() || super::settings().apns.is_none() {
         return;
     }
-    let tx = TX.get_or_init(|| {
+    let _ = worker().send(Job {
+        targets,
+        data,
+        deadline,
+    });
+}
+
+/// Starts the thread that sends the pushes (`calls::init` does).
+pub fn start() {
+    worker();
+}
+
+fn worker() -> &'static mpsc::Sender<Job> {
+    static TX: OnceLock<mpsc::Sender<Job>> = OnceLock::new();
+    TX.get_or_init(|| {
         let (tx, rx) = mpsc::channel::<Job>();
         std::thread::spawn(move || {
             let rt = tokio::runtime::Builder::new_current_thread()
@@ -171,34 +187,38 @@ pub fn send(targets: Vec<Target>, data: Value, deadline: Option<Instant>) {
                         }
                     };
                 let over = std::env::var("TWOGETHER_APNS_URL").ok();
-                let (dead, refused) = rt.block_on(deliver(job, &jwt, &topic, over.as_deref()));
-                for (user, token) in dead {
+                let replies = rt.block_on(deliver(job, &jwt, &topic, over.as_deref()));
+                for Device { user, token } in replies.dead {
                     super::drop_push_token(&user, &token);
                 }
-                if refused {
+                if replies.refused {
                     let _ = with_key(|k| k.jwt = None);
                 }
             }
         });
-        Mutex::new(tx)
-    });
-    let _ = tx.lock().unwrap().send(Job {
-        targets,
-        data,
-        deadline,
-    });
+        tx
+    })
 }
 
-/// Sends `job`. Returns the devices Apple will never deliver to again (user, token), and
-/// whether it refused the provider token.
-async fn deliver(
-    job: Job,
-    jwt: &str,
-    topic: &str,
-    over: Option<&str>,
-) -> (Vec<(String, String)>, bool) {
+/// What Apple said to a job's pushes.
+#[derive(Debug, Default, PartialEq)]
+struct Replies {
+    /// The devices it will never deliver to again.
+    dead: Vec<Device>,
+    /// It refused the provider token.
+    refused: bool,
+}
+
+#[derive(Debug, PartialEq)]
+struct Device {
+    user: String,
+    token: String,
+}
+
+/// Sends `job`.
+async fn deliver(job: Job, jwt: &str, topic: &str, over: Option<&str>) -> Replies {
     let mut conns: Vec<(String, h2::client::SendRequest<Bytes>)> = Vec::new();
-    let (mut dead, mut refused) = (Vec::new(), false);
+    let mut replies = Replies::default();
     for Target {
         user,
         token,
@@ -211,7 +231,7 @@ async fn deliver(
             Some(Some(left)) => unix_now() + left,
             Some(None) => continue, // over while it waited
         };
-        let base = endpoint(&platform, over);
+        let base = endpoint(platform, over);
         let conn = match conns.iter().find(|(b, _)| *b == base) {
             Some((_, c)) => c.clone(),
             None => match tokio::time::timeout(TIMEOUT, connect(&base)).await {
@@ -251,17 +271,17 @@ async fn deliver(
                     || matches!(reason.as_str(), "BadDeviceToken" | "DeviceTokenNotForTopic")
                 {
                     log::info!("APNs: dropping a device's token ({reason})");
-                    dead.push((user, token));
+                    replies.dead.push(Device { user, token });
                 } else {
                     log::info!("APNs: {status} {reason}");
-                    refused |= status == 403;
+                    replies.refused |= status == 403;
                 }
             }
             Ok(Err(e)) => log::info!("APNs: {e}"),
             Err(_) => log::info!("APNs: timed out"),
         }
     }
-    (dead, refused)
+    replies
 }
 
 async fn request(
@@ -301,7 +321,10 @@ async fn connect(base: &str) -> Result<h2::client::SendRequest<Bytes>, String> {
         let roots = rustls::RootCertStore {
             roots: webpki_roots::TLS_SERVER_ROOTS.to_vec(),
         };
-        #[allow(deprecated)] // as in main: the non-deprecated provider needs aws-lc
+        #[allow(
+            deprecated,
+            reason = "as in main: the non-deprecated provider needs aws-lc"
+        )]
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         let mut c = rustls::ClientConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
@@ -407,25 +430,25 @@ mod tests {
                 }
                 seen
             });
-            let target = |user: &str, token: &str, platform: &str| Target {
+            let target = |user: &str, token: &str, platform: Platform| Target {
                 user: user.into(),
                 token: token.into(),
                 server: "https://calls.example:8443".into(),
-                platform: platform.into(),
+                platform,
             };
             let job = Job {
-                targets: vec![target("bob", "ab12", "ios"), target("bob", "gone", "ios-sandbox")],
+                targets: vec![target("bob", "ab12", Platform::Ios), target("bob", "gone", Platform::IosSandbox)],
                 data: json!({"type": "incoming", "id": "c1", "caller": "alice", "video": "1"}),
                 deadline: Some(Instant::now() + Duration::from_secs(45)),
             };
-            let (dead, refused) = deliver(job, "the-jwt", "app.twogether.voip", Some(&base)).await;
-            assert_eq!(dead, [("bob".to_owned(), "gone".to_owned())]);
-            assert!(!refused);
+            let replies = deliver(job, "the-jwt", "app.twogether.voip", Some(&base)).await;
+            assert_eq!(replies.dead, [Device { user: "bob".to_owned(), token: "gone".to_owned() }]);
+            assert!(!replies.refused);
             // One that waited past its time isn't sent (nor is a connection made for it).
-            let job = Job { targets: vec![target("bob", "ab12", "ios")], data: json!({"type": "incoming", "id": "c0"}), deadline: Some(Instant::now()) };
-            assert_eq!(deliver(job, "the-jwt", "app.twogether.voip", Some(&base)).await, (vec![], false));
+            let job = Job { targets: vec![target("bob", "ab12", Platform::Ios)], data: json!({"type": "incoming", "id": "c0"}), deadline: Some(Instant::now()) };
+            assert_eq!(deliver(job, "the-jwt", "app.twogether.voip", Some(&base)).await, Replies::default());
             // Every push type says which server it's from.
-            let job = Job { targets: vec![target("bob", "ab12", "ios")], data: json!({"type": "cancelled", "id": "c1"}), deadline: None };
+            let job = Job { targets: vec![target("bob", "ab12", Platform::Ios)], data: json!({"type": "cancelled", "id": "c1"}), deadline: None };
             deliver(job, "the-jwt", "app.twogether.voip", Some(&base)).await;
 
             let seen = apple.await.unwrap();
@@ -448,13 +471,13 @@ mod tests {
 
     #[test]
     fn endpoints() {
-        assert_eq!(endpoint("ios", None), "https://api.push.apple.com");
+        assert_eq!(endpoint(Platform::Ios, None), "https://api.push.apple.com");
         assert_eq!(
-            endpoint("ios-sandbox", None),
+            endpoint(Platform::IosSandbox, None),
             "https://api.sandbox.push.apple.com"
         );
         assert_eq!(
-            endpoint("ios", Some("http://127.0.0.1:9/")),
+            endpoint(Platform::Ios, Some("http://127.0.0.1:9/")),
             "http://127.0.0.1:9"
         );
     }

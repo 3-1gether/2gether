@@ -937,9 +937,9 @@ dependencies = [
 
 [[package]]
 name = "galene"
-version = "0.2.2"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bf17ef8de2c07284cc5247a187394d3d6dcec5816fbae7c5b012af8a8d28b555"
+checksum = "4551a5d8cf7172fe8f54c2c87afe019220c9320fb6115d61b91a864862893242"
 dependencies = [
  "async-trait",
  "axum",
@@ -950,9 +950,10 @@ dependencies = [
  "galene-ice",
  "galene-rtputil",
  "jiff",
- "libc",
  "log",
  "mime_guess",
+ "nix",
+ "parking_lot",
  "rand 0.10.5",
  "rcgen",
  "rtc",
@@ -970,9 +971,9 @@ dependencies = [
 
 [[package]]
 name = "galene-config"
-version = "0.2.2"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "5dde73bdf91590d9aec7654107edcfc1f29424d8462a9993df522c765fda60be"
+checksum = "b63429b3ae5e863c74a6643b0a67c32045c127a78267947b51bf9c04234b0057"
 dependencies = [
  "base64 0.23.1",
  "bcrypt",
@@ -980,6 +981,7 @@ dependencies = [
  "hmac 0.13.0",
  "log",
  "p256",
+ "parking_lot",
  "pbkdf2",
  "rand 0.10.5",
  "rsa",
@@ -993,13 +995,14 @@ dependencies = [
 
 [[package]]
 name = "galene-ice"
-version = "0.2.2"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "71feca060ba009271d1400724d5bab10fb20568749fb5d914f39915b41255268"
+checksum = "35be30ceea3f85d8331d4d51510b808a1239b96fb32cea5b81bd387ba83045c0"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
  "log",
+ "parking_lot",
  "ring",
  "serde",
  "serde_json",
@@ -1011,9 +1014,12 @@ dependencies = [
 
 [[package]]
 name = "galene-rtputil"
-version = "0.2.2"
+version = "0.3.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "461a7525efa0c9d88fdaf6148b19046884a8c98170551f15672a406130758075"
+checksum = "48944ef331a733294906d7023d5a588e5e12b33d845b643dc5d475a7e6f00041"
+dependencies = [
+ "parking_lot",
+]
 
 [[package]]
 name = "generic-array"
@@ -3112,6 +3118,7 @@ dependencies = [
  "h2",
  "http",
  "log",
+ "parking_lot",
  "rand 0.10.5",
  "ring",
  "rsa",

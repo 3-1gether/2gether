@@ -2,7 +2,7 @@
 //! event sockets attached directly (connect/disconnect), Galène joins through the group
 //! registry, and FCM against a local mock.
 
-use std::sync::{Arc, Mutex as StdMutex};
+use std::sync::Arc;
 
 use axum::body::Body;
 use axum::http::Request as HttpRequest;
@@ -124,7 +124,7 @@ fn jpeg(n: usize) -> Vec<u8> {
 
 /// An event socket, minus the socket.
 struct Events {
-    rx: UnboundedReceiver<Option<String>>,
+    rx: UnboundedReceiver<ToSocket>,
     user: String,
     id: u64,
 }
@@ -143,7 +143,7 @@ fn listen(session: &str) -> Events {
 impl Events {
     fn pending(&mut self) -> Vec<Value> {
         let mut v = vec![];
-        while let Ok(Some(m)) = self.rx.try_recv() {
+        while let Ok(ToSocket::Event(m)) = self.rx.try_recv() {
             v.push(serde_json::from_str(&m).unwrap());
         }
         v
@@ -152,7 +152,9 @@ impl Events {
     async fn wait(&mut self, kind: &str) -> Value {
         let found = tokio::time::timeout(Duration::from_secs(10), async {
             loop {
-                let m = self.rx.recv().await.flatten().expect("socket closed");
+                let Some(ToSocket::Event(m)) = self.rx.recv().await else {
+                    panic!("socket closed");
+                };
                 let v: Value = serde_json::from_str(&m).unwrap();
                 if v["type"] == kind {
                     return v;
@@ -230,7 +232,11 @@ async fn sessions() {
     let mut ev = listen(&s);
     let (code, _) = api("POST", "logout", &s, Value::Null).await;
     assert_eq!(code, StatusCode::NO_CONTENT);
-    assert_eq!(ev.rx.recv().await, Some(None), "socket asked to close");
+    assert_eq!(
+        ev.rx.recv().await,
+        Some(ToSocket::Close),
+        "socket asked to close"
+    );
     ev.close();
     assert_eq!(
         api("GET", "me", &s, Value::Null).await.0,
@@ -845,8 +851,8 @@ async fn incoming_replayed_on_connect() {
 /// A Galène client that only sits in a group, with the connection statistics it is given.
 struct Dummy {
     id: String,
-    name: StdMutex<String>,
-    stats: StdMutex<Option<Value>>,
+    name: Mutex<String>,
+    stats: Mutex<Option<Value>>,
 }
 
 impl galene::group::Client for Dummy {
@@ -854,7 +860,7 @@ impl galene::group::Client for Dummy {
         self.id.clone()
     }
     fn username(&self) -> String {
-        self.name.lock().unwrap().clone()
+        self.name.lock().clone()
     }
     fn permissions(&self) -> Vec<String> {
         vec![]
@@ -863,7 +869,7 @@ impl galene::group::Client for Dummy {
         Map::new()
     }
     fn init(&self, username: String, _: Vec<String>) {
-        *self.name.lock().unwrap() = username;
+        *self.name.lock() = username;
     }
     fn push_client(
         &self,
@@ -894,7 +900,7 @@ impl galene::group::Client for Dummy {
     fn joined(&self, _: &str, _: &str) {}
     fn kick(&self, _: &str, _: Option<&str>, _: &str) {}
     fn stats(&self) -> Option<tokio::sync::oneshot::Receiver<Value>> {
-        let v = self.stats.lock().unwrap().clone()?;
+        let v = self.stats.lock().clone()?;
         let (tx, rx) = tokio::sync::oneshot::channel();
         let _ = tx.send(v);
         Some(rx)
@@ -907,8 +913,8 @@ fn join(
 ) -> Result<(Arc<galene::group::Group>, Arc<Dummy>), galene::group::JoinError> {
     let d = Arc::new(Dummy {
         id: random(8),
-        name: StdMutex::new(String::new()),
-        stats: StdMutex::new(None),
+        name: Mutex::new(String::new()),
+        stats: Mutex::new(None),
     });
     let g = galene::group::add_client(group, d.clone(), Some(creds(token)))?;
     Ok((g, d))
@@ -2797,7 +2803,7 @@ struct Mock {
 }
 
 /// A local stand-in for Google's token endpoint and FCM.
-async fn mock_fcm(seen: Arc<StdMutex<Mock>>) -> String {
+async fn mock_fcm(seen: Arc<Mutex<Mock>>) -> String {
     use rsa::pkcs8::DecodePrivateKey;
     use rsa::signature::Verifier;
     let public = rsa::PrivateKey::from_pkcs8_pem(TEST_KEY)
@@ -2820,7 +2826,7 @@ async fn mock_fcm(seen: Arc<StdMutex<Mock>>) -> String {
                 let header: Value = serde_json::from_slice(&b64(parts[0])).unwrap();
                 assert_eq!(header["alg"], "RS256");
                 let claims: Value = serde_json::from_slice(&b64(parts[1])).unwrap();
-                s1.lock().unwrap().token_requests.push(claims);
+                s1.lock().token_requests.push(claims);
                 reply(StatusCode::OK, json!({"access_token": "access-1", "expires_in": 3600, "token_type": "Bearer"}))
             }),
         )
@@ -2832,7 +2838,7 @@ async fn mock_fcm(seen: Arc<StdMutex<Mock>>) -> String {
                 let m: Value = serde_json::from_slice(&body).unwrap();
                 let dead = m["message"]["token"] == "dead-device";
                 let slow = m["message"]["token"] == "slow-device";
-                seen.lock().unwrap().messages.push(m);
+                seen.lock().messages.push(m);
                 if slow {
                     // Holds up the one sender: what comes meanwhile waits in the queue.
                     tokio::time::sleep(Duration::from_millis(500)).await;
@@ -2872,7 +2878,7 @@ fn tokens_of(user: &str) -> Vec<String> {
 async fn push_messages() {
     let _serial = galene::SERIAL.lock().await;
     let env = setup(false);
-    let seen = Arc::new(StdMutex::new(Mock::default()));
+    let seen = Arc::new(Mutex::new(Mock::default()));
     let base = mock_fcm(seen.clone()).await;
     let key = json!({
         "type": "service_account",
@@ -2883,7 +2889,7 @@ async fn push_messages() {
     });
     std::fs::write(env.data.path().join("fcm.json"), key.to_string()).unwrap();
     std::fs::write(env.data.path().join("calls.json"), r#"{"fcm": "fcm.json"}"#).unwrap();
-    push::ENDPOINTS.write().unwrap().fcm = base.clone();
+    push::ENDPOINTS.write().fcm = base.clone();
     assert_eq!(
         api("GET", "config", "", Value::Null).await.1,
         json!({"registration": false, "push": true})
@@ -3010,12 +3016,9 @@ async fn push_messages() {
     )
     .await;
     let id = call["id"].as_str().unwrap().to_owned();
-    until("incoming pushes", || {
-        seen.lock().unwrap().messages.len() == 3
-    })
-    .await;
+    until("incoming pushes", || seen.lock().messages.len() == 3).await;
     {
-        let m = seen.lock().unwrap();
+        let m = seen.lock();
         let msg = &m.messages[0]["message"];
         assert_eq!(msg["token"], "bob-device");
         assert_eq!(
@@ -3057,12 +3060,9 @@ async fn push_messages() {
 
     // Answered on the phone: the other device stops ringing, the phone isn't told.
     api("POST", &format!("calls/{id}/accept"), &b_phone, Value::Null).await;
-    until("cancelled push", || {
-        seen.lock().unwrap().messages.len() == 4
-    })
-    .await;
+    until("cancelled push", || seen.lock().messages.len() == 4).await;
     {
-        let m = seen.lock().unwrap();
+        let m = seen.lock();
         let msg = &m.messages[3]["message"];
         let data = json!({"type": "cancelled", "id": id, "server": "http://localhost"});
         assert_eq!(
@@ -3078,20 +3078,11 @@ async fn push_messages() {
     api("PUT", "name", &a, json!({"name": "Alice Liddell"})).await;
     let (_, call) = api("POST", "calls", &a, json!({"to": "bob"})).await;
     let id = call["id"].as_str().unwrap().to_owned();
-    until("incoming pushes", || {
-        seen.lock().unwrap().messages.len() == 6
-    })
-    .await;
-    assert_eq!(
-        seen.lock().unwrap().messages[4]["message"]["data"]["video"],
-        "0"
-    );
+    until("incoming pushes", || seen.lock().messages.len() == 6).await;
+    assert_eq!(seen.lock().messages[4]["message"]["data"]["video"], "0");
     api("POST", &format!("calls/{id}/cancel"), &a, Value::Null).await;
-    until("cancelled pushes", || {
-        seen.lock().unwrap().messages.len() == 8
-    })
-    .await;
-    for m in &seen.lock().unwrap().messages[6..] {
+    until("cancelled pushes", || seen.lock().messages.len() == 8).await;
+    for m in &seen.lock().messages[6..] {
         let server = if m["message"]["token"] == "bob-phone" {
             "http://phone.example:8443"
         } else {
@@ -3100,17 +3091,14 @@ async fn push_messages() {
         let missed = json!({"type": "cancelled", "id": id, "missed": "1", "caller": "alice", "name": "Alice Liddell", "avatar": "0", "video": "0", "server": server});
         assert_eq!(m["message"]["data"], missed);
     }
-    assert_eq!(seen.lock().unwrap().token_requests.len(), 1);
+    assert_eq!(seen.lock().token_requests.len(), 1);
 
     // Ring status: how bob's phones ring reaches alice, the most audible one kept. Only someone in
     // bob's contacts can have them ring louder: an Android push of the call again, marked loud.
     let mut ea = listen(&a);
     let (_, call) = api("POST", "calls", &a, json!({"to": "bob", "video": true})).await;
     let id = call["id"].as_str().unwrap().to_owned();
-    until("incoming pushes", || {
-        seen.lock().unwrap().messages.len() == 10
-    })
-    .await;
+    until("incoming pushes", || seen.lock().messages.len() == 10).await;
     let ring = |s: &str, body: Value| {
         let (s, path) = (s.to_owned(), format!("calls/{id}/ringer"));
         async move { api("POST", &path, &s, body).await.0 }
@@ -3160,8 +3148,8 @@ async fn push_messages() {
         api("POST", &louder, &a, Value::Null).await.0,
         StatusCode::NO_CONTENT
     );
-    until("loud pushes", || seen.lock().unwrap().messages.len() == 12).await;
-    for m in &seen.lock().unwrap().messages[10..] {
+    until("loud pushes", || seen.lock().messages.len() == 12).await;
+    for m in &seen.lock().messages[10..] {
         assert_eq!(m["message"]["data"]["loud"], "1");
         assert_eq!(m["message"]["data"]["type"], "incoming");
     }
@@ -3177,12 +3165,9 @@ async fn push_messages() {
         );
     }
     api("POST", &format!("calls/{id}/accept"), &b, Value::Null).await;
-    until("cancelled push", || {
-        seen.lock().unwrap().messages.len() == 13
-    })
-    .await;
+    until("cancelled push", || seen.lock().messages.len() == 13).await;
     assert_eq!(
-        seen.lock().unwrap().messages[12]["message"]["data"]["type"],
+        seen.lock().messages[12]["message"]["data"]["type"],
         "cancelled"
     );
     assert_eq!(
@@ -3220,12 +3205,9 @@ async fn push_messages() {
     for (s, t) in [(&b, "bob-device"), (&b_phone, "bob-phone")] {
         api("POST", "push", s, json!({"token": t})).await;
     }
-    let n = seen.lock().unwrap().messages.len();
+    let n = seen.lock().messages.len();
     let (_, call) = api("POST", "calls", &a, json!({"to": "bob"})).await;
-    until("incoming pushes", || {
-        seen.lock().unwrap().messages.len() == n + 2
-    })
-    .await;
+    until("incoming pushes", || seen.lock().messages.len() == n + 2).await;
     api(
         "POST",
         &format!("calls/{}/decline", call["id"].as_str().unwrap()),
@@ -3233,11 +3215,8 @@ async fn push_messages() {
         Value::Null,
     )
     .await;
-    until("cancelled push", || {
-        seen.lock().unwrap().messages.len() == n + 3
-    })
-    .await;
-    let msg = seen.lock().unwrap().messages[n + 2]["message"].clone();
+    until("cancelled push", || seen.lock().messages.len() == n + 3).await;
+    let msg = seen.lock().messages[n + 2]["message"].clone();
     assert_eq!(msg["token"], "bob-phone");
     assert_eq!(
         msg["data"],
@@ -3247,15 +3226,12 @@ async fn push_messages() {
 
     // Not answered in time: missed.
     lock().ring_timeout = Duration::from_millis(300);
-    let n = seen.lock().unwrap().messages.len();
+    let n = seen.lock().messages.len();
     let (_, call) = api("POST", "calls", &a, json!({"to": "bob", "video": true})).await;
-    until("missed pushes", || {
-        seen.lock().unwrap().messages.len() == n + 4
-    })
-    .await;
+    until("missed pushes", || seen.lock().messages.len() == n + 4).await;
     let missed = json!({"type": "cancelled", "id": call["id"], "missed": "1", "caller": "alice", "name": "Alice Liddell", "avatar": "0", "video": "1", "server": "http://localhost"});
     assert!(
-        seen.lock().unwrap().messages[n + 2..]
+        seen.lock().messages[n + 2..]
             .iter()
             .all(|m| m["message"]["data"] == missed)
     );
@@ -3264,7 +3240,7 @@ async fn push_messages() {
     // whoever added them.
     let c = login("carol", "carol-pw").await;
     api("POST", "push", &c, json!({"token": "carol-phone"})).await;
-    let n = seen.lock().unwrap().messages.len();
+    let n = seen.lock().messages.len();
     let (_, call) = api("POST", "calls", &a, json!({"to": "bob", "video": true})).await;
     let id = call["id"].as_str().unwrap().to_owned();
     api("POST", &format!("calls/{id}/accept"), &b, Value::Null).await;
@@ -3277,11 +3253,11 @@ async fn push_messages() {
     .await;
     // Two incoming for bob, one cancelled for his other phone, carol's incoming and missed.
     until("carol's missed push", || {
-        seen.lock().unwrap().messages.len() == n + 5
+        seen.lock().messages.len() == n + 5
     })
     .await;
     let from_bob = json!({"type": "cancelled", "id": id, "missed": "1", "caller": "bob", "name": "", "avatar": "0", "video": "1", "server": "http://localhost"});
-    let last = || seen.lock().unwrap().messages.last().unwrap()["message"].clone();
+    let last = || seen.lock().messages.last().unwrap()["message"].clone();
     assert_eq!(
         (last()["token"].clone(), last()["data"].clone()),
         (json!("carol-phone"), from_bob.clone())
@@ -3298,28 +3274,25 @@ async fn push_messages() {
     assert!(lock().calls.contains_key(&id), "bob stays for carol");
     api("POST", &format!("calls/{id}/end"), &b, Value::Null).await;
     until("carol's second missed push", || {
-        seen.lock().unwrap().messages.len() == n + 7
+        seen.lock().messages.len() == n + 7
     })
     .await;
     assert_eq!(last()["data"], from_bob);
 
     // A push that waited in the queue past its time isn't sent: its call has stopped ringing.
-    let n = seen.lock().unwrap().messages.len();
+    let n = seen.lock().messages.len();
     let to = |token: &str| {
         vec![push::Target {
             user: "carol".into(),
             token: token.into(),
             server: "http://localhost".into(),
-            platform: "android".into(),
+            platform: Platform::Android,
         }]
     };
     let ring = json!({"type": "incoming", "id": "x"});
     push::send(to("too-late"), ring.clone(), Some(Duration::ZERO));
     push::send(to("in-time"), ring, Some(Duration::from_secs(30)));
-    until("the push in time", || {
-        seen.lock().unwrap().messages.len() == n + 1
-    })
-    .await;
+    until("the push in time", || seen.lock().messages.len() == n + 1).await;
     let m = last();
     assert_eq!(
         (&m["token"], &m["android"]["ttl"]),
@@ -3329,14 +3302,14 @@ async fn push_messages() {
     // A call that ends while its pushes still wait in the queue costs neither its incoming nor
     // its cancelled push (a burst of calls would hold up everyone's ringing); a loud ring that
     // waits goes too, but the cancelled push follows a ring that went.
-    let n = seen.lock().unwrap().messages.len();
+    let n = seen.lock().messages.len();
     let ring = Some(Duration::from_secs(30));
     push::send(
         to("carol-tablet"),
         json!({"type": "incoming", "id": "y"}),
         ring,
     );
-    until("the ring", || seen.lock().unwrap().messages.len() == n + 1).await;
+    until("the ring", || seen.lock().messages.len() == n + 1).await;
     push::send(
         to("slow-device"),
         json!({"type": "incoming", "id": "z"}),
@@ -3353,12 +3326,9 @@ async fn push_messages() {
         json!({"type": "cancelled", "id": "y"}),
         None,
     );
-    until("the cancelled push", || {
-        seen.lock().unwrap().messages.len() == n + 3
-    })
-    .await;
+    until("the cancelled push", || seen.lock().messages.len() == n + 3).await;
     tokio::time::sleep(Duration::from_millis(300)).await;
-    let sent: Vec<Value> = seen.lock().unwrap().messages[n..]
+    let sent: Vec<Value> = seen.lock().messages[n..]
         .iter()
         .map(|m| json!([m["message"]["token"], m["message"]["data"]["type"]]))
         .collect();
@@ -3425,11 +3395,11 @@ async fn past_calls() {
         }
         json!([{"id": "c1", "tracks": [{"bitrate": 32000.0, "loss": 0.0, "codec": "audio/opus"}, video]}])
     };
-    *da.stats.lock().unwrap() =
+    *da.stats.lock() =
         Some(json!({"up": conn(1e6, 0.02, Some(40.0)), "down": conn(5e5, 0.0, Some(60.0))}));
-    *db.stats.lock().unwrap() = Some(json!({"down": conn(1e6, 0.1, None)})); // sends nothing
+    *db.stats.lock() = Some(json!({"down": conn(1e6, 0.1, None)})); // sends nothing
     admin::sample(&id, &group).await;
-    *da.stats.lock().unwrap() =
+    *da.stats.lock() =
         Some(json!({"up": conn(2e6, 0.0, Some(20.0)), "down": conn(5e5, 0.0, None)}));
     admin::sample(&id, &group).await;
     api("POST", &format!("calls/{id}/end"), &a, Value::Null).await;
@@ -3660,7 +3630,7 @@ async fn abuse_limits() {
     }
     let busy = |h: &[Value]| h.iter().filter(|e| e["status"] == "busy").count();
     assert_eq!(busy(&history(&c).await), 1);
-    assert_eq!(busy(&lock().log), 1);
+    assert_eq!(busy(lock().log.make_contiguous()), 1);
 
     // A refused push registration changes nobody's devices.
     api("POST", "push", &a, json!({"token": "alice-phone"})).await;
@@ -3772,7 +3742,7 @@ async fn login_via(app: Router, peer: &str, user: &str, pw: &str) -> (StatusCode
 /// Whether `user` waits for `peer`'s next password.
 fn waits(peer: &str, user: &str) -> bool {
     use galene_config::throttle;
-    throttle::from_sender(peer.parse().ok(), || throttle::wait("calls", user)).is_some()
+    throttle::wait("calls", user, peer.parse().ok()).is_some()
 }
 
 #[tokio::test]
@@ -3890,8 +3860,8 @@ async fn only_a_calls_room_can_be_joined() {
     let with_password = |group: &str| {
         let d = Arc::new(Dummy {
             id: random(8),
-            name: StdMutex::new(String::new()),
-            stats: StdMutex::new(None),
+            name: Mutex::new(String::new()),
+            stats: Mutex::new(None),
         });
         let creds = ClientCredentials {
             username: Some("alice".into()),
@@ -4013,7 +3983,7 @@ async fn an_account_keeps_so_many_event_sockets() {
     assert!(sockets[0].rx.try_recv().is_err(), "the first is still open");
     // One more: the oldest is asked to close, and the newest gets the events.
     let mut newest = listen(&a);
-    assert_eq!(sockets[0].rx.try_recv(), Ok(None));
+    assert_eq!(sockets[0].rx.try_recv(), Ok(ToSocket::Close));
     assert_eq!(lock().conns["alice"].len(), MAX_EVENT_SOCKETS);
     api("PUT", "name", &a, json!({"name": "Alice"})).await;
     assert_eq!(newest.wait("profile").await["name"], "Alice");
@@ -4344,7 +4314,8 @@ async fn data_files_are_written_by_one_thread() {
         st.user("carol").contacts.push("alice".into());
         st.save_user("carol");
         assert!(!file("carol").exists());
-        assert!(st.known_users().contains(&"carol".to_owned()));
+        let on_disk = store::user_files(env.data.path());
+        assert!(st.known_users(on_disk).contains(&"carol".to_owned()));
     }
     // A restart writes what is left first.
     lock().user("carol").name = "Carol".into();
@@ -4379,7 +4350,7 @@ async fn an_account_keeps_so_many_sessions() {
     // One more: the oldest goes, with its push token and event socket.
     let newest = login("alice", "alice-pw").await;
     let closed = tokio::time::timeout(Duration::from_secs(10), ev.rx.recv()).await;
-    assert_eq!(closed, Ok(Some(None)), "socket asked to close");
+    assert_eq!(closed, Ok(Some(ToSocket::Close)), "socket asked to close");
     ev.close();
     assert_eq!(
         api("GET", "me", &first, Value::Null).await.0,
@@ -4603,9 +4574,14 @@ async fn an_accept_too_late_uses_no_pass() {
         .await
         .unwrap();
     api("POST", &format!("calls/{id}/cancel"), &a, Value::Null).await;
-    let mut token = Some(pass.clone());
     let bob = session_auth(&b).unwrap();
-    let r = act(id, "accept".into(), &bob, Bytes::new(), &mut token);
+    let (r, token) = act(
+        &id,
+        Some(Action::Accept),
+        &bob,
+        &Bytes::new(),
+        Some(pass.clone()),
+    );
     assert_eq!(r.unwrap_err().0, StatusCode::NOT_FOUND);
     assert_eq!(token, Some(pass), "left to revoke");
 }
@@ -4671,6 +4647,88 @@ fn a_file_written_twice_at_once() {
     );
 }
 
+/// What the server reads by hand (a call's action, a ringer, a language, a platform) is refused
+/// with the same answer, checked in the same order, as when it compared strings.
+#[tokio::test]
+async fn values_read_by_hand_keep_their_answers() {
+    let _serial = galene::SERIAL.lock().await;
+    let _env = setup(false);
+    let (a, b, c) = (
+        login("alice", "alice-pw").await,
+        login("bob", "bob-pw-1").await,
+        login("carol", "carol-pw").await,
+    );
+    let (_, call) = api("POST", "calls", &a, json!({"to": "bob"})).await;
+    let id = call["id"].as_str().unwrap().to_owned();
+    let answer = |s: &str, method: &'static str, path: String, body: Value| {
+        let s = s.to_owned();
+        async move {
+            let (code, v) = api(method, &path, &s, body).await;
+            (code, v["error"].as_str().unwrap_or_default().to_owned())
+        }
+    };
+    let refused = |code: StatusCode, why: &str| (code, why.to_owned());
+    let action = |s: &str, call: &str, action: &str| {
+        answer(s, "POST", format!("calls/{call}/{action}"), Value::Null)
+    };
+    // The call first, then the action.
+    let no_call = refused(StatusCode::NOT_FOUND, "no such call");
+    let no_action = refused(StatusCode::NOT_FOUND, "no such action");
+    assert_eq!(action(&a, "nope", "fly").await, no_call);
+    assert_eq!(action(&c, &id, "fly").await, no_call, "not carol's call");
+    assert_eq!(action(&a, &id, "fly").await, no_action);
+    assert_eq!(action(&b, &id, "Accept").await, no_action);
+    assert_eq!(
+        action(&a, &id, "accept").await,
+        refused(StatusCode::CONFLICT, "only the callee can do that")
+    );
+    let ringer = |ringer: &str| {
+        let body = json!({"ringer": ringer});
+        answer(&b, "POST", format!("calls/{id}/ringer"), body)
+    };
+    assert_eq!(
+        ringer("deafening").await,
+        refused(StatusCode::BAD_REQUEST, "unknown ringer")
+    );
+    assert_eq!(ringer("loud").await, refused(StatusCode::NO_CONTENT, ""));
+    for lang in ["de", "", "EN"] {
+        let body = json!({"lang": lang});
+        assert_eq!(
+            answer(&a, "PUT", "settings".into(), body).await,
+            refused(StatusCode::BAD_REQUEST, "unknown language"),
+            "{lang:?}"
+        );
+    }
+    let push = |body: Value| answer(&a, "POST", "push".into(), body);
+    let bad = |why: &str| refused(StatusCode::BAD_REQUEST, why);
+    assert_eq!(
+        push(json!({"token": "ab12", "platform": "windows"})).await,
+        bad("bad token")
+    );
+    assert_eq!(
+        push(json!({"token": "xyz", "platform": "ios-sandbox"})).await,
+        bad("bad token"),
+        "an APNs token is hex"
+    );
+    // The token's version and device are checked before its platform.
+    assert_eq!(
+        push(json!({"token": "ab12", "platform": "windows", "version": "1\u{1}2"})).await,
+        bad("bad version")
+    );
+    assert_eq!(
+        push(json!({"token": "ab12", "platform": "windows", "device": "a b"})).await,
+        bad("bad device")
+    );
+    for platform in ["", "android", "ios", "ios-sandbox"] {
+        let body = json!({"token": "ab12", "platform": platform});
+        assert_eq!(
+            push(body).await,
+            refused(StatusCode::NO_CONTENT, ""),
+            "{platform:?}"
+        );
+    }
+}
+
 /// An account starts so many calls at once, then one every so often: each rings phones and
 /// makes a pass to revoke.
 #[tokio::test]
@@ -4707,7 +4765,7 @@ async fn calls_at_once() {
     // A while later, one more.
     {
         let mut st = lock();
-        let at = &mut st.call_credit.get_mut("alice").unwrap().1;
+        let at = &mut st.call_credit.get_mut("alice").unwrap().at;
         *at = at.checked_sub(CALL_EVERY).unwrap();
     }
     assert_eq!(call(&a).await.0, StatusCode::CREATED);
@@ -4717,7 +4775,10 @@ async fn calls_at_once() {
 /// An account deleted, or made, is on disk before the answer: after a crash, an account made
 /// with a deleted one's username would otherwise find its data.
 #[tokio::test]
-#[allow(clippy::await_holding_lock)] // the writer held up, as by a slow disk
+#[allow(
+    clippy::await_holding_lock,
+    reason = "the writer held up, as by a slow disk"
+)]
 async fn account_changes_are_on_disk_before_the_answer() {
     let _serial = galene::SERIAL.lock().await;
     let env = setup(false);
@@ -4728,7 +4789,7 @@ async fn account_changes_are_on_disk_before_the_answer() {
     flush();
     let held = |a: &str, method: &'static str, path: &'static str, body: Value| {
         let a = a.to_owned();
-        let slow = store::WRITING.lock().unwrap_or_else(|e| e.into_inner());
+        let slow = store::WRITING.lock();
         let req = tokio::spawn(async move { api(method, path, &a, body).await.0 });
         async move {
             tokio::time::sleep(Duration::from_millis(300)).await;
@@ -4753,7 +4814,10 @@ async fn account_changes_are_on_disk_before_the_answer() {
 /// would sign in without the password (an invite's code does, once the account has one). So is a
 /// link that a reset or a new link replaces, before the password goes or the answer.
 #[tokio::test]
-#[allow(clippy::await_holding_lock)] // the writer held up, as by a slow disk
+#[allow(
+    clippy::await_holding_lock,
+    reason = "the writer held up, as by a slow disk"
+)]
 async fn a_used_link_is_gone_from_the_disk_first() {
     let _serial = galene::SERIAL.lock().await;
     let env = setup(false);
@@ -4781,7 +4845,7 @@ async fn a_used_link_is_gone_from_the_disk_first() {
     assert!(!on_disk("eve").is_null());
     let password = |user: &str| account("calls", user).unwrap().password;
     let (bobs, carols, eves) = (password("bob"), password("carol"), password("eve"));
-    let slow = store::WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    let slow = store::WRITING.lock();
     let body = json!({"username": "dave", "code": dave["code"], "password": "dave-password"});
     let claim = tokio::spawn(api("POST", "claim", "", body));
     let body = json!({"username": "bob", "code": bob["code"]});
@@ -4833,7 +4897,10 @@ async fn a_used_link_is_gone_from_the_disk_first() {
 /// invite it used still sets the password chosen, the link it used has made its session, and the
 /// password the back office set is set, its account's phones still signed in.
 #[tokio::test]
-#[allow(clippy::await_holding_lock)] // the writer held up, as by a slow disk
+#[allow(
+    clippy::await_holding_lock,
+    reason = "the writer held up, as by a slow disk"
+)]
 async fn a_dropped_request_doesnt_stop_halfway() {
     let _serial = galene::SERIAL.lock().await;
     let _env = setup(false);
@@ -4844,7 +4911,7 @@ async fn a_dropped_request_doesnt_stop_halfway() {
     let (_, bob) = api("POST", "admin/sign-ins/bob", &a, Value::Null).await;
     let c = login("carol", "carol-pw").await;
     flush();
-    let slow = store::WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    let slow = store::WRITING.lock();
     let body = json!({"username": "dave", "code": dave["code"], "password": "dave-password"});
     let claim = tokio::spawn(api("POST", "claim", "", body));
     let body = json!({"username": "bob", "code": bob["code"]});

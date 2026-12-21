@@ -6,15 +6,18 @@
 
 use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::{Condvar, Mutex, Once, RwLock};
+use std::sync::Once;
 use std::time::{Duration, Instant, SystemTime};
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+use parking_lot::{Condvar, Mutex, RwLock};
 use rsa::pkcs8::DecodePrivateKey;
 use rsa::signature::{SignatureEncoding, Signer};
 use serde::Deserialize;
 use serde_json::{Value, json};
+
+use super::store::Platform;
 
 /// Where to send; the environment overrides them (tests against a local mock).
 pub struct Endpoints {
@@ -30,11 +33,12 @@ pub static ENDPOINTS: RwLock<Endpoints> = RwLock::new(Endpoints {
 });
 
 pub fn init() {
-    *ENDPOINTS.write().unwrap() = Endpoints {
+    *ENDPOINTS.write() = Endpoints {
         fcm: std::env::var("TWOGETHER_FCM_URL")
             .unwrap_or_else(|_| "https://fcm.googleapis.com".into()),
         token: std::env::var("TWOGETHER_FCM_TOKEN_URL").ok(),
     };
+    start();
 }
 
 #[derive(Deserialize)]
@@ -68,31 +72,31 @@ fn with_key<T>(f: impl FnOnce(&mut Key) -> T) -> Result<T, String> {
     let mtime = std::fs::metadata(&file)
         .and_then(|m| m.modified())
         .map_err(|e| format!("{}: {e}", file.display()))?;
-    let mut key = KEY.lock().unwrap();
-    if !key
-        .as_ref()
-        .is_some_and(|k| k.file == file && k.mtime == mtime)
-    {
-        let data = std::fs::read(&file).map_err(|e| e.to_string())?;
-        let k: KeyFile =
-            serde_json::from_slice(&data).map_err(|e| format!("{}: {e}", file.display()))?;
-        let pk = rsa::PrivateKey::from_pkcs8_pem(&k.private_key)
-            .map_err(|e| format!("{}: private_key: {e}", file.display()))?;
-        *key = Some(Key {
-            file,
-            mtime,
-            project_id: k.project_id,
-            client_email: k.client_email,
-            token_uri: if k.token_uri.is_empty() {
-                "https://oauth2.googleapis.com/token".into()
-            } else {
-                k.token_uri
-            },
-            signer: rsa::pkcs1v15::SigningKey::new(pk),
-            access: None,
-        });
-    }
-    Ok(f(key.as_mut().expect("set above")))
+    let mut key = KEY.lock();
+    let key = match &mut *key {
+        Some(k) if k.file == file && k.mtime == mtime => k,
+        stale => {
+            let data = std::fs::read(&file).map_err(|e| e.to_string())?;
+            let k: KeyFile =
+                serde_json::from_slice(&data).map_err(|e| format!("{}: {e}", file.display()))?;
+            let pk = rsa::PrivateKey::from_pkcs8_pem(&k.private_key)
+                .map_err(|e| format!("{}: private_key: {e}", file.display()))?;
+            stale.insert(Key {
+                file,
+                mtime,
+                project_id: k.project_id,
+                client_email: k.client_email,
+                token_uri: if k.token_uri.is_empty() {
+                    "https://oauth2.googleapis.com/token".into()
+                } else {
+                    k.token_uri
+                },
+                signer: rsa::pkcs1v15::SigningKey::new(pk),
+                access: None,
+            })
+        }
+    };
+    Ok(f(key))
 }
 
 /// The Android app's packages: the server's APK, and the Play app (app.twogether looks like the
@@ -171,9 +175,16 @@ fn jwt(k: &Key, aud: &str) -> String {
     format!("{input}.{}", URL_SAFE_NO_PAD.encode(sig.to_bytes()))
 }
 
+/// What FCM's requests need.
+struct Bearer {
+    /// An OAuth 2 access token.
+    token: String,
+    project: String,
+}
+
 /// A cached access token, or a new one; and the project id.
-fn access_token(agent: &ureq::Agent) -> Result<(String, String), String> {
-    let token_url = ENDPOINTS.read().unwrap().token.clone();
+fn access_token(agent: &ureq::Agent) -> Result<Bearer, String> {
+    let token_url = ENDPOINTS.read().token.clone();
     let (cached, assertion, url, project) = with_key(|k| {
         let url = token_url.unwrap_or_else(|| k.token_uri.clone());
         let cached = k
@@ -188,8 +199,8 @@ fn access_token(agent: &ureq::Agent) -> Result<(String, String), String> {
         };
         (cached, assertion, url, k.project_id.clone())
     })?;
-    if let Some(t) = cached {
-        return Ok((t, project));
+    if let Some(token) = cached {
+        return Ok(Bearer { token, project });
     }
     let body: String = url::form_urlencoded::Serializer::new(String::new())
         .append_pair("grant_type", "urn:ietf:params:oauth:grant-type:jwt-bearer")
@@ -216,16 +227,18 @@ fn access_token(agent: &ureq::Agent) -> Result<(String, String), String> {
     let a: Access = serde_json::from_str(&text).map_err(|e| format!("token: {e}"))?;
     let exp = Instant::now() + Duration::from_secs(a.expires_in.max(60));
     let _ = with_key(|k| k.access = Some((a.access_token.clone(), exp)));
-    Ok((a.access_token, project))
+    Ok(Bearer {
+        token: a.access_token,
+        project,
+    })
 }
 
-/// A device: its user, push token, the server URL it registered through, and its platform
-/// (`android`, or `ios` / `ios-sandbox` for APNs).
+/// A device: its user, push token, the server URL it registered through, and its platform.
 pub struct Target {
     pub user: String,
     pub token: String,
     pub server: String,
-    pub platform: String,
+    pub platform: Platform,
 }
 
 struct Job {
@@ -266,34 +279,15 @@ static QUEUED: Condvar = Condvar::new();
 /// A device whose `incoming` push for a call is still waiting when the call's `cancelled` one
 /// comes gets neither: one account's burst of calls would hold up everyone's ringing.
 pub fn send(targets: Vec<Target>, data: Value, ttl: Option<Duration>) {
-    static WORKER: Once = Once::new();
     let deadline = ttl.map(|t| Instant::now() + t);
-    let (ios, mut targets): (Vec<Target>, Vec<Target>) = targets
-        .into_iter()
-        .partition(|t| t.platform.starts_with("ios"));
+    let (ios, mut targets): (Vec<Target>, Vec<Target>) =
+        targets.into_iter().partition(|t| t.platform.is_ios());
     super::apns::send(ios, data.clone(), deadline);
     if targets.is_empty() || key_path().is_none() {
         return;
     }
-    WORKER.call_once(|| {
-        std::thread::spawn(|| {
-            let agent: ureq::Agent = ureq::Agent::config_builder()
-                .http_status_as_error(false)
-                .timeout_global(Some(Duration::from_secs(15)))
-                .build()
-                .into();
-            loop {
-                let job = QUEUED
-                    .wait_while(QUEUE.lock().unwrap(), |q| q.is_empty())
-                    .unwrap()
-                    .pop_front();
-                if let Some(job) = job {
-                    deliver(&agent, job);
-                }
-            }
-        });
-    });
-    let mut q = QUEUE.lock().unwrap();
+    start();
+    let mut q = QUEUE.lock();
     if data["type"] == "cancelled" {
         targets.retain(|t| !unsent(&mut q, &data["id"], &t.token));
         if targets.is_empty() {
@@ -306,6 +300,30 @@ pub fn send(targets: Vec<Target>, data: Value, ttl: Option<Duration>) {
         deadline,
     });
     QUEUED.notify_one();
+}
+
+/// Starts the thread that sends the queued messages (`init` does).
+fn start() {
+    static WORKER: Once = Once::new();
+    WORKER.call_once(|| {
+        std::thread::spawn(|| {
+            let agent: ureq::Agent = ureq::Agent::config_builder()
+                .http_status_as_error(false)
+                .timeout_global(Some(Duration::from_secs(15)))
+                .build()
+                .into();
+            loop {
+                let job = {
+                    let mut q = QUEUE.lock();
+                    QUEUED.wait_while(&mut q, |q| q.is_empty());
+                    q.pop_front()
+                };
+                if let Some(job) = job {
+                    deliver(&agent, job);
+                }
+            }
+        });
+    });
 }
 
 /// Takes `token` out of the `incoming` pushes for call `id` still in the queue: whether the
@@ -325,7 +343,10 @@ fn unsent(q: &mut VecDeque<Job>, id: &Value, token: &str) -> bool {
 }
 
 fn deliver(agent: &ureq::Agent, job: Job) {
-    let (access, project) = match access_token(agent) {
+    let Bearer {
+        token: access,
+        project,
+    } = match access_token(agent) {
         Ok(t) => t,
         Err(e) => {
             log::info!("FCM: {e}");
@@ -334,7 +355,7 @@ fn deliver(agent: &ureq::Agent, job: Job) {
     };
     let url = format!(
         "{}/v1/projects/{project}/messages:send",
-        ENDPOINTS.read().unwrap().fcm.trim_end_matches('/')
+        ENDPOINTS.read().fcm.trim_end_matches('/')
     );
     for Target {
         user,

@@ -2,8 +2,28 @@
 //! group's administrators.  An administrator is an account with Galène's `admin` permission in the
 //! calls group, signed in with a calls session; the admin API's credentials (Basic) work too.
 
-use super::*;
-use galene_config::Permissions;
+use std::net::IpAddr;
+use std::path::Path;
+use std::time::Duration;
+
+use axum::body::Bytes;
+use axum::extract::{Path as UrlPath, Query};
+use axum::http::{HeaderMap, StatusCode, header};
+use axum::response::{IntoResponse, Response};
+use galene::config;
+use galene::web::Sender;
+use galene_config::{Error as ConfError, Password, Permissions, UserDescription};
+use serde::Deserialize;
+use serde_json::{Value, json};
+use time::OffsetDateTime;
+
+use super::store::{self, AddedState, Call, State, Status};
+use super::{
+    ApiError, FAILED_CHECK, account, add_contact_of, blocking, change_accounts, change_settings,
+    check_password, clean_name, del_contact_of, err, fingerprint, hash_password, in_turn, internal,
+    lock, name_taken, now, parse, random, remove_avatar, rename, reply, session_auth, settings,
+    store_avatar, whole,
+};
 
 type AdminResult = Result<Response, Response>;
 
@@ -23,8 +43,21 @@ fn is_admin(desc: &galene_config::Description, user: &UserDescription) -> bool {
         .any(|p| p == "admin")
 }
 
-/// The administrator's username for a calls session, `None` for the admin API's credentials.
-async fn check(headers: &HeaderMap) -> Result<Option<String>, Response> {
+/// Who is acting in the back office.
+enum Admin {
+    /// An administrator's account, signed in with a calls session.
+    Account(String),
+    /// The admin API's credentials.
+    Api,
+}
+
+impl Admin {
+    fn is(&self, user: &str) -> bool {
+        matches!(self, Admin::Account(u) if u == user)
+    }
+}
+
+async fn check(headers: &HeaderMap, who: Option<IpAddr>) -> Result<Admin, Response> {
     let group = settings().group;
     let token = galene::web::bearer(headers);
     if token.is_empty() {
@@ -36,13 +69,12 @@ async fn check(headers: &HeaderMap) -> Result<Option<String>, Response> {
         // As a failed login (see verify): one answer, at one time, whatever failed.
         let arrived = tokio::time::Instant::now();
         let name = galene::web::basic_auth(headers).unwrap_or_default().0;
-        // Made here, in the request's task: it reads the sender, which in_turn's task can't.
-        let check = galene::api::check_admin(headers, &group, "");
+        let check = galene::api::check_admin(headers, who, &group, "");
         if in_turn(arrived, &name, async { check.await.ok() })
             .await
             .is_some()
         {
-            return Ok(None);
+            return Ok(Admin::Api);
         }
         tokio::time::sleep_until(arrived + FAILED_CHECK).await;
         let realm = [(header::WWW_AUTHENTICATE, "basic realm=\"/galene-api/\"")];
@@ -64,13 +96,13 @@ async fn check(headers: &HeaderMap) -> Result<Option<String>, Response> {
             "this account is not an administrator",
         )));
     }
-    Ok(Some(a.user))
+    Ok(Admin::Account(a.user))
 }
 
 /// Every account: its profile, role, whether it has a password (else a pending invite's
 /// expiry), presence, last call and the phones that get its calls.
-pub(super) async fn accounts(headers: HeaderMap) -> AdminResult {
-    check(&headers).await?;
+pub(super) async fn accounts(Sender(who): Sender, headers: HeaderMap) -> AdminResult {
+    check(&headers, who).await?;
     let desc = config::store()
         .get_description(&settings().group)
         .map_err(|e| fail(internal(e)))?;
@@ -184,8 +216,8 @@ struct NewAccount {
 }
 
 /// Creates an account without a password, and its invite (`POST claim` chooses the password).
-pub(super) async fn create(headers: HeaderMap, body: Bytes) -> AdminResult {
-    check(&headers).await?;
+pub(super) async fn create(Sender(who): Sender, headers: HeaderMap, body: Bytes) -> AdminResult {
+    check(&headers, who).await?;
     let n: NewAccount = parse(&body).map_err(fail)?;
     if !super::new_username(&n.username) {
         return Err(fail(err(StatusCode::BAD_REQUEST, "invalid username")));
@@ -242,11 +274,12 @@ struct InviteOptions {
 /// The invite code of an account without a password (its current one, or a new one valid for
 /// 90 days); with `reset`, a new code for an account that has one, whose password goes.
 pub(super) async fn invite(
+    Sender(who): Sender,
     headers: HeaderMap,
     UrlPath(user): UrlPath<String>,
     body: Bytes,
 ) -> AdminResult {
-    check(&headers).await?;
+    check(&headers, who).await?;
     let o: InviteOptions = if body.is_empty() {
         InviteOptions::default()
     } else {
@@ -295,11 +328,12 @@ struct NewPassword {
 /// `reset`, signs them out); a pending invite or sign-in link stops working: with a password, an
 /// invite's code would sign in like a sign-in link.
 pub(super) async fn set_password(
+    Sender(who): Sender,
     headers: HeaderMap,
     UrlPath(user): UrlPath<String>,
     body: Bytes,
 ) -> AdminResult {
-    check(&headers).await?;
+    check(&headers, who).await?;
     let p: NewPassword = parse(&body).map_err(fail)?;
     check_password(&p.password).map_err(fail)?;
     if !config::writable_groups() {
@@ -356,10 +390,11 @@ const SIGN_IN_HOURS: i64 = 24;
 /// A link that signs an account with a password in once, without it (`POST sign-in`): kept with
 /// the invites, which only accounts without a password have. Replaces an earlier link.
 pub(super) async fn sign_in_link(
+    Sender(who): Sender,
     headers: HeaderMap,
     UrlPath(user): UrlPath<String>,
 ) -> AdminResult {
-    check(&headers).await?;
+    check(&headers, who).await?;
     let Some(account) = account(&settings().group, &user) else {
         return Err(fail(err(StatusCode::NOT_FOUND, "no such user")));
     };
@@ -386,18 +421,19 @@ pub(super) async fn sign_in_link(
 
 /// Sets an account's name, as the user can (`PUT name`).
 pub(super) async fn set_name(
+    Sender(who): Sender,
     headers: HeaderMap,
     UrlPath(user): UrlPath<String>,
     body: Bytes,
 ) -> AdminResult {
-    existing(&headers, &user).await?;
+    existing(&headers, who, &user).await?;
     rename(&user, &body).map_err(fail)
 }
 
 /// The server's name, which the apps show in their settings (`GET me`). Required: the back office
 /// asks for one until it has it.
-pub(super) async fn server(headers: HeaderMap) -> AdminResult {
-    check(&headers).await?;
+pub(super) async fn server(Sender(who): Sender, headers: HeaderMap) -> AdminResult {
+    check(&headers, who).await?;
     Ok(reply(StatusCode::OK, json!({"name": lock().server_name})))
 }
 
@@ -407,8 +443,12 @@ struct ServerName {
 }
 
 /// Renames the server; every open app gets a `server` event.
-pub(super) async fn set_server(headers: HeaderMap, body: Bytes) -> AdminResult {
-    check(&headers).await?;
+pub(super) async fn set_server(
+    Sender(who): Sender,
+    headers: HeaderMap,
+    body: Bytes,
+) -> AdminResult {
+    check(&headers, who).await?;
     let n: ServerName = parse(&body).map_err(fail)?;
     let name = clean_name(&n.name)
         .filter(|n| !n.is_empty())
@@ -427,8 +467,8 @@ pub(super) async fn set_server(headers: HeaderMap, body: Bytes) -> AdminResult {
 }
 
 /// Setting up someone's phone from here: what they could do in the app themselves.
-async fn existing(headers: &HeaderMap, user: &str) -> Result<(), Response> {
-    check(headers).await?;
+async fn existing(headers: &HeaderMap, who: Option<IpAddr>, user: &str) -> Result<(), Response> {
+    check(headers, who).await?;
     if account(&settings().group, user).is_none() {
         return Err(fail(err(StatusCode::NOT_FOUND, "no such user")));
     }
@@ -436,41 +476,49 @@ async fn existing(headers: &HeaderMap, user: &str) -> Result<(), Response> {
 }
 
 pub(super) async fn set_settings(
+    Sender(who): Sender,
     headers: HeaderMap,
     UrlPath(user): UrlPath<String>,
     body: Bytes,
 ) -> AdminResult {
-    existing(&headers, &user).await?;
+    existing(&headers, who, &user).await?;
     change_settings(&user, &body).map_err(fail)
 }
 
 pub(super) async fn set_avatar(
+    Sender(who): Sender,
     headers: HeaderMap,
     UrlPath(user): UrlPath<String>,
     body: Bytes,
 ) -> AdminResult {
-    existing(&headers, &user).await?;
+    existing(&headers, who, &user).await?;
     store_avatar(&user, body).await.map_err(fail)
 }
 
-pub(super) async fn del_avatar(headers: HeaderMap, UrlPath(user): UrlPath<String>) -> AdminResult {
-    existing(&headers, &user).await?;
+pub(super) async fn del_avatar(
+    Sender(who): Sender,
+    headers: HeaderMap,
+    UrlPath(user): UrlPath<String>,
+) -> AdminResult {
+    existing(&headers, who, &user).await?;
     remove_avatar(&user).map_err(fail)
 }
 
 pub(super) async fn add_contact(
+    Sender(who): Sender,
     headers: HeaderMap,
     UrlPath((user, contact)): UrlPath<(String, String)>,
 ) -> AdminResult {
-    existing(&headers, &user).await?;
+    existing(&headers, who, &user).await?;
     add_contact_of(&user, &contact).map_err(fail)
 }
 
 pub(super) async fn del_contact(
+    Sender(who): Sender,
     headers: HeaderMap,
     UrlPath((user, contact)): UrlPath<(String, String)>,
 ) -> AdminResult {
-    existing(&headers, &user).await?;
+    existing(&headers, who, &user).await?;
     del_contact_of(&user, &contact).map_err(fail)
 }
 
@@ -481,13 +529,14 @@ struct Role {
 
 /// Gives or takes the `admin` permission; an administrator keeps their own.
 pub(super) async fn set_role(
+    Sender(who): Sender,
     headers: HeaderMap,
     UrlPath(user): UrlPath<String>,
     body: Bytes,
 ) -> AdminResult {
-    let by = check(&headers).await?;
+    let by = check(&headers, who).await?;
     let r: Role = parse(&body).map_err(fail)?;
-    if !r.admin && by.as_deref() == Some(user.as_str()) {
+    if !r.admin && by.is(&user) {
         return Err(fail(err(
             StatusCode::CONFLICT,
             "you can't remove your own admin role",
@@ -542,11 +591,12 @@ pub(super) async fn set_role(
 
 /// Deletes an account with its sessions, data and picture; an administrator keeps their own.
 pub(super) async fn delete_account(
+    Sender(who): Sender,
     headers: HeaderMap,
     UrlPath(user): UrlPath<String>,
 ) -> AdminResult {
-    let by = check(&headers).await?;
-    if by.as_deref() == Some(user.as_str()) {
+    let by = check(&headers, who).await?;
+    if by.is(&user) {
         return Err(fail(err(
             StatusCode::CONFLICT,
             "you can't delete your own account",
@@ -613,9 +663,15 @@ fn summary(conns: Option<&Value>) -> Value {
     json!({"bitrate": sum("bitrate"), "loss": max("loss"), "jitter": max("jitter"), "rtt": max("rtt"), "codecs": codecs})
 }
 
-/// For each person in a call's group, what the server receives from them (`up`) and sends
-/// them (`down`).
-async fn flows(group: &str) -> Vec<(String, Value, Value)> {
+/// What the server receives from someone in a call (`up`) and sends them (`down`).
+struct Flow {
+    user: String,
+    up: Value,
+    down: Value,
+}
+
+/// For each person in a call's group, what the server receives from them and sends them.
+async fn flows(group: &str) -> Vec<Flow> {
     let mut out = vec![];
     for c in galene::group::get(group)
         .map(|g| g.get_clients(None))
@@ -625,7 +681,11 @@ async fn flows(group: &str) -> Vec<(String, Value, Value)> {
         let Ok(Ok(v)) = tokio::time::timeout(Duration::from_secs(2), rx).await else {
             continue;
         };
-        out.push((c.username(), summary(v.get("up")), summary(v.get("down"))));
+        out.push(Flow {
+            user: c.username(),
+            up: summary(v.get("up")),
+            down: summary(v.get("down")),
+        });
     }
     out
 }
@@ -637,31 +697,31 @@ pub(super) async fn sample(id: &str, group: &str) {
     let Some(c) = st.calls.get_mut(id) else {
         return;
     };
-    for (user, up, down) in flows
+    for f in flows
         .into_iter()
-        .filter(|(_, up, down)| !(up.is_null() && down.is_null()))
+        .filter(|f| !(f.up.is_null() && f.down.is_null()))
     {
         let i = c
             .quality
             .iter()
-            .position(|(u, _)| *u == user)
+            .position(|q| q.user == f.user)
             .unwrap_or_else(|| {
-                c.quality.push((user, store::Quality::default()));
+                c.quality.push(store::Quality::new(f.user));
                 c.quality.len() - 1
             });
-        c.quality[i].1.add(&up, &down);
+        c.quality[i].add(&f.up, &f.down);
     }
 }
 
 /// Logs a finished call (or a busy attempt) for `GET admin/history`.
-pub(super) fn log(st: &mut State, id: &str, c: &Call, status: &str, ended: OffsetDateTime) {
+pub(super) fn log(st: &mut State, id: &str, c: &Call, status: Status, ended: OffsetDateTime) {
     // Those still ringing when it ended missed it.
     let added: Vec<Value> = c
         .added
         .iter()
-        .map(|a| json!({"username": a.user, "by": a.by, "state": if a.state == "ringing" { "missed" } else { a.state.as_str() }}))
+        .map(|a| json!({"username": a.user, "by": a.by, "state": if a.state == AddedState::Ringing { AddedState::Missed } else { a.state }}))
         .collect();
-    let quality: Vec<Value> = c.quality.iter().map(|(u, q)| q.json(u)).collect();
+    let quality: Vec<Value> = c.quality.iter().map(store::Quality::json).collect();
     st.log_call(json!({
         "id": id, "caller": c.caller, "callee": c.callee, "added": added, "video": c.video,
         "started": rfc3339(c.started), "answered": c.answered.map(rfc3339), "ended": rfc3339(ended),
@@ -671,10 +731,11 @@ pub(super) fn log(st: &mut State, id: &str, c: &Call, status: &str, ended: Offse
 
 /// Past calls, newest first; `?limit=` (default 100).
 pub(super) async fn past_calls(
+    Sender(who): Sender,
     headers: HeaderMap,
     Query(q): Query<std::collections::HashMap<String, String>>,
 ) -> AdminResult {
-    check(&headers).await?;
+    check(&headers, who).await?;
     let limit = match q.get("limit") {
         Some(n) => n
             .parse()
@@ -687,8 +748,8 @@ pub(super) async fn past_calls(
 
 /// The calls ringing or going on; for each person in one, what the server receives from them
 /// (`up`) and sends them (`down`).
-pub(super) async fn calls(headers: HeaderMap) -> AdminResult {
-    check(&headers).await?;
+pub(super) async fn calls(Sender(who): Sender, headers: HeaderMap) -> AdminResult {
+    check(&headers, who).await?;
     type Row = (
         String,
         String,
@@ -705,7 +766,7 @@ pub(super) async fn calls(headers: HeaderMap) -> AdminResult {
             let added = c
                 .added
                 .iter()
-                .filter(|a| a.state == "joined" || a.state == "ringing")
+                .filter(|a| matches!(a.state, AddedState::Joined | AddedState::Ringing))
                 .map(|a| json!({"username": a.user, "state": a.state}))
                 .collect();
             (
@@ -724,7 +785,7 @@ pub(super) async fn calls(headers: HeaderMap) -> AdminResult {
         let people: Vec<Value> = flows(&group)
             .await
             .into_iter()
-            .map(|(u, up, down)| json!({"username": u, "up": up, "down": down}))
+            .map(|f| json!({"username": f.user, "up": f.up, "down": f.down}))
             .collect();
         out.push(json!({
             "id": id, "caller": caller, "callee": callee, "video": video, "added": added,

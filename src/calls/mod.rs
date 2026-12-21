@@ -12,9 +12,10 @@ mod tests;
 
 pub use admin::first_run;
 
+use std::net::IpAddr;
 use std::path::{Path, PathBuf};
+use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::sync::{LazyLock, Mutex, MutexGuard, RwLock};
 use std::time::{Duration, Instant};
 
 use axum::Router;
@@ -27,6 +28,7 @@ use axum::routing::{delete, get, post, put};
 use base64::Engine;
 use galene_config::token::Stateful;
 use galene_config::{Error as ConfError, Password, UserDescription};
+use parking_lot::{Mutex, MutexGuard, RwLock};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
@@ -34,7 +36,11 @@ use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
 
 use galene::config;
-use store::{Added, Call, Conn, Entry, PushToken, Session, State};
+use galene::web::Sender;
+use store::{
+    Added, AddedState, Call, Conn, Credit, Direction, Entry, Lang, Pass, Platform, Profile,
+    PushToken, Ringer, Session, State, Status, ToSocket,
+};
 
 const SESSION_DAYS: i64 = 180;
 const TOKEN_HOURS: i64 = 12;
@@ -69,11 +75,11 @@ static GROUPS_DIR: RwLock<PathBuf> = RwLock::new(PathBuf::new());
 static STATE: LazyLock<Mutex<State>> = LazyLock::new(|| Mutex::new(State::new(&data_dir())));
 
 fn data_dir() -> PathBuf {
-    DATA_DIR.read().unwrap().clone()
+    DATA_DIR.read().clone()
 }
 
 fn lock() -> MutexGuard<'static, State> {
-    STATE.lock().unwrap_or_else(|e| e.into_inner())
+    STATE.lock()
 }
 
 /// The group whose subgroups are the calls (calls-rooms/<id>): it has no users, so only a call's
@@ -98,7 +104,7 @@ pub fn settings() -> Settings {
     let stamp = std::fs::metadata(&path)
         .ok()
         .and_then(|m| Some((m.modified().ok()?, m.len())));
-    let mut last = LAST.lock().unwrap_or_else(|e| e.into_inner());
+    let mut last = LAST.lock();
     if let Some((p, s, v)) = &*last
         && *p == path
         && *s == stamp
@@ -125,11 +131,13 @@ pub fn settings() -> Settings {
 /// the rooms group whose subgroups are the calls.  Called by main after config::init (and again by
 /// tests, which starts from a clean state).
 pub fn init(data_dir: &Path, groups_dir: &Path) {
-    *DATA_DIR.write().unwrap() = data_dir.to_owned();
-    *GROUPS_DIR.write().unwrap() = groups_dir.to_owned();
+    *DATA_DIR.write() = data_dir.to_owned();
+    *GROUPS_DIR.write() = groups_dir.to_owned();
     store::write_changes(); // a test's restart: what the state before changed, on disk first
     *lock() = State::new(data_dir);
+    store::start_writer();
     push::init();
+    apns::start();
     backup::start(groups_dir);
     let group = settings().group;
     let rooms = rooms_group();
@@ -271,10 +279,10 @@ async fn change_accounts<T: Send + 'static>(
     change: impl FnOnce(&galene_config::GroupStore) -> Result<T, ConfError> + Send + 'static,
 ) -> Result<Result<T, ConfError>, ApiError> {
     static ONE: Mutex<()> = Mutex::new(());
-    let (groups, data) = (GROUPS_DIR.read().unwrap().clone(), data_dir());
+    let (groups, data) = (GROUPS_DIR.read().clone(), data_dir());
     let file = groups.join(format!("{}.json", settings().group));
     blocking(move || {
-        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let _one = ONE.lock();
         let mtime = |f: &Path| std::fs::metadata(f).and_then(|m| m.modified());
         let before = mtime(&file);
         let r = change(&galene_config::GroupStore::new(groups, data));
@@ -387,15 +395,7 @@ fn internal(e: impl std::fmt::Display) -> ApiError {
 }
 
 fn reply(code: StatusCode, v: Value) -> Response {
-    (
-        code,
-        [
-            (header::CONTENT_TYPE, "application/json"),
-            (header::CACHE_CONTROL, "no-store"),
-        ],
-        v.to_string(),
-    )
-        .into_response()
+    (code, [(header::CACHE_CONTROL, "no-store")], axum::Json(v)).into_response()
 }
 
 impl IntoResponse for ApiError {
@@ -637,7 +637,7 @@ static IN_FLIGHT: Mutex<std::collections::BTreeMap<String, usize>> =
 
 impl InFlight {
     fn take(name: &str) -> Option<InFlight> {
-        let mut all = IN_FLIGHT.lock().unwrap_or_else(|e| e.into_inner());
+        let mut all = IN_FLIGHT.lock();
         let n = all.entry(name.to_owned()).or_default();
         (*n < CHECKS_PER_NAME).then(|| {
             *n += 1;
@@ -648,7 +648,7 @@ impl InFlight {
 
 impl Drop for InFlight {
     fn drop(&mut self) {
-        let mut all = IN_FLIGHT.lock().unwrap_or_else(|e| e.into_inner());
+        let mut all = IN_FLIGHT.lock();
         if let Some(n) = all.get_mut(&self.0) {
             *n -= 1;
             if *n == 0 {
@@ -687,13 +687,15 @@ async fn in_turn<T: Send + 'static>(
 /// one), one without a password, a check whose turn didn't come (many at once), or a name that
 /// isn't an account's. So nothing tells which names are accounts, and those that aren't aren't
 /// counted.
-async fn verify(group: &str, user: &str, password: String) -> Result<Password, ApiError> {
+async fn verify(
+    group: &str,
+    user: &str,
+    password: String,
+    who: Option<IpAddr>,
+) -> Result<Password, ApiError> {
     use galene_config::throttle;
     let arrived = tokio::time::Instant::now();
-    let who = galene::web::sender();
-    let entry = if valid_username(user)
-        && throttle::from_sender(who, || throttle::wait(group, user)).is_none()
-    {
+    let entry = if valid_username(user) && throttle::wait(group, user, who).is_none() {
         account(group, user)
     } else {
         None
@@ -703,7 +705,7 @@ async fn verify(group: &str, user: &str, password: String) -> Result<Password, A
         Some(a) => {
             let check = blocking(move || {
                 // Refused unchecked (checks in flight took the last tries): as a wrong one.
-                throttle::from_sender(who, || throttle::matches(&g, &u, &a.password, &password))
+                throttle::matches(&g, &u, &a.password, &password, who)
                     .unwrap_or(false)
                     .then_some(a.password)
             });
@@ -717,11 +719,11 @@ async fn verify(group: &str, user: &str, password: String) -> Result<Password, A
     good.ok_or_else(|| err(StatusCode::UNAUTHORIZED, "wrong username or password"))
 }
 
-async fn login(body: Bytes) -> ApiResult {
+async fn login(Sender(who): Sender, body: Bytes) -> ApiResult {
     let c: Credentials = parse(&body)?;
-    let pw = verify(&settings().group, &c.username, c.password).await?;
+    let pw = verify(&settings().group, &c.username, c.password, who).await?;
     let session = new_session(&c.username, &pw);
-    let (name, avatar) = lock().profile(&c.username);
+    let Profile { name, avatar } = lock().profile(&c.username);
     ok(json!({"session": session, "username": c.username, "name": name, "avatar": avatar}))
 }
 
@@ -734,7 +736,7 @@ async fn logout(headers: HeaderMap) -> ApiResult {
 async fn me(headers: HeaderMap) -> ApiResult {
     let a = auth(&headers)?;
     let mut st = lock();
-    let (name, avatar) = st.profile(&a.user);
+    let Profile { name, avatar } = st.profile(&a.user);
     let d = st.user(&a.user);
     let settings = d.settings();
     ok(
@@ -758,18 +760,16 @@ async fn set_settings(headers: HeaderMap, body: Bytes) -> ApiResult {
 
 fn change_settings(user: &str, body: &Bytes) -> ApiResult {
     let s: SettingsChange = parse(body)?;
-    if s.lang
-        .as_deref()
-        .is_some_and(|l| !["system", "en", "fa"].contains(&l))
-    {
-        return Err(err(StatusCode::BAD_REQUEST, "unknown language"));
-    }
+    let lang = s
+        .lang
+        .map(|l| Lang::parse(&l).ok_or_else(|| err(StatusCode::BAD_REQUEST, "unknown language")))
+        .transpose()?;
     let mut st = lock();
     let d = st.user(user);
     if let Some(simple) = s.simple {
         d.simple = simple;
     }
-    if let Some(lang) = s.lang {
+    if let Some(lang) = lang {
         d.lang = lang;
     }
     if let Some(voice) = s.voice {
@@ -862,7 +862,7 @@ async fn claim(body: Bytes) -> ApiResult {
     })
     .await??;
     let session = new_session(&c.username, &pw);
-    let (name, avatar) = lock().profile(&c.username);
+    let Profile { name, avatar } = lock().profile(&c.username);
     ok(json!({"session": session, "username": c.username, "name": name, "avatar": avatar}))
 }
 
@@ -905,7 +905,7 @@ async fn sign_in(body: Bytes) -> ApiResult {
     // out once the link is gone from the disk: after a crash it would sign in again.
     let session = new_session(&c.username, &pw);
     blocking(store::written).await?;
-    let (name, avatar) = lock().profile(&c.username);
+    let Profile { name, avatar } = lock().profile(&c.username);
     ok(json!({"session": session, "username": c.username, "name": name, "avatar": avatar}))
 }
 
@@ -981,7 +981,7 @@ async fn store_avatar(user: &str, body: Bytes) -> ApiResult {
     let mut st = lock();
     if account(&settings().group, user).is_none() {
         // Deleted meanwhile: nothing of it stays.
-        let _ = std::fs::remove_file(&file);
+        store::remove_file(&file);
         return Err(err(StatusCode::NOT_FOUND, "no such user"));
     }
     if !file.exists() {
@@ -1003,7 +1003,8 @@ async fn del_avatar(headers: HeaderMap) -> ApiResult {
 
 fn remove_avatar(user: &str) -> ApiResult {
     let mut st = lock();
-    let _ = std::fs::remove_file(st.avatar_file(user));
+    // Under the lock: an upload checks, under the lock, that its picture is still there.
+    store::remove_file(&st.avatar_file(user));
     if st.user(user).avatar != 0 {
         st.user(user).avatar = 0;
         st.save_user(user);
@@ -1042,7 +1043,7 @@ async fn get_avatar(headers: HeaderMap, UrlPath(name): UrlPath<String>) -> ApiRe
 /// Tells the user's other devices, and the online users who have them as a contact, their
 /// name and picture.
 fn profile_changed(st: &mut State, user: &str) {
-    let (name, avatar) = st.profile(user);
+    let Profile { name, avatar } = st.profile(user);
     let ev = json!({"type": "profile", "username": user, "name": name, "avatar": avatar});
     st.emit(user, &ev);
     tell_contacts_of(st, user, &ev);
@@ -1055,12 +1056,12 @@ struct PasswordChange {
 }
 
 /// Revokes the user's other sessions; this one stays valid.
-async fn change_password(headers: HeaderMap, body: Bytes) -> ApiResult {
+async fn change_password(Sender(who): Sender, headers: HeaderMap, body: Bytes) -> ApiResult {
     let a = auth(&headers)?;
     let p: PasswordChange = parse(&body)?;
     check_password(&p.new)?;
     let group = settings().group;
-    verify(&group, &a.user, p.old)
+    verify(&group, &a.user, p.old, who)
         .await
         .map_err(|_| err(StatusCode::BAD_REQUEST, "wrong password"))?;
     if !config::writable_groups() {
@@ -1092,7 +1093,7 @@ async fn contacts(headers: HeaderMap) -> ApiResult {
         .into_iter()
         .filter_map(|c| account(&group, &c).map(|d| (c, d)))
         .map(|(c, d)| {
-            let (name, avatar) = st.profile(&c);
+            let Profile { name, avatar } = st.profile(&c);
             let seen = st.user(&c).seen;
             // Joined: they made their account (it has a password); until then nothing can ring them.
             let joined = !d.password.kind.is_empty();
@@ -1150,7 +1151,7 @@ async fn history(headers: HeaderMap) -> ApiResult {
     let v: Vec<Value> = h
         .into_iter()
         .map(|e| {
-            let (name, avatar) = st.profile(&e.peer);
+            let Profile { name, avatar } = st.profile(&e.peer);
             let mut v = json!(e);
             v["name"] = json!(name);
             v["avatar"] = json!(avatar);
@@ -1198,25 +1199,21 @@ async fn add_push(headers: HeaderMap, body: Bytes) -> ApiResult {
     {
         return Err(err(StatusCode::BAD_REQUEST, "bad device"));
     }
-    let platform = if p.platform.is_empty() {
-        "android".into()
-    } else {
-        p.platform
-    };
     // An APNs token goes into the URL path of the push request.
     let hex = p.token.bytes().all(|b| b.is_ascii_hexdigit());
-    if !matches!(platform.as_str(), "android" | "ios" | "ios-sandbox")
-        || (platform != "android" && !hex)
-    {
+    let Some(platform) = Platform::parse(&p.platform).filter(|p| *p == Platform::Android || hex)
+    else {
         return Err(err(StatusCode::BAD_REQUEST, "bad token"));
-    }
+    };
+    let dir = data_dir();
+    let on_disk = blocking(move || store::user_files(&dir)).await?;
     let mut st = lock();
     // A token belongs to one account: the last one that registered it. A device keeps its latest
     // token, but only within an account: its ID is whatever the app says, so another server's
     // app (or anyone) could send one to take a phone off someone's account.
     // Only once the registration is valid: a refused one changes nobody's.
     // shortcut: reads every account's file, fine for a family-sized server; index tokens if that grows.
-    for u in st.known_users() {
+    for u in st.known_users(on_disk) {
         let mine = u == a.user;
         let d = st.user(&u);
         let n = d.push.len();
@@ -1232,9 +1229,9 @@ async fn add_push(headers: HeaderMap, body: Bytes) -> ApiResult {
     // Android 1.0 sent no version and can't update itself, so it was reinstalled by hand: once a newer app
     // registers, the user's version-less entries are leftovers that would never check in again.
     // shortcut: a second phone still on 1.0 stops ringing until it's opened again; it needs reinstalling anyway.
-    if platform == "android" && !version.is_empty() {
+    if platform == Platform::Android && !version.is_empty() {
         d.push
-            .retain(|t| t.platform != "android" || !t.version.is_empty());
+            .retain(|t| t.platform != Platform::Android || !t.version.is_empty());
     }
     d.push.push(PushToken {
         token: p.token,
@@ -1286,7 +1283,7 @@ fn push_targets(st: &mut State, user: &str, except: Option<&str>) -> Vec<push::T
             user: user.to_owned(),
             token: p.token.clone(),
             server: p.server.clone(),
-            platform: p.platform.clone(),
+            platform: p.platform,
         })
         .collect()
 }
@@ -1454,15 +1451,15 @@ async fn new_call(headers: HeaderMap, body: Bytes) -> ApiResult {
     }
     let id = random(16);
     let t = now();
-    let entry = |peer: &str, direction: &str, status: &str| Entry {
+    let entry = |peer: &str, direction: Direction, status: Status| Entry {
         id: id.clone(),
         peer: peer.into(),
-        direction: direction.into(),
+        direction,
         video: c.video,
         started: t,
         answered: None,
-        ended: (status == "busy").then_some(t),
-        status: status.into(),
+        ended: (status == Status::Busy).then_some(t),
+        status,
         with: vec![],
     };
     let call_group = format!("{}/{id}", rooms_group());
@@ -1483,20 +1480,20 @@ async fn new_call(headers: HeaderMap, body: Bytes) -> ApiResult {
     let busy = |st: &State| st.calls.values().any(|x| x.rings(&c.to));
     let busy_now = {
         let mut st = lock();
-        let (credit, at) = st
-            .call_credit
-            .entry(a.user.clone())
-            .or_insert((CALLS_AT_ONCE, Instant::now()));
-        let earned = at.elapsed().as_secs_f64() / CALL_EVERY.as_secs_f64();
-        *credit = (*credit + earned).min(CALLS_AT_ONCE);
-        *at = Instant::now();
-        if *credit < 1.0 {
+        let credit = st.call_credit.entry(a.user.clone()).or_insert(Credit {
+            calls: CALLS_AT_ONCE,
+            at: Instant::now(),
+        });
+        let earned = credit.at.elapsed().as_secs_f64() / CALL_EVERY.as_secs_f64();
+        credit.calls = (credit.calls + earned).min(CALLS_AT_ONCE);
+        credit.at = Instant::now();
+        if credit.calls < 1.0 {
             return Err(err(
                 StatusCode::TOO_MANY_REQUESTS,
                 "Too many calls. Try again in a minute.",
             ));
         }
-        *credit -= 1.0;
+        credit.calls -= 1.0;
         busy(&st)
     };
     // The caller's pass first, without the lock (see new_token), unless it would be for nothing.
@@ -1515,21 +1512,26 @@ async fn new_call(headers: HeaderMap, body: Bytes) -> ApiResult {
             }
             // Redialling within the minute isn't logged again: a loop of them would push the real calls
             // out of the logs (and write them each time).
-            let again = st.user(&a.user).history.first().is_some_and(|e| {
-                e.peer == c.to && e.status == "busy" && t - e.started < time::Duration::minutes(1)
+            let again = st.user(&a.user).history.front().is_some_and(|e| {
+                e.peer == c.to
+                    && e.status == Status::Busy
+                    && t - e.started < time::Duration::minutes(1)
             });
             if !again {
-                st.add_history(&a.user, entry(&c.to, "out", "busy"));
-                admin::log(&mut st, &id, &call, "busy", t);
+                st.add_history(&a.user, entry(&c.to, Direction::Out, Status::Busy));
+                admin::log(&mut st, &id, &call, Status::Busy, t);
             }
             return Err(err(StatusCode::CONFLICT, "busy"));
         }
     };
-    call.tokens.push((a.user.clone(), token.clone()));
+    call.tokens.push(Pass {
+        user: a.user.clone(),
+        token: token.clone(),
+    });
     st.calls.insert(id.clone(), call);
-    st.add_history(&a.user, entry(&c.to, "out", "ringing"));
-    st.add_history(&c.to, entry(&a.user, "in", "ringing"));
-    let (name, avatar) = st.profile(&a.user);
+    st.add_history(&a.user, entry(&c.to, Direction::Out, Status::Ringing));
+    st.add_history(&c.to, entry(&a.user, Direction::In, Status::Ringing));
+    let Profile { name, avatar } = st.profile(&a.user);
     st.emit(&c.to, &json!({"type": "incoming", "call": {"id": id, "from": a.user, "name": name, "avatar": avatar, "video": c.video}}));
     let targets = push_targets(&mut st, &c.to, None);
     let ring = st.ring_timeout;
@@ -1554,7 +1556,7 @@ fn incoming_push_data(id: &str, caller: &str, name: &str, avatar: u64, video: bo
 /// The `cancelled` push to someone who missed a call: who called them (or added them), as in
 /// `incoming`, so the app can show a missed-call notification.
 fn missed_push_data(st: &mut State, id: &str, caller: &str, video: bool) -> Value {
-    let (name, avatar) = st.profile(caller);
+    let Profile { name, avatar } = st.profile(caller);
     let mut data = incoming_push_data(id, caller, &name, avatar, video);
     data["type"] = json!("cancelled");
     data["missed"] = json!("1");
@@ -1584,14 +1586,15 @@ async fn ring_timer(id: String, ring: Duration) {
     tokio::time::sleep(ring).await;
     let st = lock();
     if st.calls.get(&id).is_some_and(|c| c.answered.is_none()) {
-        finish(st, &id, "missed", "missed", None);
+        finish(st, &id, Status::Missed, None);
     }
 }
 
-/// Removes a call: history, events to everyone still in it, tokens revoked, anyone still in
-/// the call's group kicked out, and the devices still ringing for it told to stop (people
-/// added and still ringing missed it, as did the callee unless they declined).
-fn finish(mut st: MutexGuard<'_, State>, id: &str, status: &str, event: &str, by: Option<&str>) {
+/// Removes a call: history, events to everyone still in it (`ended` if it was completed, else its
+/// status), tokens revoked, anyone still in the call's group kicked out, and the devices still
+/// ringing for it told to stop (people added and still ringing missed it, as did the callee
+/// unless they declined).
+fn finish(mut st: MutexGuard<'_, State>, id: &str, status: Status, by: Option<&str>) {
     let Some(c) = st.calls.remove(id) else { return };
     let t = now();
     let mut ended: Vec<String> = [&c.caller, &c.callee]
@@ -1599,22 +1602,25 @@ fn finish(mut st: MutexGuard<'_, State>, id: &str, status: &str, event: &str, by
         .filter(|u| !c.left.contains(u))
         .cloned()
         .collect();
-    for a in c.added.iter().filter(|a| a.state == "joined") {
+    for a in c.added.iter().filter(|a| a.state == AddedState::Joined) {
         if !ended.contains(&a.user) {
             ended.push(a.user.clone());
         }
     }
-    let ev = json!({"type": event, "id": id});
+    let ev = match status {
+        Status::Completed => json!({"type": "ended", "id": id}),
+        _ => json!({"type": status, "id": id}),
+    };
     for u in &ended {
         st.update_history(u, id, |e| {
-            e.status = status.into();
+            e.status = status;
             e.ended = Some(t);
         });
         st.emit(u, &ev);
     }
     let mut pushes = vec![];
     if c.answered.is_none() {
-        let data = if status == "declined" {
+        let data = if status == Status::Declined {
             json!({"type": "cancelled", "id": id})
         } else {
             missed_push_data(&mut st, id, &c.caller, c.video)
@@ -1623,7 +1629,7 @@ fn finish(mut st: MutexGuard<'_, State>, id: &str, status: &str, event: &str, by
     }
     for a in c.ringing_added() {
         st.update_history(&a.user, id, |e| {
-            e.status = "missed".into();
+            e.status = Status::Missed;
             e.ended = Some(t);
         });
         st.emit(&a.user, &json!({"type": "missed", "id": id}));
@@ -1632,7 +1638,7 @@ fn finish(mut st: MutexGuard<'_, State>, id: &str, status: &str, event: &str, by
     }
     admin::log(&mut st, id, &c, status, t);
     drop(st);
-    let tokens = c.tokens.into_iter().map(|(_, t)| t).collect();
+    let tokens = c.tokens.into_iter().map(|p| p.token).collect();
     revoke_and_kick(tokens, c.group, None, "the call has ended");
     for (targets, data) in pushes {
         push::send(targets, data, None);
@@ -1654,10 +1660,41 @@ async fn watch(id: String, group: String, grace: Duration) {
         if galene::group::get(&group).is_some_and(|g| g.client_count() > 0) {
             empty_since = None;
         } else if empty_since.get_or_insert_with(Instant::now).elapsed() >= grace {
-            finish(lock(), &id, "completed", "ended", None);
+            finish(lock(), &id, Status::Completed, None);
             return;
         }
     }
+}
+
+/// What `POST calls/<id>/<action>` does.
+#[derive(Clone, Copy, PartialEq)]
+enum Action {
+    Accept,
+    Decline,
+    Cancel,
+    End,
+    Add,
+    Ringer,
+    Louder,
+}
+
+impl Action {
+    fn parse(s: &str) -> Option<Action> {
+        match s {
+            "accept" => Some(Action::Accept),
+            "decline" => Some(Action::Decline),
+            "cancel" => Some(Action::Cancel),
+            "end" => Some(Action::End),
+            "add" => Some(Action::Add),
+            "ringer" => Some(Action::Ringer),
+            "louder" => Some(Action::Louder),
+            _ => None,
+        }
+    }
+}
+
+fn no_such_call() -> ApiError {
+    err(StatusCode::NOT_FOUND, "no such call")
 }
 
 async fn call_action(
@@ -1666,36 +1703,43 @@ async fn call_action(
     body: Bytes,
 ) -> ApiResult {
     let a = auth(&headers)?;
+    let action = Action::parse(&action);
     // The answerer's pass first, without the lock (see new_token), if it rings for them.
-    let group = match action.as_str() {
-        "accept" => lock()
+    let group = match action {
+        Some(Action::Accept) => lock()
             .calls
             .get(&id)
             .filter(|c| c.ringing_for(&a.user))
             .map(|c| c.group.clone()),
         _ => None,
     };
-    let mut token = match group {
+    let pass = match group {
         Some(g) => Some(new_token(g, a.user.clone()).await?),
         None => None,
     };
-    let r = act(id, action, &a, body, &mut token);
+    let (r, unused) = act(&id, action, &a, &body, pass);
     // Not answered after all (it stopped ringing meanwhile): the pass goes again.
-    if let Some(t) = token {
+    if let Some(t) = unused {
         revoke_later(t);
     }
     r
 }
 
-/// A call action, under the lock; `token` is the pass for `accept`, taken if used.
-fn act(id: String, action: String, a: &Auth, body: Bytes, token: &mut Option<String>) -> ApiResult {
+/// A call action, under the lock; `pass` is the pass made for `accept`, given back if not used.
+fn act(
+    id: &str,
+    action: Option<Action>,
+    a: &Auth,
+    body: &Bytes,
+    pass: Option<String>,
+) -> (ApiResult, Option<String>) {
     let mut st = lock();
     // Answering a waiting call: they leave the call they're in, as with `end` there.
-    if action == "accept" && st.calls.get(&id).is_some_and(|c| c.ringing_for(&a.user)) {
+    if action == Some(Action::Accept) && st.calls.get(id).is_some_and(|c| c.ringing_for(&a.user)) {
         let others: Vec<String> = st
             .calls
             .iter()
-            .filter(|(cid, c)| **cid != id && c.joined().contains(&a.user))
+            .filter(|(cid, c)| *cid != id && c.joined().contains(&a.user))
             .map(|(cid, _)| cid.clone())
             .collect();
         for other in others {
@@ -1703,67 +1747,73 @@ fn act(id: String, action: String, a: &Auth, body: Bytes, token: &mut Option<Str
             st = lock();
         }
     }
-    let c = st
-        .calls
-        .get(&id)
-        .filter(|c| {
-            c.caller == a.user || c.callee == a.user || c.added.iter().any(|x| x.user == a.user)
-        })
-        .ok_or_else(|| err(StatusCode::NOT_FOUND, "no such call"))?;
+    let Some(c) = st.calls.get(id).filter(|c| {
+        c.caller == a.user || c.callee == a.user || c.added.iter().any(|x| x.user == a.user)
+    }) else {
+        return (Err(no_such_call()), pass);
+    };
+    let Some(action) = action else {
+        return (Err(err(StatusCode::NOT_FOUND, "no such action")), pass);
+    };
     let callee = c.callee == a.user;
-    let added = c
-        .added
-        .iter()
-        .find(|x| x.user == a.user)
-        .map(|x| x.state.clone());
-    let ringing_for_me = match &added {
-        Some(s) => s == "ringing",
+    let added = c.added.iter().find(|x| x.user == a.user).map(|x| x.state);
+    let ringing_for_me = match added {
+        Some(s) => s == AddedState::Ringing,
         None => callee && c.answered.is_none(),
     };
     let in_call = c.joined().contains(&a.user);
     let conflict = |m: &str| -> ApiResult { Err(err(StatusCode::CONFLICT, m)) };
-    match action.as_str() {
-        "accept" | "decline" if !callee && added.is_none() => {
+    let r = match action {
+        Action::Accept | Action::Decline if !callee && added.is_none() => {
             conflict("only the callee can do that")
         }
-        "accept" | "decline" if !ringing_for_me => conflict("the call is not ringing"),
-        "cancel" if a.user != c.caller || added.is_some() => {
+        Action::Accept | Action::Decline if !ringing_for_me => conflict("the call is not ringing"),
+        Action::Cancel if a.user != c.caller || added.is_some() => {
             conflict("only the caller can do that")
         }
-        "cancel" if c.answered.is_some() => conflict("the call is not ringing"),
-        "end" | "add" if c.answered.is_none() => conflict("the call has not been answered"),
-        "end" | "add" if !in_call => conflict("you are not in the call"),
-        "accept" => match token.take() {
-            Some(t) if added.is_some() => accept_added(st, &id, a, t),
-            Some(t) => accept(st, &id, a, t),
-            None => conflict("the call is not ringing"),
-        },
-        "decline" if added.is_some() => {
-            not_joining(st, &id, &a.user, "declined", Some(&a.session));
+        Action::Cancel if c.answered.is_some() => conflict("the call is not ringing"),
+        Action::End | Action::Add if c.answered.is_none() => {
+            conflict("the call has not been answered")
+        }
+        Action::End | Action::Add if !in_call => conflict("you are not in the call"),
+        Action::Accept => {
+            let Some(t) = pass else {
+                return (conflict("the call is not ringing"), None);
+            };
+            let r = if added.is_some() {
+                accept_added(st, id, a, &t)
+            } else {
+                accept(st, id, a, &t)
+            };
+            let unused = r.is_err().then_some(t);
+            return (r, unused);
+        }
+        Action::Decline if added.is_some() => {
+            not_joining(st, id, &a.user, Status::Declined, Some(&a.session));
             no_content()
         }
-        "decline" => {
-            finish(st, &id, "declined", "declined", Some(&a.session));
+        Action::Decline => {
+            finish(st, id, Status::Declined, Some(&a.session));
             no_content()
         }
-        "cancel" => {
-            finish(st, &id, "cancelled", "cancelled", None);
+        Action::Cancel => {
+            finish(st, id, Status::Cancelled, None);
             no_content()
         }
-        "end" => {
-            leave(st, &id, &a.user);
+        Action::End => {
+            leave(st, id, &a.user);
             no_content()
         }
-        "add" => add(st, &id, a, &body),
-        "ringer" if !callee || !ringing_for_me => conflict("the call is not ringing"),
-        "ringer" => ringer(st, &id, &body),
-        "louder" if a.user != c.caller || added.is_some() => {
+        Action::Add => add(st, id, a, body),
+        Action::Ringer if !callee || !ringing_for_me => conflict("the call is not ringing"),
+        Action::Ringer => ringer(st, id, body),
+        Action::Louder if a.user != c.caller || added.is_some() => {
             conflict("only the caller can do that")
         }
-        "louder" if c.answered.is_some() => conflict("the call is not ringing"),
-        "louder" => louder(st, &id, a),
-        _ => Err(err(StatusCode::NOT_FOUND, "no such action")),
-    }
+        Action::Louder if c.answered.is_some() => conflict("the call is not ringing"),
+        Action::Louder => louder(st, id, a),
+    };
+    (r, pass)
 }
 
 #[derive(Deserialize)]
@@ -1774,26 +1824,21 @@ struct RingerReport {
     dnd: bool,
 }
 
-/// From the least to the most likely to be heard.
-const RINGERS: [&str; 6] = ["blocked", "silent", "vibrate", "sound", "open", "loud"];
-
 /// How the callee's phone rings (docs/calls-api.md, Ring status), for the caller to see: of
 /// several devices, the one most likely heard.
 fn ringer(mut st: MutexGuard<'_, State>, id: &str, body: &Bytes) -> ApiResult {
     let r: RingerReport = parse(body)?;
-    let rank = |name: &str| RINGERS.iter().position(|x| *x == name);
-    let Some(new) = rank(&r.ringer) else {
+    let Some(new) = Ringer::parse(&r.ringer) else {
         return Err(err(StatusCode::BAD_REQUEST, "unknown ringer"));
     };
-    let c = st.calls.get_mut(id).expect("checked by call_action");
-    if c.ringer
-        .as_ref()
-        .is_some_and(|old| old["ringer"].as_str().and_then(rank).unwrap_or(0) > new)
-    {
+    let Some(c) = st.calls.get_mut(id) else {
+        return Err(no_such_call());
+    };
+    if c.ringer.is_some_and(|old| old > new) {
         return no_content();
     }
     let v = json!({"ringer": r.ringer, "volume": r.volume.map(|v| v.min(100)), "dnd": r.dnd});
-    c.ringer = Some(v.clone());
+    c.ringer = Some(new);
     let caller = c.caller.clone();
     st.emit(&caller, &json!({"type": "ringer", "id": id, "ringer": v}));
     no_content()
@@ -1802,8 +1847,10 @@ fn ringer(mut st: MutexGuard<'_, State>, id: &str, body: &Bytes) -> ApiResult {
 /// The caller has the callee's phones ring at full volume, even on silent or vibrate
 /// (docs/calls-api.md, Ring status): only someone in the callee's contacts, once a call.
 fn louder(mut st: MutexGuard<'_, State>, id: &str, a: &Auth) -> ApiResult {
-    let c = &st.calls[id];
-    let (callee, video, started) = (c.callee.clone(), c.video, c.started);
+    let Some(c) = st.calls.get(id) else {
+        return Err(no_such_call());
+    };
+    let (callee, video, started, louder) = (c.callee.clone(), c.video, c.started, c.louder);
     if !st.user(&callee).contacts.contains(&a.user) {
         return Err(err(
             StatusCode::FORBIDDEN,
@@ -1811,15 +1858,17 @@ fn louder(mut st: MutexGuard<'_, State>, id: &str, a: &Auth) -> ApiResult {
         ));
     }
     // Again would only ring them again (and fill everyone's push queue): done already.
-    let c = st.calls.get_mut(id).expect("checked by call_action");
-    if std::mem::replace(&mut c.louder, true) {
+    if louder {
         return no_content();
     }
-    let (name, avatar) = st.profile(&a.user);
+    if let Some(c) = st.calls.get_mut(id) {
+        c.louder = true;
+    }
+    let Profile { name, avatar } = st.profile(&a.user);
     // The Android app does it; an iPhone's VoIP push must always start a call.
     let targets: Vec<push::Target> = push_targets(&mut st, &callee, None)
         .into_iter()
-        .filter(|t| t.platform == "android")
+        .filter(|t| t.platform == Platform::Android)
         .collect();
     let left = st
         .ring_timeout
@@ -1836,7 +1885,7 @@ fn people(st: &mut State, users: &[String]) -> Value {
     json!(
         users
             .iter()
-            .map(|u| json!({"username": u, "name": st.profile(u).0}))
+            .map(|u| json!({"username": u, "name": st.profile(u).name}))
             .collect::<Vec<_>>()
     )
 }
@@ -1851,11 +1900,11 @@ fn members_event(st: &mut State, id: &str) -> Option<(Vec<String>, Value)> {
         .collect();
     let mut list = vec![];
     for u in &joined {
-        let (name, avatar) = st.profile(u);
+        let Profile { name, avatar } = st.profile(u);
         list.push(json!({"username": u, "name": name, "avatar": avatar, "state": "joined"}));
     }
     for (u, by) in &ringing {
-        let (name, avatar) = st.profile(u);
+        let Profile { name, avatar } = st.profile(u);
         list.push(
             json!({"username": u, "name": name, "avatar": avatar, "state": "ringing", "by": by}),
         );
@@ -1877,32 +1926,33 @@ fn members(st: &mut State, id: &str) {
 /// Hanging up. A one-to-one call ends for both; from a group call they leave, and it goes on
 /// while two people are in it (or one, with someone ringing).
 fn leave(mut st: MutexGuard<'_, State>, id: &str, user: &str) {
-    let c = &st.calls[id];
+    let Some(c) = st.calls.get_mut(id) else {
+        return;
+    };
     let rest = c.joined().into_iter().filter(|u| u != user).count();
     let ringing = c.ringing_added().next().is_some();
     if c.added.is_empty() || rest == 0 || (rest == 1 && !ringing) {
-        return finish(st, id, "completed", "ended", None);
+        return finish(st, id, Status::Completed, None);
     }
     let group = c.group.clone();
-    let c = st.calls.get_mut(id).expect("checked above");
     match c
         .added
         .iter_mut()
-        .find(|a| a.user == user && a.state == "joined")
+        .find(|a| a.user == user && a.state == AddedState::Joined)
     {
-        Some(a) => a.state = "left".into(),
+        Some(a) => a.state = AddedState::Left,
         None => c.left.push(user.to_owned()),
     }
     let theirs: Vec<String> = c
         .tokens
         .iter()
-        .filter(|(u, _)| u == user)
-        .map(|(_, t)| t.clone())
+        .filter(|p| p.user == user)
+        .map(|p| p.token.clone())
         .collect();
-    c.tokens.retain(|(u, _)| u != user);
+    c.tokens.retain(|p| p.user != user);
     let t = now();
     st.update_history(user, id, |e| {
-        e.status = "completed".into();
+        e.status = Status::Completed;
         e.ended = Some(t);
     });
     st.emit(user, &json!({"type": "ended", "id": id}));
@@ -1917,21 +1967,21 @@ pub(super) fn out_of_calls(mut st: MutexGuard<'_, State>, user: &str) {
     enum Out {
         Leave,
         Decline,
-        Finish(&'static str),
+        Finish(Status),
     }
     let ids: Vec<String> = st.calls.keys().cloned().collect();
     for id in ids {
         let out = match st.calls.get(&id) {
             Some(c) if c.joined().iter().any(|u| u == user) => Out::Leave,
             Some(c) if c.ringing_added().any(|a| a.user == user) => Out::Decline,
-            Some(c) if c.answered.is_none() && c.caller == user => Out::Finish("cancelled"),
-            Some(c) if c.answered.is_none() && c.callee == user => Out::Finish("declined"),
+            Some(c) if c.answered.is_none() && c.caller == user => Out::Finish(Status::Cancelled),
+            Some(c) if c.answered.is_none() && c.callee == user => Out::Finish(Status::Declined),
             _ => continue,
         };
         match out {
             Out::Leave => leave(st, &id, user),
-            Out::Decline => not_joining(st, &id, user, "declined", None),
-            Out::Finish(s) => finish(st, &id, s, s, None),
+            Out::Decline => not_joining(st, &id, user, Status::Declined, None),
+            Out::Finish(s) => finish(st, &id, s, None),
         }
         st = lock();
     }
@@ -1952,7 +2002,10 @@ fn add(mut st: MutexGuard<'_, State>, id: &str, a: &Auth, body: &Bytes) -> ApiRe
     if !valid_username(&p.to) || account(&settings().group, &p.to).is_none() {
         return Err(err(StatusCode::NOT_FOUND, "no such user"));
     }
-    let c = &st.calls[id];
+    let busy = st.calls.values().any(|x| x.rings(&p.to));
+    let Some(c) = st.calls.get_mut(id) else {
+        return Err(no_such_call());
+    };
     let joined = c.joined();
     if joined.contains(&p.to) || c.ringing_added().any(|x| x.user == p.to) {
         return Err(err(StatusCode::CONFLICT, "already in the call"));
@@ -1960,32 +2013,31 @@ fn add(mut st: MutexGuard<'_, State>, id: &str, a: &Auth, body: &Bytes) -> ApiRe
     if joined.len() + c.ringing_added().count() >= MAX_PEOPLE {
         return Err(err(StatusCode::CONFLICT, "the call is full"));
     }
-    if st.calls.values().any(|x| x.rings(&p.to)) {
+    if busy {
         return Err(err(StatusCode::CONFLICT, "busy"));
     }
     let video = c.video;
     let with: Vec<String> = joined.into_iter().filter(|u| *u != a.user).collect();
-    let c = st.calls.get_mut(id).expect("checked above");
     c.added.retain(|x| x.user != p.to);
     c.added.push(Added {
         user: p.to.clone(),
         by: a.user.clone(),
-        state: "ringing".into(),
+        state: AddedState::Ringing,
     });
     st.user(&p.to).history.retain(|e| e.id != id);
     let entry = Entry {
         id: id.into(),
         peer: a.user.clone(),
-        direction: "in".into(),
+        direction: Direction::In,
         video,
         started: now(),
         answered: None,
         ended: None,
-        status: "ringing".into(),
+        status: Status::Ringing,
         with: with.clone(),
     };
     st.add_history(&p.to, entry);
-    let (name, avatar) = st.profile(&a.user);
+    let Profile { name, avatar } = st.profile(&a.user);
     let with = people(&mut st, &with);
     let call = json!({"id": id, "from": a.user, "name": name, "avatar": avatar, "video": video, "with": with});
     st.emit(&p.to, &json!({"type": "incoming", "call": call}));
@@ -2011,7 +2063,7 @@ async fn ring_added(id: String, user: String, ring: Duration) {
         .get(&id)
         .is_some_and(|c| c.ringing_added().any(|a| a.user == user))
     {
-        not_joining(st, &id, &user, "missed", None);
+        not_joining(st, &id, &user, Status::Missed, None);
     }
 }
 
@@ -2021,32 +2073,38 @@ fn not_joining(
     mut st: MutexGuard<'_, State>,
     id: &str,
     user: &str,
-    status: &str,
+    status: Status,
     by: Option<&str>,
 ) {
-    let c = st.calls.get_mut(id).expect("checked by the caller");
+    let Some(c) = st.calls.get_mut(id) else {
+        return;
+    };
     let mut adder = String::new();
     if let Some(a) = c.added.iter_mut().find(|a| a.user == user) {
-        a.state = status.into();
+        a.state = if status == Status::Missed {
+            AddedState::Missed
+        } else {
+            AddedState::Declined
+        };
         adder = a.by.clone();
     }
     let video = c.video;
     let alone = c.joined().len() < 2 && c.ringing_added().next().is_none();
     let t = now();
     st.update_history(user, id, |e| {
-        e.status = status.into();
+        e.status = status;
         e.ended = Some(t);
     });
     st.emit(user, &json!({"type": status, "id": id}));
     let targets = push_targets(&mut st, user, by);
     // Declined: only their other devices, which just stop ringing.
-    let data = if status == "missed" {
+    let data = if status == Status::Missed {
         missed_push_data(&mut st, id, &adder, video)
     } else {
         json!({"type": "cancelled", "id": id})
     };
     if alone {
-        finish(st, id, "completed", "ended", None);
+        finish(st, id, Status::Completed, None);
     } else {
         members(&mut st, id);
         drop(st);
@@ -2055,17 +2113,22 @@ fn not_joining(
 }
 
 /// Someone added joins: their pass to the call's group (`token`); everyone's history names them.
-fn accept_added(mut st: MutexGuard<'_, State>, id: &str, a: &Auth, token: String) -> ApiResult {
-    let group = st.calls[id].group.clone();
+fn accept_added(mut st: MutexGuard<'_, State>, id: &str, a: &Auth, token: &str) -> ApiResult {
+    let Some(c) = st.calls.get_mut(id) else {
+        return Err(no_such_call());
+    };
+    let group = c.group.clone();
     let t = now();
-    let c = st.calls.get_mut(id).expect("checked by the caller");
-    c.tokens.push((a.user.clone(), token.clone()));
+    c.tokens.push(Pass {
+        user: a.user.clone(),
+        token: token.to_owned(),
+    });
     if let Some(x) = c.added.iter_mut().find(|x| x.user == a.user) {
-        x.state = "joined".into();
+        x.state = AddedState::Joined;
     }
     let others: Vec<String> = c.joined().into_iter().filter(|u| *u != a.user).collect();
     st.update_history(&a.user, id, |e| {
-        e.status = "active".into();
+        e.status = Status::Active;
         e.answered = Some(t);
         e.with = others.iter().filter(|u| **u != e.peer).cloned().collect();
     });
@@ -2084,16 +2147,21 @@ fn accept_added(mut st: MutexGuard<'_, State>, id: &str, a: &Auth, token: String
     ok(json!({"id": id, "group": group, "token": token}))
 }
 
-fn accept(mut st: MutexGuard<'_, State>, id: &str, a: &Auth, token: String) -> ApiResult {
-    let group = st.calls[id].group.clone();
+fn accept(mut st: MutexGuard<'_, State>, id: &str, a: &Auth, token: &str) -> ApiResult {
+    let Some(c) = st.calls.get_mut(id) else {
+        return Err(no_such_call());
+    };
+    let group = c.group.clone();
     let t = now();
-    let c = st.calls.get_mut(id).expect("checked by the caller");
     c.answered = Some(t);
-    c.tokens.push((a.user.clone(), token.clone()));
+    c.tokens.push(Pass {
+        user: a.user.clone(),
+        token: token.to_owned(),
+    });
     let (caller, callee) = (c.caller.clone(), c.callee.clone());
     for u in [&caller, &callee] {
         st.update_history(u, id, |e| {
-            e.status = "active".into();
+            e.status = Status::Active;
             e.answered = Some(t);
         });
     }
@@ -2159,33 +2227,47 @@ const MAX_EVENT_SOCKETS: usize = 16;
 
 /// Registers an event socket: replays the calls ringing for the user and who is in the calls
 /// they're in, and tells the user's contacts that they are online if this is their first socket.
-fn connect(a: &Auth, tx: tokio::sync::mpsc::UnboundedSender<Option<String>>) -> u64 {
+fn connect(a: &Auth, tx: tokio::sync::mpsc::UnboundedSender<ToSocket>) -> u64 {
+    /// A call ringing for the user: who it's from, and who else is in it.
+    struct Ringing {
+        id: String,
+        from: String,
+        video: bool,
+        with: Vec<String>,
+    }
     let id = NEXT_CONN.fetch_add(1, Ordering::Relaxed);
     let mut st = lock();
-    let ringing: Vec<(String, String, bool, Vec<String>)> = st
+    let ringing: Vec<Ringing> = st
         .calls
         .iter()
         .filter_map(|(cid, c)| {
             if c.callee == a.user && c.answered.is_none() {
-                return Some((cid.clone(), c.caller.clone(), c.video, vec![]));
+                return Some(Ringing {
+                    id: cid.clone(),
+                    from: c.caller.clone(),
+                    video: c.video,
+                    with: vec![],
+                });
             }
             let x = c.ringing_added().find(|x| x.user == a.user)?;
-            Some((
-                cid.clone(),
-                x.by.clone(),
-                c.video,
-                c.joined().into_iter().filter(|u| *u != x.by).collect(),
-            ))
+            Some(Ringing {
+                id: cid.clone(),
+                from: x.by.clone(),
+                video: c.video,
+                with: c.joined().into_iter().filter(|u| *u != x.by).collect(),
+            })
         })
         .collect();
-    for (cid, caller, video, with) in ringing {
-        let (name, avatar) = st.profile(&caller);
+    for r in ringing {
+        let Profile { name, avatar } = st.profile(&r.from);
         let mut call =
-            json!({"id": cid, "from": caller, "name": name, "avatar": avatar, "video": video});
-        if !with.is_empty() {
-            call["with"] = people(&mut st, &with);
+            json!({"id": r.id, "from": r.from, "name": name, "avatar": avatar, "video": r.video});
+        if !r.with.is_empty() {
+            call["with"] = people(&mut st, &r.with);
         }
-        let _ = tx.send(Some(json!({"type": "incoming", "call": call}).to_string()));
+        let _ = tx.send(ToSocket::Event(
+            json!({"type": "incoming", "call": call}).to_string(),
+        ));
     }
     // Someone may have been added while this device was offline: it would take them for a stranger.
     let active: Vec<String> = st
@@ -2196,7 +2278,7 @@ fn connect(a: &Auth, tx: tokio::sync::mpsc::UnboundedSender<Option<String>>) -> 
         .collect();
     for cid in active {
         if let Some((_, ev)) = members_event(&mut st, &cid) {
-            let _ = tx.send(Some(ev.to_string()));
+            let _ = tx.send(ToSocket::Event(ev.to_string()));
         }
     }
     let first = !st.conns.contains_key(&a.user);
@@ -2209,12 +2291,24 @@ fn connect(a: &Auth, tx: tokio::sync::mpsc::UnboundedSender<Option<String>>) -> 
     // The oldest make way: a page that is still open connects again.
     let extra = list.len().saturating_sub(MAX_EVENT_SOCKETS);
     for old in list.drain(..extra) {
-        let _ = old.tx.send(None);
+        let _ = old.tx.send(ToSocket::Close);
     }
     if first {
         presence(&mut st, &a.user, true);
     }
     id
+}
+
+/// An event socket registered by [`connect`], till it is dropped: however its task ends.
+struct Connected {
+    user: String,
+    id: u64,
+}
+
+impl Drop for Connected {
+    fn drop(&mut self) {
+        disconnect(&self.user, self.id);
+    }
 }
 
 fn disconnect(user: &str, id: u64) {
@@ -2257,18 +2351,21 @@ const SEND_WITHIN: Duration = Duration::from_secs(20);
 
 async fn event_socket(mut ws: WebSocket, a: Auth) {
     let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
-    let id = connect(&a, tx);
+    let _connected = Connected {
+        id: connect(&a, tx),
+        user: a.user,
+    };
     let mut ping = tokio::time::interval(Duration::from_secs(25));
     let mut seen = Instant::now();
     loop {
         tokio::select! {
             m = rx.recv() => match m {
                 // One that doesn't read is dropped: its events would pile up here without end.
-                Some(Some(text)) => match tokio::time::timeout(SEND_WITHIN, ws.send(Message::Text(text.into()))).await {
+                Some(ToSocket::Event(text)) => match tokio::time::timeout(SEND_WITHIN, ws.send(Message::Text(text.into()))).await {
                     Ok(Ok(())) => {}
                     _ => break,
                 },
-                _ => break,
+                Some(ToSocket::Close) | None => break,
             },
             m = ws.recv() => match m {
                 Some(Ok(Message::Close(_)) | Err(_)) | None => break,
@@ -2282,5 +2379,4 @@ async fn event_socket(mut ws: WebSocket, a: Auth) {
             }
         }
     }
-    disconnect(&a.user, id);
 }
