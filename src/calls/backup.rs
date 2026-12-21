@@ -9,6 +9,7 @@ use std::os::unix::fs::{DirBuilderExt, PermissionsExt};
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::sync::atomic::{AtomicBool, Ordering};
+use std::thread;
 use std::time::Duration;
 
 use serde::Deserialize;
@@ -41,8 +42,8 @@ pub fn start(groups_dir: &Path) {
         return;
     }
     let groups = groups_dir.to_owned();
-    std::thread::spawn(move || {
-        std::thread::sleep(Duration::from_secs(600));
+    thread::spawn(move || {
+        thread::sleep(Duration::from_secs(600));
         loop {
             let (data, s) = (super::data_dir(), super::settings().backups);
             if s.keep > 0 {
@@ -58,7 +59,7 @@ pub fn start(groups_dir: &Path) {
                     Err(e) => log::warn!("Backups: {}: {e}", data.join(&s.dir).display()),
                 }
             }
-            std::thread::sleep(Duration::from_secs(3600));
+            thread::sleep(Duration::from_secs(3600));
         }
     });
 }
@@ -145,10 +146,11 @@ fn split(path: &Path) -> io::Result<(&Path, &Path)> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    use std::{env, process};
 
     #[test]
     fn backs_up_data_and_groups_keeping_the_newest() {
-        let root = std::env::temp_dir().join(format!("twogether-backup-{}", std::process::id()));
+        let root = env::temp_dir().join(format!("twogether-backup-{}", process::id()));
         let _ = fs::remove_dir_all(&root);
         let (data, groups) = (root.join("data"), root.join("groups"));
         for d in [data.join("var/calls"), data.join("app"), groups.clone()] {

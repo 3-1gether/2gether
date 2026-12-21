@@ -6,15 +6,22 @@
 use std::path::PathBuf;
 use std::sync::{Arc, OnceLock, mpsc};
 use std::time::{Duration, Instant, SystemTime};
+use std::{env, fs, thread};
 
 use base64::Engine;
 use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
 use bytes::Bytes;
+use h2::client::{self, SendRequest};
 use parking_lot::Mutex;
 use ring::rand::SystemRandom;
 use ring::signature::{ECDSA_P256_SHA256_FIXED_SIGNING, EcdsaKeyPair};
+use rustls::crypto::ring as rustls_ring; // `ring` is the ring crate
 use serde::Deserialize;
 use serde_json::{Value, json};
+use tokio::io;
+use tokio::net::TcpStream;
+use tokio::runtime;
+use tokio::time;
 
 use super::push::Target;
 use super::store::Platform;
@@ -111,15 +118,14 @@ static KEY: Mutex<Option<Key>> = Mutex::new(None);
 fn with_key<T>(f: impl FnOnce(&mut Key) -> T) -> Result<T, String> {
     let s = super::settings().apns.ok_or("APNs is not configured")?;
     let file = super::data_dir().join(&s.key);
-    let mtime = std::fs::metadata(&file)
+    let mtime = fs::metadata(&file)
         .and_then(|m| m.modified())
         .map_err(|e| format!("{}: {e}", file.display()))?;
     let mut key = KEY.lock();
     let key = match &mut *key {
         Some(k) if k.file == file && k.mtime == mtime && k.settings == s => k,
         stale => {
-            let pem =
-                std::fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
+            let pem = fs::read_to_string(&file).map_err(|e| format!("{}: {e}", file.display()))?;
             stale.insert(Key::new(s, file, mtime, &pem)?)
         }
     };
@@ -172,8 +178,8 @@ fn worker() -> &'static mpsc::Sender<Job> {
     static TX: OnceLock<mpsc::Sender<Job>> = OnceLock::new();
     TX.get_or_init(|| {
         let (tx, rx) = mpsc::channel::<Job>();
-        std::thread::spawn(move || {
-            let rt = tokio::runtime::Builder::new_current_thread()
+        thread::spawn(move || {
+            let rt = runtime::Builder::new_current_thread()
                 .enable_all()
                 .build()
                 .expect("a runtime for APNs");
@@ -186,7 +192,7 @@ fn worker() -> &'static mpsc::Sender<Job> {
                             continue;
                         }
                     };
-                let over = std::env::var("TWOGETHER_APNS_URL").ok();
+                let over = env::var("TWOGETHER_APNS_URL").ok();
                 let replies = rt.block_on(deliver(job, &jwt, &topic, over.as_deref()));
                 for Device { user, token } in replies.dead {
                     super::drop_push_token(&user, &token);
@@ -217,7 +223,7 @@ struct Device {
 
 /// Sends `job`.
 async fn deliver(job: Job, jwt: &str, topic: &str, over: Option<&str>) -> Replies {
-    let mut conns: Vec<(String, h2::client::SendRequest<Bytes>)> = Vec::new();
+    let mut conns: Vec<(String, SendRequest<Bytes>)> = Vec::new();
     let mut replies = Replies::default();
     for Target {
         user,
@@ -234,7 +240,7 @@ async fn deliver(job: Job, jwt: &str, topic: &str, over: Option<&str>) -> Replie
         let base = endpoint(platform, over);
         let conn = match conns.iter().find(|(b, _)| *b == base) {
             Some((_, c)) => c.clone(),
-            None => match tokio::time::timeout(TIMEOUT, connect(&base)).await {
+            None => match time::timeout(TIMEOUT, connect(&base)).await {
                 Ok(Ok(c)) => {
                     conns.push((base.clone(), c.clone()));
                     c
@@ -259,7 +265,7 @@ async fn deliver(job: Job, jwt: &str, topic: &str, over: Option<&str>) -> Replie
             .header("apns-expiration", expiration.to_string())
             .body(());
         let Ok(req) = req else { continue };
-        match tokio::time::timeout(TIMEOUT, request(conn, req, data.to_string())).await {
+        match time::timeout(TIMEOUT, request(conn, req, data.to_string())).await {
             Ok(Ok((200, _))) => {}
             Ok(Ok((status, body))) => {
                 let reason = serde_json::from_str::<Value>(&body)
@@ -285,7 +291,7 @@ async fn deliver(job: Job, jwt: &str, topic: &str, over: Option<&str>) -> Replie
 }
 
 async fn request(
-    conn: h2::client::SendRequest<Bytes>,
+    conn: SendRequest<Bytes>,
     req: http::Request<()>,
     body: String,
 ) -> Result<(u16, String), h2::Error> {
@@ -306,11 +312,11 @@ async fn request(
 }
 
 // shortcut: a new connection per batch of pushes (a few a day); keep one open if calls get frequent, as Apple asks.
-async fn connect(base: &str) -> Result<h2::client::SendRequest<Bytes>, String> {
+async fn connect(base: &str) -> Result<SendRequest<Bytes>, String> {
     let url = url::Url::parse(base).map_err(|e| e.to_string())?;
     let host = url.host_str().ok_or("no host")?.to_owned();
     let port = url.port_or_known_default().ok_or("no port")?;
-    let tcp = tokio::net::TcpStream::connect((host.as_str(), port))
+    let tcp = TcpStream::connect((host.as_str(), port))
         .await
         .map_err(|e| e.to_string())?;
     if url.scheme() == "http" {
@@ -325,7 +331,7 @@ async fn connect(base: &str) -> Result<h2::client::SendRequest<Bytes>, String> {
             deprecated,
             reason = "as in main: the non-deprecated provider needs aws-lc"
         )]
-        let provider = Arc::new(rustls::crypto::ring::default_provider());
+        let provider = Arc::new(rustls_ring::default_provider());
         let mut c = rustls::ClientConfig::builder_with_provider(provider)
             .with_safe_default_protocol_versions()
             .expect("ring supports the default TLS versions")
@@ -338,11 +344,11 @@ async fn connect(base: &str) -> Result<h2::client::SendRequest<Bytes>, String> {
     handshake(tls.connect(name, tcp).await.map_err(|e| e.to_string())?).await
 }
 
-async fn handshake<S>(io: S) -> Result<h2::client::SendRequest<Bytes>, String>
+async fn handshake<S>(io: S) -> Result<SendRequest<Bytes>, String>
 where
-    S: tokio::io::AsyncRead + tokio::io::AsyncWrite + Unpin + Send + 'static,
+    S: io::AsyncRead + io::AsyncWrite + Unpin + Send + 'static,
 {
-    let (send, conn) = h2::client::handshake(io).await.map_err(|e| e.to_string())?;
+    let (send, conn) = client::handshake(io).await.map_err(|e| e.to_string())?;
     tokio::spawn(async move {
         let _ = conn.await;
     });
@@ -352,7 +358,9 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
+    use h2::server;
     use ring::signature::{ECDSA_P256_SHA256_FIXED, KeyPair, UnparsedPublicKey};
+    use tokio::net::TcpListener;
 
     fn settings() -> Settings {
         Settings {
@@ -398,20 +406,20 @@ mod tests {
 
     #[test]
     fn voip_pushes_and_dead_tokens() {
-        let rt = tokio::runtime::Builder::new_current_thread()
+        let rt = runtime::Builder::new_current_thread()
             .enable_all()
             .build()
             .unwrap();
         rt.block_on(async {
             // Apple's server, over HTTP/2 without TLS (a connection per batch): every token but
             // "gone" is accepted.
-            let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+            let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
             let base = format!("http://{}", listener.local_addr().unwrap());
             let apple = tokio::spawn(async move {
                 let mut seen = Vec::new();
                 for _ in 0..2 {
                     let (socket, _) = listener.accept().await.unwrap();
-                    let mut conn = h2::server::handshake(socket).await.unwrap();
+                    let mut conn = server::handshake(socket).await.unwrap();
                     while let Some(r) = conn.accept().await {
                         let (req, mut respond) = r.unwrap();
                         let (head, mut body) = req.into_parts();

@@ -12,11 +12,16 @@ mod tests;
 
 pub use admin::first_run;
 
+use std::collections::{BTreeMap, HashMap};
+use std::fs::{self, File};
 use std::net::IpAddr;
+use std::num::NonZero;
 use std::path::{Path, PathBuf};
 use std::sync::LazyLock;
 use std::sync::atomic::{AtomicU64, Ordering};
-use std::time::{Duration, Instant};
+use std::sync::mpsc as std_mpsc;
+use std::time::{Duration, Instant, SystemTime};
+use std::{fmt, io, thread};
 
 use axum::Router;
 use axum::body::Bytes;
@@ -26,17 +31,22 @@ use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
 use base64::Engine;
+use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use galene_config::token::Stateful;
-use galene_config::{Error as ConfError, Password, UserDescription};
+use galene_config::{Error as ConfError, Password, Tagged, UserDescription, UserRef};
 use parking_lot::{Mutex, MutexGuard, RwLock};
 use serde::Deserialize;
 use serde::de::DeserializeOwned;
 use serde_json::{Value, json};
 use sha2::{Digest, Sha256};
 use time::OffsetDateTime;
+use tokio::sync::Semaphore;
+use tokio::sync::mpsc::{self, UnboundedSender};
+use tokio::task;
+use tokio::time as tokio_time; // `time` is the time crate
 
-use galene::config;
-use galene::web::Sender;
+use galene::web::{self, Origins, Sender};
+use galene::{config, group};
 use store::{
     Added, AddedState, Call, Conn, Credit, Direction, Entry, Lang, Pass, Platform, Profile,
     PushToken, Ringer, Session, State, Status, ToSocket,
@@ -98,10 +108,10 @@ pub fn is_call_group(name: &str) -> bool {
 pub fn settings() -> Settings {
     // Asked for on every request: the file is read again only when it changed.
     // shortcut: a change in the same clock tick that keeps the length isn't seen until the next one; hash the file if settings are ever written by a program.
-    type Stamp = Option<(std::time::SystemTime, u64)>;
+    type Stamp = Option<(SystemTime, u64)>;
     static LAST: Mutex<Option<(PathBuf, Stamp, Settings)>> = Mutex::new(None);
     let path = data_dir().join("calls.json");
-    let stamp = std::fs::metadata(&path)
+    let stamp = fs::metadata(&path)
         .ok()
         .and_then(|m| Some((m.modified().ok()?, m.len())));
     let mut last = LAST.lock();
@@ -111,13 +121,13 @@ pub fn settings() -> Settings {
     {
         return v.clone();
     }
-    let v = match std::fs::read(&path) {
+    let v = match fs::read(&path) {
         Ok(data) => serde_json::from_slice(&data).unwrap_or_else(|e| {
             log::info!("{}: {e}", path.display());
             Settings::default()
         }),
         Err(e) => {
-            if e.kind() != std::io::ErrorKind::NotFound {
+            if e.kind() != io::ErrorKind::NotFound {
                 log::info!("{}: {e}", path.display());
             }
             Settings::default()
@@ -131,8 +141,8 @@ pub fn settings() -> Settings {
 /// the rooms group whose subgroups are the calls.  Called by main after config::init (and again by
 /// tests, which starts from a clean state).
 pub fn init(data_dir: &Path, groups_dir: &Path) {
-    *DATA_DIR.write() = data_dir.to_owned();
-    *GROUPS_DIR.write() = groups_dir.to_owned();
+    data_dir.clone_into(&mut DATA_DIR.write());
+    groups_dir.clone_into(&mut GROUPS_DIR.write());
     store::write_changes(); // a test's restart: what the state before changed, on disk first
     *lock() = State::new(data_dir);
     store::start_writer();
@@ -141,12 +151,12 @@ pub fn init(data_dir: &Path, groups_dir: &Path) {
     backup::start(groups_dir);
     let group = settings().group;
     let rooms = rooms_group();
-    if !galene::group::valid_group_name(&group) {
+    if !group::valid_group_name(&group) {
         return log::info!("Calls: bad group name {group:?}");
     }
     // Calls don't outlive the server, so neither do their tokens, which would let someone in for
     // up to 12 hours. Also those of calls in the accounts group's subgroups, before the rooms.
-    if let Ok((all, _)) = config::tokens().all() {
+    if let Ok(Tagged { value: all, .. }) = config::tokens().all() {
         let old = format!("{group}/");
         for t in all
             .iter()
@@ -155,16 +165,17 @@ pub fn init(data_dir: &Path, groups_dir: &Path) {
             revoke_token(&t.token);
         }
     }
-    match config::store().get_description(&group) {
+    match config::store().description(&group) {
         // Calls used to be its subgroups, which took its users: no subgroups any more.
         Ok(d) if d.auto_subgroups => {
-            let off =
-                config::store()
-                    .get_sanitised_description(&group)
-                    .and_then(|(mut d, etag)| {
-                        d.auto_subgroups = false;
-                        config::store().update_description(&group, &etag, &d)
-                    });
+            let off = config::store().sanitised_description(&group).and_then(
+                |Tagged {
+                     value: mut d, etag, ..
+                 }| {
+                    d.auto_subgroups = false;
+                    config::store().update_description(&group, &etag, &d)
+                },
+            );
             match off {
                 Ok(()) => log::info!("Calls: group {group}: subgroups off (calls are in {rooms})"),
                 Err(e) => log::info!("Calls: group {group} must not have \"auto-subgroups\": {e}"),
@@ -176,7 +187,7 @@ pub fn init(data_dir: &Path, groups_dir: &Path) {
     // Before Galène reads it: see limit_clients.
     let file = groups_dir.join(format!("{rooms}.json"));
     limit_clients(&file);
-    match config::store().get_description(&rooms) {
+    match config::store().description(&rooms) {
         Ok(d)
             if !d.auto_subgroups
                 || d.users.as_ref().is_some_and(|u| !u.is_empty())
@@ -214,7 +225,7 @@ fn clients_per_person_known() -> bool {
 /// it without), or takes it out for a galene that doesn't read it (one rolled back, say). As JSON,
 /// so whatever else the file says stays.
 fn limit_clients(file: &Path) {
-    let desc = std::fs::read(file)
+    let desc = fs::read(file)
         .ok()
         .and_then(|d| serde_json::from_slice(&d).ok());
     let Some(Value::Object(mut desc)) = desc else {
@@ -241,8 +252,8 @@ fn limit_clients(file: &Path) {
 /// Waits until every change is on disk, for at most `within` (a disk that hangs): main calls it
 /// once the server has stopped, so a restart loses nothing.
 pub fn flush(within: Duration) -> bool {
-    let (tx, rx) = std::sync::mpsc::channel();
-    std::thread::spawn(move || {
+    let (tx, rx) = std_mpsc::channel();
+    thread::spawn(move || {
         store::write_changes();
         let _ = tx.send(());
     });
@@ -253,8 +264,8 @@ fn create_group(groups_dir: &Path, group: &str, json: &str) {
     let file = groups_dir.join(format!("{group}.json"));
     let r = file
         .parent()
-        .map_or(Ok(()), std::fs::create_dir_all)
-        .and_then(|()| std::fs::write(&file, json));
+        .map_or(Ok(()), fs::create_dir_all)
+        .and_then(|()| fs::write(&file, json));
     match r {
         Ok(()) => log::info!("Calls: created {}", file.display()),
         Err(e) => log::info!("Calls: create {}: {e}", file.display()),
@@ -264,7 +275,7 @@ fn create_group(groups_dir: &Path, group: &str, json: &str) {
 /// A user entry of the calls group.
 fn account(group: &str, user: &str) -> Option<UserDescription> {
     config::store()
-        .get_description(group)
+        .description(group)
         .ok()?
         .users
         .as_ref()?
@@ -283,7 +294,7 @@ async fn change_accounts<T: Send + 'static>(
     let file = groups.join(format!("{}.json", settings().group));
     blocking(move || {
         let _one = ONE.lock();
-        let mtime = |f: &Path| std::fs::metadata(f).and_then(|m| m.modified());
+        let mtime = |f: &Path| fs::metadata(f).and_then(|m| m.modified());
         let before = mtime(&file);
         let r = change(&galene_config::GroupStore::new(groups, data));
         // Galène's store sees a change by the file's size and time: a new password keeps the size,
@@ -292,7 +303,7 @@ async fn change_accounts<T: Send + 'static>(
             && after <= before
         {
             let later = before + Duration::from_millis(1);
-            let _ = std::fs::File::open(&file).and_then(|f| f.set_modified(later));
+            let _ = File::open(&file).and_then(|f| f.set_modified(later));
         }
         r
     })
@@ -309,7 +320,7 @@ fn hex(b: &[u8]) -> String {
 
 fn random(n: usize) -> String {
     let bytes: Vec<u8> = (0..n).map(|_| rand::random::<u8>()).collect();
-    base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(bytes)
+    URL_SAFE_NO_PAD.encode(bytes)
 }
 
 /// 1–64 characters, no slash or backslash, not starting with a dot, no control
@@ -365,7 +376,7 @@ fn name_taken(st: &mut State, user: &str, name: &str) -> bool {
     let key = name_key(name);
     // shortcut: reads every account's name, fine for a family-sized server; index the keys if that grows.
     let users = config::store()
-        .get_description(&settings().group)
+        .description(&settings().group)
         .ok()
         .and_then(|d| d.users.clone())
         .unwrap_or_default();
@@ -389,7 +400,7 @@ fn err(code: StatusCode, m: impl Into<String>) -> ApiError {
     ApiError(code, m.into())
 }
 
-fn internal(e: impl std::fmt::Display) -> ApiError {
+fn internal(e: impl fmt::Display) -> ApiError {
     log::info!("Calls: {e}");
     err(StatusCode::INTERNAL_SERVER_ERROR, "internal server error")
 }
@@ -422,7 +433,7 @@ fn parse<T: DeserializeOwned>(body: &Bytes) -> Result<T, ApiError> {
 async fn blocking<T: Send + 'static>(
     f: impl FnOnce() -> T + Send + 'static,
 ) -> Result<T, ApiError> {
-    tokio::task::spawn_blocking(f).await.map_err(internal)
+    task::spawn_blocking(f).await.map_err(internal)
 }
 
 /// Runs `f` to its end in a task of its own, even if the request is dropped (its client gave up):
@@ -463,7 +474,7 @@ fn session_auth(token: &str) -> Result<Auth, ApiError> {
 }
 
 fn auth(headers: &HeaderMap) -> Result<Auth, ApiError> {
-    session_auth(&galene::web::bearer(headers))
+    session_auth(&web::bearer(headers))
 }
 
 /// The most sessions an account keeps (its phones and browsers): each login makes one.
@@ -596,8 +607,8 @@ async fn register(body: Bytes) -> ApiResult {
     let (g, u, p) = (group.clone(), c.username.clone(), pw.clone());
     // As the admin API does: create the user, then set its password.
     change_accounts(move |store| {
-        store.update_user(&g, &u, false, "", &UserDescription::default())?;
-        store.set_user_password(&g, &u, false, p)
+        store.set_user(&g, UserRef::Named(&u), "", &UserDescription::default())?;
+        store.set_password(&g, UserRef::Named(&u), p)
     })
     .await?
     .map_err(|e| match e {
@@ -620,9 +631,9 @@ const FAILED_CHECK: Duration = Duration::from_millis(300);
 /// Password checks running at once: half the cores. Those beyond wait their turn, so that a flood
 /// of them leaves cores to calls, and to answers: an account's failures, which bcrypt runs for,
 /// come no later than a made-up name's.
-static CHECKS: LazyLock<tokio::sync::Semaphore> = LazyLock::new(|| {
-    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
-    tokio::sync::Semaphore::new((cores / 2).max(1))
+static CHECKS: LazyLock<Semaphore> = LazyLock::new(|| {
+    let cores = thread::available_parallelism().map_or(1, NonZero::get);
+    Semaphore::new((cores / 2).max(1))
 });
 
 /// Checks of one username at once (waiting for their turn or running): a right password isn't
@@ -632,8 +643,7 @@ const CHECKS_PER_NAME: usize = 2;
 /// A check of a username in flight (see CHECKS_PER_NAME), till it is dropped.
 struct InFlight(String);
 
-static IN_FLIGHT: Mutex<std::collections::BTreeMap<String, usize>> =
-    Mutex::new(std::collections::BTreeMap::new());
+static IN_FLIGHT: Mutex<BTreeMap<String, usize>> = Mutex::new(BTreeMap::new());
 
 impl InFlight {
     fn take(name: &str) -> Option<InFlight> {
@@ -664,7 +674,7 @@ impl Drop for InFlight {
 /// waited for: a right password on a busy server gets in late rather than not at all. In a task
 /// of its own, which keeps the turn until the check ends, even if the request is dropped.
 async fn in_turn<T: Send + 'static>(
-    arrived: tokio::time::Instant,
+    arrived: tokio_time::Instant,
     name: &str,
     check: impl Future<Output = Option<T>> + Send + 'static,
 ) -> Option<T> {
@@ -672,7 +682,7 @@ async fn in_turn<T: Send + 'static>(
     let start_by = arrived + FAILED_CHECK / 2;
     let task = tokio::spawn(async move {
         let _mine = mine;
-        let _turn = tokio::time::timeout_at(start_by, CHECKS.acquire())
+        let _turn = tokio_time::timeout_at(start_by, CHECKS.acquire())
             .await
             .ok()?;
         check.await
@@ -694,7 +704,7 @@ async fn verify(
     who: Option<IpAddr>,
 ) -> Result<Password, ApiError> {
     use galene_config::throttle;
-    let arrived = tokio::time::Instant::now();
+    let arrived = tokio_time::Instant::now();
     let entry = if valid_username(user) && throttle::wait(group, user, who).is_none() {
         account(group, user)
     } else {
@@ -714,7 +724,7 @@ async fn verify(
         None => None,
     };
     if good.is_none() {
-        tokio::time::sleep_until(arrived + FAILED_CHECK).await;
+        tokio_time::sleep_until(arrived + FAILED_CHECK).await;
     }
     good.ok_or_else(|| err(StatusCode::UNAUTHORIZED, "wrong username or password"))
 }
@@ -836,7 +846,7 @@ async fn claim(body: Bytes) -> ApiResult {
         )
     };
     if !valid(&lock()) {
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        tokio_time::sleep(Duration::from_millis(200)).await;
         return Err(gone());
     }
     let pw = hash_password(c.password).await?;
@@ -854,7 +864,7 @@ async fn claim(body: Bytes) -> ApiResult {
     let (g, u, p) = (group.clone(), c.username.clone(), pw.clone());
     whole(async move {
         blocking(store::written).await?;
-        change_accounts(move |store| store.set_user_password(&g, &u, false, p))
+        change_accounts(move |store| store.set_password(&g, UserRef::Named(&u), p))
             .await?
             .map_err(internal)?;
         log::info!("Calls: an account chose its password with an invite");
@@ -894,7 +904,7 @@ async fn sign_in(body: Bytes) -> ApiResult {
         pw
     };
     let Some(pw) = pw else {
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        tokio_time::sleep(Duration::from_millis(200)).await;
         return Err(err(
             StatusCode::GONE,
             "this sign-in link has expired or was already used",
@@ -1022,7 +1032,7 @@ async fn get_avatar(headers: HeaderMap, UrlPath(name): UrlPath<String>) -> ApiRe
         return Err(none());
     }
     let file = lock().avatar_file(&name);
-    let data = blocking(move || std::fs::read(file))
+    let data = blocking(move || fs::read(file))
         .await?
         .map_err(|_| none())?;
     let headers = [
@@ -1072,7 +1082,7 @@ async fn change_password(Sender(who): Sender, headers: HeaderMap, body: Bytes) -
     }
     let pw = hash_password(p.new).await?;
     let (g, u, pp) = (group, a.user.clone(), pw.clone());
-    change_accounts(move |store| store.set_user_password(&g, &u, false, pp))
+    change_accounts(move |store| store.set_password(&g, UserRef::Named(&u), pp))
         .await?
         .map_err(internal)?;
     let mut st = lock();
@@ -1310,7 +1320,7 @@ fn make_token(group: &str, user: &str) -> Result<String, ApiError> {
 fn revoke_token(token: &str) {
     // The store's ETag changes with every write; retry if another write slipped in.
     for _ in 0..5 {
-        let Ok((_, etag)) = config::tokens().get(token) else {
+        let Ok(Tagged { etag, .. }) = config::tokens().token(token) else {
             return;
         };
         match config::tokens().delete(token, &etag) {
@@ -1332,21 +1342,21 @@ async fn new_token(group: String, user: String) -> Result<String, ApiError> {
 
 /// Revokes a pass made for nothing (nobody got it), in the background.
 fn revoke_later(token: String) {
-    tokio::task::spawn_blocking(move || revoke_token(&token));
+    task::spawn_blocking(move || revoke_token(&token));
 }
 
 /// Revokes `tokens`, then kicks out of `group` its clients (only `user`'s, with one), in the
 /// background. The tokens go first: with one, a client could join again unseen. Without `user` the
 /// call is over, and its chat goes too: Galène keeps an empty group's for hours.
 fn revoke_and_kick(tokens: Vec<String>, group: String, user: Option<String>, why: &'static str) {
-    tokio::task::spawn_blocking(move || {
+    task::spawn_blocking(move || {
         for t in &tokens {
             revoke_token(t);
         }
-        let g = galene::group::get(&group);
+        let g = group::get(&group);
         for client in g
             .iter()
-            .flat_map(|g| g.get_clients(None))
+            .flat_map(|g| g.clients(None))
             .filter(|c| user.as_ref().is_none_or(|u| c.username() == *u))
         {
             client.kick("", None, why);
@@ -1358,7 +1368,7 @@ fn revoke_and_kick(tokens: Vec<String>, group: String, user: Option<String>, why
 }
 
 fn server_url(headers: &HeaderMap) -> String {
-    galene::web::request_base_url(headers)
+    web::request_base_url(headers)
         .map(|b| b.to_string().trim_end_matches('/').to_owned())
         .unwrap_or_default()
 }
@@ -1383,10 +1393,10 @@ fn url_encode(s: &str) -> String {
 pub async fn invite(
     headers: HeaderMap,
     UrlPath(user): UrlPath<String>,
-    Query(q): Query<std::collections::HashMap<String, String>>,
+    Query(q): Query<HashMap<String, String>>,
 ) -> Response {
     if !valid_username(&user) {
-        return galene::web::not_found();
+        return web::not_found();
     }
     let base = server_url(&headers);
     // An invite code (accounts without a password, `claim`) or a sign-in code (`sign-in`) rides along.
@@ -1583,7 +1593,7 @@ fn incoming_push_data_has_no_reserved_keys() {
 }
 
 async fn ring_timer(id: String, ring: Duration) {
-    tokio::time::sleep(ring).await;
+    tokio_time::sleep(ring).await;
     let st = lock();
     if st.calls.get(&id).is_some_and(|c| c.answered.is_none()) {
         finish(st, &id, Status::Missed, None);
@@ -1650,14 +1660,14 @@ fn finish(mut st: MutexGuard<'_, State>, id: &str, status: Status, by: Option<&s
 async fn watch(id: String, group: String, grace: Duration) {
     let mut empty_since: Option<Instant> = None;
     for tick in 1u64.. {
-        tokio::time::sleep(Duration::from_millis(500)).await;
+        tokio_time::sleep(Duration::from_millis(500)).await;
         if !lock().calls.contains_key(&id) {
             return;
         }
         if tick % 10 == 0 {
             admin::sample(&id, &group).await;
         }
-        if galene::group::get(&group).is_some_and(|g| g.client_count() > 0) {
+        if group::get(&group).is_some_and(|g| g.client_count() > 0) {
             empty_since = None;
         } else if empty_since.get_or_insert_with(Instant::now).elapsed() >= grace {
             finish(lock(), &id, Status::Completed, None);
@@ -2056,7 +2066,7 @@ fn add(mut st: MutexGuard<'_, State>, id: &str, a: &Auth, body: &Bytes) -> ApiRe
 }
 
 async fn ring_added(id: String, user: String, ring: Duration) {
-    tokio::time::sleep(ring).await;
+    tokio_time::sleep(ring).await;
     let st = lock();
     if st
         .calls
@@ -2086,7 +2096,7 @@ fn not_joining(
         } else {
             AddedState::Declined
         };
-        adder = a.by.clone();
+        adder.clone_from(&a.by);
     }
     let video = c.video;
     let alone = c.joined().len() < 2 && c.ringing_added().next().is_none();
@@ -2182,7 +2192,7 @@ fn accept(mut st: MutexGuard<'_, State>, id: &str, a: &Auth, token: &str) -> Api
 // ---------- events ----------
 
 async fn events(req: Request) -> Response {
-    if galene::web::origin_allowed(req.headers(), false).is_none() {
+    if web::origin_allowed(req.headers(), Origins::Clients).is_none() {
         return err(StatusCode::FORBIDDEN, "origin not allowed").into_response();
     }
     // The session comes as the socket's first message, never in the URL, which servers and
@@ -2206,7 +2216,7 @@ async fn events(req: Request) -> Response {
 
 /// `{"session": "<session>"}`, the first message of an event socket, within 10 s.
 async fn first_message_auth(ws: &mut WebSocket) -> Option<Auth> {
-    let m = tokio::time::timeout(Duration::from_secs(10), ws.recv())
+    let m = tokio_time::timeout(Duration::from_secs(10), ws.recv())
         .await
         .ok()??
         .ok()?;
@@ -2227,7 +2237,7 @@ const MAX_EVENT_SOCKETS: usize = 16;
 
 /// Registers an event socket: replays the calls ringing for the user and who is in the calls
 /// they're in, and tells the user's contacts that they are online if this is their first socket.
-fn connect(a: &Auth, tx: tokio::sync::mpsc::UnboundedSender<ToSocket>) -> u64 {
+fn connect(a: &Auth, tx: UnboundedSender<ToSocket>) -> u64 {
     /// A call ringing for the user: who it's from, and who else is in it.
     struct Ringing {
         id: String,
@@ -2350,18 +2360,18 @@ fn tell_contacts_of(st: &mut State, user: &str, ev: &Value) {
 const SEND_WITHIN: Duration = Duration::from_secs(20);
 
 async fn event_socket(mut ws: WebSocket, a: Auth) {
-    let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel();
+    let (tx, mut rx) = mpsc::unbounded_channel();
     let _connected = Connected {
         id: connect(&a, tx),
         user: a.user,
     };
-    let mut ping = tokio::time::interval(Duration::from_secs(25));
+    let mut ping = tokio_time::interval(Duration::from_secs(25));
     let mut seen = Instant::now();
     loop {
         tokio::select! {
             m = rx.recv() => match m {
                 // One that doesn't read is dropped: its events would pile up here without end.
-                Some(ToSocket::Event(text)) => match tokio::time::timeout(SEND_WITHIN, ws.send(Message::Text(text.into()))).await {
+                Some(ToSocket::Event(text)) => match tokio_time::timeout(SEND_WITHIN, ws.send(Message::Text(text.into()))).await {
                     Ok(Ok(())) => {}
                     _ => break,
                 },

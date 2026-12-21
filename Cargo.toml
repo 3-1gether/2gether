@@ -9,8 +9,8 @@ axum = { version = "0.8", features = ["ws"] }
 base64 = "0.23"
 bytes = "1"
 # Without Galène's own pages, WHIP, admin API and recording: 2gether uses none of them.
-galene = { version = "0.3.0", default-features = false }
-galene-config = "0.3.0"
+galene = { version = "0.4.0", default-features = false }
+galene-config = "0.4.0"
 # APNs (iOS VoIP pushes): HTTP/2 over TLS, ES256 provider tokens; all already in the tree
 h2 = "0.4"
 http = "1"
@@ -33,7 +33,7 @@ url = "2"
 webpki-roots = "1"
 
 [dev-dependencies]
-galene = { version = "0.3.0", default-features = false, features = ["test-support"] }
+galene = { version = "0.4.0", default-features = false, features = ["test-support"] }
 tempfile = "3"
 tower = { version = "0.5", features = ["util"] }
 
@@ -50,6 +50,14 @@ rc_mutex = "deny"
 unwrap_used = "deny"
 allow_attributes_without_reason = "deny"
 needless_pass_by_value = "warn"
+# From Google's Rust style guide, as galene enforces it: types imported, calls as
+# `module::function` (absolute-paths-max-segments in clippy.toml); borrows over copies; no short
+# closures around a method.
+absolute_paths = "deny"
+redundant_clone = "deny"
+assigning_clones = "deny"
+implicit_clone = "deny"
+redundant_closure_for_method_calls = "deny"
 
 [profile.release]
 # Whole-program optimisation: inlines across crates (webrtc-rs, tokio) on the per-packet path.

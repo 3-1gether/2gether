@@ -8,10 +8,12 @@ use std::collections::VecDeque;
 use std::path::PathBuf;
 use std::sync::Once;
 use std::time::{Duration, Instant, SystemTime};
+use std::{env, fs, thread};
 
 use base64::Engine;
 use base64::engine::general_purpose::URL_SAFE_NO_PAD;
 use parking_lot::{Condvar, Mutex, RwLock};
+use rsa::pkcs1v15::SigningKey;
 use rsa::pkcs8::DecodePrivateKey;
 use rsa::signature::{SignatureEncoding, Signer};
 use serde::Deserialize;
@@ -34,9 +36,8 @@ pub static ENDPOINTS: RwLock<Endpoints> = RwLock::new(Endpoints {
 
 pub fn init() {
     *ENDPOINTS.write() = Endpoints {
-        fcm: std::env::var("TWOGETHER_FCM_URL")
-            .unwrap_or_else(|_| "https://fcm.googleapis.com".into()),
-        token: std::env::var("TWOGETHER_FCM_TOKEN_URL").ok(),
+        fcm: env::var("TWOGETHER_FCM_URL").unwrap_or_else(|_| "https://fcm.googleapis.com".into()),
+        token: env::var("TWOGETHER_FCM_TOKEN_URL").ok(),
     };
     start();
 }
@@ -56,7 +57,7 @@ struct Key {
     project_id: String,
     client_email: String,
     token_uri: String,
-    signer: rsa::pkcs1v15::SigningKey<sha2::Sha256>,
+    signer: SigningKey<sha2::Sha256>,
     access: Option<(String, Instant)>,
 }
 
@@ -69,14 +70,14 @@ fn key_path() -> Option<PathBuf> {
 /// Runs `f` on the service-account key, reloaded when its file changes.
 fn with_key<T>(f: impl FnOnce(&mut Key) -> T) -> Result<T, String> {
     let file = key_path().ok_or("push is not configured")?;
-    let mtime = std::fs::metadata(&file)
+    let mtime = fs::metadata(&file)
         .and_then(|m| m.modified())
         .map_err(|e| format!("{}: {e}", file.display()))?;
     let mut key = KEY.lock();
     let key = match &mut *key {
         Some(k) if k.file == file && k.mtime == mtime => k,
         stale => {
-            let data = std::fs::read(&file).map_err(|e| e.to_string())?;
+            let data = fs::read(&file).map_err(|e| e.to_string())?;
             let k: KeyFile =
                 serde_json::from_slice(&data).map_err(|e| format!("{}: {e}", file.display()))?;
             let pk = rsa::PrivateKey::from_pkcs8_pem(&k.private_key)
@@ -91,7 +92,7 @@ fn with_key<T>(f: impl FnOnce(&mut Key) -> T) -> Result<T, String> {
                 } else {
                     k.token_uri
                 },
-                signer: rsa::pkcs1v15::SigningKey::new(pk),
+                signer: SigningKey::new(pk),
                 access: None,
             })
         }
@@ -108,7 +109,7 @@ const PACKAGES: [&str; 2] = ["app.twogether", "you.me.twogether"];
 /// Firebase with its own, so one published app rings through each server's own project.
 pub fn app_ids() -> Option<Value> {
     let file = super::data_dir().join("google-services.json");
-    let data = std::fs::read(&file).ok()?;
+    let data = fs::read(&file).ok()?;
     let ids = serde_json::from_slice::<Value>(&data).ok().and_then(|v| {
         let mut apps = serde_json::Map::new();
         for c in v["client"].as_array()? {
@@ -306,7 +307,7 @@ pub fn send(targets: Vec<Target>, data: Value, ttl: Option<Duration>) {
 fn start() {
     static WORKER: Once = Once::new();
     WORKER.call_once(|| {
-        std::thread::spawn(|| {
+        thread::spawn(|| {
             let agent: ureq::Agent = ureq::Agent::config_builder()
                 .http_status_as_error(false)
                 .timeout_global(Some(Duration::from_secs(15)))

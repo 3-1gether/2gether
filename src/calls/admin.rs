@@ -2,6 +2,8 @@
 //! group's administrators.  An administrator is an account with Galène's `admin` permission in the
 //! calls group, signed in with a calls session; the admin API's credentials (Basic) work too.
 
+use std::collections::HashMap;
+use std::fs;
 use std::net::IpAddr;
 use std::path::Path;
 use std::time::Duration;
@@ -10,12 +12,15 @@ use axum::body::Bytes;
 use axum::extract::{Path as UrlPath, Query};
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
-use galene::config;
-use galene::web::Sender;
-use galene_config::{Error as ConfError, Password, Permissions, UserDescription};
+use galene::web::{self, Origins, Sender};
+use galene::{api, config, group};
+use galene_config::{Error as ConfError, Password, Permissions, UserDescription, UserRef};
 use serde::Deserialize;
 use serde_json::{Value, json};
 use time::OffsetDateTime;
+use time::format_description::well_known::Rfc3339;
+use tokio::time as tokio_time;
+use tokio::time::Instant; // `time` is the time crate
 
 use super::store::{self, AddedState, Call, State, Status};
 use super::{
@@ -32,8 +37,7 @@ fn fail(e: ApiError) -> Response {
 }
 
 pub(super) fn rfc3339(t: OffsetDateTime) -> String {
-    t.format(&time::format_description::well_known::Rfc3339)
-        .unwrap_or_default()
+    t.format(&Rfc3339).unwrap_or_default()
 }
 
 fn is_admin(desc: &galene_config::Description, user: &UserDescription) -> bool {
@@ -59,37 +63,34 @@ impl Admin {
 
 async fn check(headers: &HeaderMap, who: Option<IpAddr>) -> Result<Admin, Response> {
     let group = settings().group;
-    let token = galene::web::bearer(headers);
+    let token = web::bearer(headers);
     if token.is_empty() {
         // A browser sends Basic credentials it has cached to any site's requests: only this
         // site's pages (or no browser at all) may use them.
-        if galene::web::origin_allowed(headers, true).is_none() {
+        if web::origin_allowed(headers, Origins::Admin).is_none() {
             return Err(fail(err(StatusCode::FORBIDDEN, "origin not allowed")));
         }
         // As a failed login (see verify): one answer, at one time, whatever failed.
-        let arrived = tokio::time::Instant::now();
-        let name = galene::web::basic_auth(headers).unwrap_or_default().0;
-        let check = galene::api::check_admin(headers, who, &group, "");
+        let arrived = Instant::now();
+        let name = web::basic_auth(headers).unwrap_or_default().username;
+        let check = api::check_admin(headers, who, &group, "");
         if in_turn(arrived, &name, async { check.await.ok() })
             .await
             .is_some()
         {
             return Ok(Admin::Api);
         }
-        tokio::time::sleep_until(arrived + FAILED_CHECK).await;
+        tokio_time::sleep_until(arrived + FAILED_CHECK).await;
         let realm = [(header::WWW_AUTHENTICATE, "basic realm=\"/galene-api/\"")];
         return Err((StatusCode::UNAUTHORIZED, realm, "Haha!").into_response()); // Galène's
     }
     let a = session_auth(&token).map_err(fail)?;
-    let admin = config::store()
-        .get_description(&group)
-        .ok()
-        .is_some_and(|d| {
-            d.users
-                .as_ref()
-                .and_then(|u| u.get(&a.user))
-                .is_some_and(|u| is_admin(&d, u))
-        });
+    let admin = config::store().description(&group).ok().is_some_and(|d| {
+        d.users
+            .as_ref()
+            .and_then(|u| u.get(&a.user))
+            .is_some_and(|u| is_admin(&d, u))
+    });
     if !admin {
         return Err(fail(err(
             StatusCode::FORBIDDEN,
@@ -104,7 +105,7 @@ async fn check(headers: &HeaderMap, who: Option<IpAddr>) -> Result<Admin, Respon
 pub(super) async fn accounts(Sender(who): Sender, headers: HeaderMap) -> AdminResult {
     check(&headers, who).await?;
     let desc = config::store()
-        .get_description(&settings().group)
+        .description(&settings().group)
         .map_err(|e| fail(internal(e)))?;
     let mut st = lock();
     let t = now();
@@ -155,8 +156,8 @@ const FIRST_ADMIN: &str = "admin";
 pub fn first_run(data_dir: &Path) -> Option<String> {
     let file = data_dir.join("config.json");
     if !file.exists() {
-        match std::fs::create_dir_all(data_dir)
-            .and_then(|()| std::fs::write(&file, "{\"writableGroups\": true}\n"))
+        match fs::create_dir_all(data_dir)
+            .and_then(|()| fs::write(&file, "{\"writableGroups\": true}\n"))
         {
             Ok(()) => log::info!(
                 "Calls: created {} (the back office may add accounts)",
@@ -166,7 +167,7 @@ pub fn first_run(data_dir: &Path) -> Option<String> {
         }
     }
     let group = settings().group;
-    let desc = config::store().get_description(&group).ok()?;
+    let desc = config::store().description(&group).ok()?;
     let users = desc.users.clone().unwrap_or_default();
     if users
         .values()
@@ -187,7 +188,9 @@ pub fn first_run(data_dir: &Path) -> Option<String> {
                 password: Password::default(),
                 permissions: Permissions::List(vec!["admin".into()]),
             };
-            if let Err(e) = config::store().update_user(&group, FIRST_ADMIN, false, "", &admin) {
+            if let Err(e) =
+                config::store().set_user(&group, UserRef::Named(FIRST_ADMIN), "", &admin)
+            {
                 log::info!("Calls: create the account {FIRST_ADMIN}: {e}");
                 return None;
             }
@@ -242,13 +245,15 @@ pub(super) async fn create(Sender(who): Sender, headers: HeaderMap, body: Bytes)
         return Err(fail(err(StatusCode::CONFLICT, "this name is taken")));
     }
     let (g, u) = (settings().group, n.username.clone());
-    change_accounts(move |store| store.update_user(&g, &u, false, "", &UserDescription::default()))
-        .await
-        .map_err(fail)?
-        .map_err(|e| match e {
-            ConfError::TagMismatch => fail(err(StatusCode::CONFLICT, "this username is taken")),
-            e => fail(internal(e)),
-        })?;
+    change_accounts(move |store| {
+        store.set_user(&g, UserRef::Named(&u), "", &UserDescription::default())
+    })
+    .await
+    .map_err(fail)?
+    .map_err(|e| match e {
+        ConfError::TagMismatch => fail(err(StatusCode::CONFLICT, "this username is taken")),
+        e => fail(internal(e)),
+    })?;
     log::info!("Calls: an administrator added an account");
     let i = {
         let mut st = lock();
@@ -308,10 +313,12 @@ pub(super) async fn invite(
         // crash, the link's code would choose the password.
         blocking(store::written).await.map_err(fail)?;
         let (g, u) = (group.clone(), user.clone());
-        change_accounts(move |store| store.set_user_password(&g, &u, false, Password::default()))
-            .await
-            .map_err(fail)?
-            .map_err(|e| fail(internal(e)))?;
+        change_accounts(move |store| {
+            store.set_password(&g, UserRef::Named(&u), Password::default())
+        })
+        .await
+        .map_err(fail)?
+        .map_err(|e| fail(internal(e)))?;
         lock().revoke(|_, s| s.username == user);
         super::out_of_calls(lock(), &user);
         log::info!("Calls: an administrator reset an account's password");
@@ -360,7 +367,7 @@ pub(super) async fn set_password(
     whole(async move {
         blocking(store::written).await.map_err(fail)?;
         let (g, u, pp) = (group, user.clone(), pw.clone());
-        change_accounts(move |store| store.set_user_password(&g, &u, false, pp))
+        change_accounts(move |store| store.set_password(&g, UserRef::Named(&u), pp))
             .await
             .map_err(fail)?
             .map_err(|e| match e {
@@ -375,7 +382,7 @@ pub(super) async fn set_password(
             .values_mut()
             .filter(|s| s.username == user && s.password == old)
         {
-            s.password = new.clone();
+            s.password.clone_from(&new);
         }
         st.save_sessions();
         log::info!("Calls: an administrator set an account's password");
@@ -544,7 +551,7 @@ pub(super) async fn set_role(
     }
     let (g, u) = (settings().group, user.clone());
     change_accounts(move |store| {
-        let desc = store.get_description(&g)?;
+        let desc = store.description(&g)?;
         let old = desc
             .users
             .as_ref()
@@ -560,11 +567,10 @@ pub(super) async fn set_role(
         } else {
             Permissions::List(perms)
         };
-        let etag = store.get_user_tag(&g, &u, false)?;
-        store.update_user(
+        let etag = store.user_tag(&g, UserRef::Named(&u))?;
+        store.set_user(
             &g,
-            &u,
-            false,
+            UserRef::Named(&u),
             &etag,
             &UserDescription {
                 password: Password::default(),
@@ -604,8 +610,8 @@ pub(super) async fn delete_account(
     }
     let (g, u) = (settings().group, user.clone());
     change_accounts(move |store| {
-        let etag = store.get_user_tag(&g, &u, false)?;
-        store.delete_user(&g, &u, false, &etag)
+        let etag = store.user_tag(&g, UserRef::Named(&u))?;
+        store.delete_user(&g, UserRef::Named(&u), &etag)
     })
     .await
     .map_err(fail)?
@@ -673,12 +679,12 @@ struct Flow {
 /// For each person in a call's group, what the server receives from them and sends them.
 async fn flows(group: &str) -> Vec<Flow> {
     let mut out = vec![];
-    for c in galene::group::get(group)
-        .map(|g| g.get_clients(None))
+    for c in group::get(group)
+        .map(|g| g.clients(None))
         .unwrap_or_default()
     {
         let Some(rx) = c.stats() else { continue };
-        let Ok(Ok(v)) = tokio::time::timeout(Duration::from_secs(2), rx).await else {
+        let Ok(Ok(v)) = tokio_time::timeout(Duration::from_secs(2), rx).await else {
             continue;
         };
         out.push(Flow {
@@ -733,7 +739,7 @@ pub(super) fn log(st: &mut State, id: &str, c: &Call, status: Status, ended: Off
 pub(super) async fn past_calls(
     Sender(who): Sender,
     headers: HeaderMap,
-    Query(q): Query<std::collections::HashMap<String, String>>,
+    Query(q): Query<HashMap<String, String>>,
 ) -> AdminResult {
     check(&headers, who).await?;
     let limit = match q.get("limit") {

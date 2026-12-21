@@ -2,16 +2,33 @@
 //! event sockets attached directly (connect/disconnect), Galène joins through the group
 //! registry, and FCM against a local mock.
 
-use std::sync::Arc;
+use std::collections::HashMap;
+use std::fs::{self, File};
+use std::net::SocketAddr;
+use std::sync::atomic::AtomicBool;
+use std::sync::{Arc, Barrier};
+use std::time::SystemTime;
+use std::{env, thread};
 
-use axum::body::Body;
-use axum::http::Request as HttpRequest;
-use galene_config::ClientCredentials;
+use axum::body::{self, Body};
+use axum::extract::ConnectInfo;
+use axum::http::{HeaderMap, Request as HttpRequest};
+use base64::engine::general_purpose::{STANDARD, URL_SAFE_NO_PAD};
+use galene_config::{ClientCredentials, Grant, throttle};
+use rsa::pkcs1v15::{Signature, VerifyingKey};
 use serde_json::Map;
-use tokio::sync::mpsc::UnboundedReceiver;
+use time::format_description::well_known::Rfc3339;
+use tokio::net::TcpListener;
+use tokio::sync::mpsc::{self, UnboundedReceiver};
+use tokio::sync::oneshot;
+use tokio::task::JoinSet;
+use tokio::time as tokio_time; // `time` is the time crate
 use tower::ServiceExt;
+use url::form_urlencoded;
 
-use galene::group::Client;
+use galene::group::{ChatEntry, Client, Group, JoinError};
+use galene::media::{UpConn, UpTrack};
+use galene::{config, group, web};
 
 use super::*;
 
@@ -38,19 +55,19 @@ fn flush() {
 /// A clean server: accounts alice, bob and carol in the calls group.
 fn setup(registration: bool) -> Env {
     galene::set_app(crate::app()); // its routes in galene::web::router()
-    galene::init_test_server(true, &std::env::temp_dir());
+    galene::init_test_server(true, &env::temp_dir());
     let (groups, data) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
     let config = r#"{"writableGroups": true, "users": {"root": {"password": "root-pw", "permissions": "admin"}}}"#;
-    std::fs::write(data.path().join("config.json"), config).unwrap();
-    std::fs::write(
+    fs::write(data.path().join("config.json"), config).unwrap();
+    fs::write(
         data.path().join("calls.json"),
         json!({"registration": registration}).to_string(),
     )
     .unwrap();
     let users = r#"{"auto-subgroups": true, "users": {
         "alice": {"password": "alice-pw"}, "bob": {"password": "bob-pw-1"}, "carol": {"password": "carol-pw"}}}"#;
-    std::fs::write(groups.path().join("calls.json"), users).unwrap();
-    galene::config::init(groups.path(), data.path());
+    fs::write(groups.path().join("calls.json"), users).unwrap();
+    config::init(groups.path(), data.path());
     init(data.path(), groups.path());
     Env {
         _groups: groups,
@@ -81,14 +98,9 @@ async fn api_via(
     } else {
         Body::from(body.to_string())
     };
-    let res = galene::web::router()
-        .oneshot(r.body(body).unwrap())
-        .await
-        .unwrap();
+    let res = web::router().oneshot(r.body(body).unwrap()).await.unwrap();
     let code = res.status();
-    let bytes = axum::body::to_bytes(res.into_body(), usize::MAX)
-        .await
-        .unwrap();
+    let bytes = body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
     (code, serde_json::from_slice(&bytes).unwrap_or(Value::Null))
 }
 
@@ -131,7 +143,7 @@ struct Events {
 
 fn listen(session: &str) -> Events {
     let a = session_auth(session).unwrap();
-    let (tx, rx) = tokio::sync::mpsc::unbounded_channel();
+    let (tx, rx) = mpsc::unbounded_channel();
     let id = connect(&a, tx);
     Events {
         rx,
@@ -150,7 +162,7 @@ impl Events {
     }
 
     async fn wait(&mut self, kind: &str) -> Value {
-        let found = tokio::time::timeout(Duration::from_secs(10), async {
+        let found = tokio_time::timeout(Duration::from_secs(10), async {
             loop {
                 let Some(ToSocket::Event(m)) = self.rx.recv().await else {
                     panic!("socket closed");
@@ -224,7 +236,7 @@ async fn sessions() {
 
     // Stored hashed.
     flush();
-    let file = std::fs::read_to_string(env.data.path().join("var/call-sessions.json")).unwrap();
+    let file = fs::read_to_string(env.data.path().join("var/call-sessions.json")).unwrap();
     assert!(!file.contains(&s) && file.contains(&session_hash(&s)));
 
     // Logout ends this session only, and closes its event sockets.
@@ -294,7 +306,7 @@ async fn sessions() {
         StatusCode::UNAUTHORIZED
     );
     login("alice", "new-alice-pw").await;
-    let desc = config::store().get_description("calls").unwrap();
+    let desc = config::store().description("calls").unwrap();
     assert_eq!(
         desc.users.as_ref().unwrap()["alice"].password.kind,
         "bcrypt"
@@ -303,7 +315,7 @@ async fn sessions() {
     // A password changed or an account deleted by the admin revokes the sessions too.
     let b = login("bob", "bob-pw-1").await;
     config::store()
-        .set_user_password("calls", "bob", false, Password::plain("other-pw"))
+        .set_password("calls", UserRef::Named("bob"), Password::plain("other-pw"))
         .unwrap();
     assert_eq!(
         api("GET", "me", &b, Value::Null).await.0,
@@ -311,10 +323,10 @@ async fn sessions() {
     );
     let c = login("carol", "carol-pw").await;
     let etag = config::store()
-        .get_user_tag("calls", "carol", false)
+        .user_tag("calls", UserRef::Named("carol"))
         .unwrap();
     config::store()
-        .delete_user("calls", "carol", false, &etag)
+        .delete_user("calls", UserRef::Named("carol"), &etag)
         .unwrap();
     assert_eq!(
         api("GET", "me", &c, Value::Null).await.0,
@@ -336,7 +348,7 @@ async fn registration() {
         (StatusCode::FORBIDDEN, Some("registration is closed"))
     );
 
-    std::fs::write(
+    fs::write(
         env.data.path().join("calls.json"),
         r#"{"registration": true}"#,
     )
@@ -351,7 +363,7 @@ async fn registration() {
     let s = v["session"].as_str().unwrap();
     assert_eq!(api("GET", "me", s, Value::Null).await.1["username"], "dave");
     login("dave", "dave-password").await;
-    let desc = config::store().get_description("calls").unwrap();
+    let desc = config::store().description("calls").unwrap();
     let dave = &desc.users.as_ref().unwrap()["dave"];
     assert_eq!(
         (dave.password.kind.as_str(), &dave.permissions),
@@ -398,7 +410,7 @@ async fn registration() {
     );
 
     // Accounts are group users, so registration needs writable groups.
-    std::fs::write(env.data.path().join("config.json"), "{}").unwrap();
+    fs::write(env.data.path().join("config.json"), "{}").unwrap();
     assert_eq!(
         api("GET", "config", "", Value::Null).await.1["registration"],
         false
@@ -491,15 +503,20 @@ async fn contacts_and_presence() {
     );
     // Deleted accounts disappear from the list.
     let etag = config::store()
-        .get_user_tag("calls", "carol", false)
+        .user_tag("calls", UserRef::Named("carol"))
         .unwrap();
     config::store()
-        .delete_user("calls", "carol", false, &etag)
+        .delete_user("calls", UserRef::Named("carol"), &etag)
         .unwrap();
     assert_eq!(api("GET", "contacts", &a, Value::Null).await.1, json!([]));
     // An account made by the admin, not yet joined (no password).
     config::store()
-        .update_user("calls", "dave", false, "", &UserDescription::default())
+        .set_user(
+            "calls",
+            UserRef::Named("dave"),
+            "",
+            &UserDescription::default(),
+        )
         .unwrap();
     assert_eq!(
         api("PUT", "contacts/dave", &a, Value::Null).await.0,
@@ -518,9 +535,9 @@ fn creds(token: &str) -> ClientCredentials {
     }
 }
 
-fn permission(group: &str, token: &str) -> Result<(String, Vec<String>), galene::group::JoinError> {
-    let desc = config::read_desc(group)?;
-    config::get_permission(&desc, group, &creds(token))
+fn permission(group: &str, token: &str) -> Result<Grant, JoinError> {
+    let desc = config::read_description(group)?;
+    config::authenticate(&desc, group, &creds(token))
 }
 
 #[tokio::test]
@@ -672,37 +689,36 @@ async fn call_accept_end() {
         call["token"].as_str().unwrap(),
         acc["token"].as_str().unwrap(),
     );
-    let (user, mut perms) = permission(group, ta).unwrap();
+    let Grant {
+        username: user,
+        permissions: mut perms,
+        ..
+    } = permission(group, ta).unwrap();
     perms.sort();
     assert_eq!(
         (user.as_str(), perms),
         ("alice", vec!["message".to_string(), "present".to_string()])
     );
-    assert_eq!(permission(group, tb).unwrap().0, "bob");
+    assert_eq!(permission(group, tb).unwrap().username, "bob");
     assert!(permission("calls-rooms/someothercall", ta).is_err());
     assert!(permission(group, "made-up").is_err());
     // Only the call's tokens let anyone in, not an account's password: the rooms group has no
     // users, and the accounts group no longer has subgroups (calls were, which took its users).
     let password = |u: &str, p: &str| {
-        let desc = config::read_desc(group).unwrap();
+        let desc = config::read_description(group).unwrap();
         let c = ClientCredentials {
             username: Some(u.into()),
             password: p.into(),
             ..Default::default()
         };
-        config::get_permission(&desc, group, &c)
+        config::authenticate(&desc, group, &c)
     };
     assert!(password("carol", "carol-pw").is_err());
     assert!(password("alice", "alice-pw").is_err());
-    assert!(
-        !config::store()
-            .get_description("calls")
-            .unwrap()
-            .auto_subgroups
-    );
-    assert!(config::read_desc(&format!("calls/{id}")).is_err());
+    assert!(!config::store().description("calls").unwrap().auto_subgroups);
+    assert!(config::read_description(&format!("calls/{id}")).is_err());
     let (s, t) = (
-        config::tokens().get(ta).unwrap().0,
+        config::tokens().token(ta).unwrap().value,
         OffsetDateTime::now_utc(),
     );
     assert!(
@@ -729,7 +745,7 @@ async fn call_accept_end() {
     }
     // Revoked in the background (each a write of the tokens file).
     until("tokens revoked", || {
-        config::tokens().get(ta).is_err() && config::tokens().get(tb).is_err()
+        config::tokens().token(ta).is_err() && config::tokens().token(tb).is_err()
     })
     .await;
     assert!(permission(group, ta).is_err());
@@ -775,7 +791,7 @@ async fn decline_cancel_missed() {
     );
     assert_eq!(history(&a).await[0]["status"], "declined");
     assert_eq!(history(&b).await[0]["status"], "declined");
-    until("token revoked", || config::tokens().get(&token).is_err()).await;
+    until("token revoked", || config::tokens().token(&token).is_err()).await;
     assert_eq!(
         api("POST", &format!("calls/{id}/decline"), &b, Value::Null)
             .await
@@ -855,7 +871,7 @@ struct Dummy {
     stats: Mutex<Option<Value>>,
 }
 
-impl galene::group::Client for Dummy {
+impl Client for Dummy {
     fn id(&self) -> String {
         self.id.clone()
     }
@@ -883,40 +899,31 @@ impl galene::group::Client for Dummy {
     }
     fn push_conn(
         &self,
-        _: &Arc<galene::group::Group>,
+        _: &Arc<Group>,
         _: &str,
-        _: Option<Arc<galene::media::UpConn>>,
-        _: Vec<Arc<galene::media::UpTrack>>,
-        _: &str,
-    ) {
-    }
-    fn request_conns(
-        &self,
-        _: Arc<dyn galene::group::Client>,
-        _: &Arc<galene::group::Group>,
+        _: Option<Arc<UpConn>>,
+        _: Vec<Arc<UpTrack>>,
         _: &str,
     ) {
     }
+    fn request_conns(&self, _: Arc<dyn Client>, _: &Arc<Group>, _: &str) {}
     fn joined(&self, _: &str, _: &str) {}
     fn kick(&self, _: &str, _: Option<&str>, _: &str) {}
-    fn stats(&self) -> Option<tokio::sync::oneshot::Receiver<Value>> {
+    fn stats(&self) -> Option<oneshot::Receiver<Value>> {
         let v = self.stats.lock().clone()?;
-        let (tx, rx) = tokio::sync::oneshot::channel();
+        let (tx, rx) = oneshot::channel();
         let _ = tx.send(v);
         Some(rx)
     }
 }
 
-fn join(
-    group: &str,
-    token: &str,
-) -> Result<(Arc<galene::group::Group>, Arc<Dummy>), galene::group::JoinError> {
+fn join(group: &str, token: &str) -> Result<(Arc<Group>, Arc<Dummy>), JoinError> {
     let d = Arc::new(Dummy {
         id: random(8),
         name: Mutex::new(String::new()),
         stats: Mutex::new(None),
     });
-    let g = galene::group::add_client(group, d.clone(), Some(creds(token)))?;
+    let g = group::add_client(group, d.clone(), Some(creds(token)))?;
     Ok((g, d))
 }
 
@@ -943,11 +950,11 @@ async fn a_calls_chat_ends_with_it() {
         call["token"].as_str().unwrap(),
     )
     .unwrap();
-    g.add_to_chat_history(galene::group::ChatEntry {
+    g.add_to_chat_history(ChatEntry {
         id: "m1".into(),
         source: "alice-client".into(),
         user: Some("alice".into()),
-        time: std::time::SystemTime::now(),
+        time: SystemTime::now(),
         kind: String::new(),
         value: None,
     });
@@ -956,11 +963,11 @@ async fn a_calls_chat_ends_with_it() {
     act(&c, "end", Value::Null).await;
     until("carol's pass revoked", || {
         config::tokens()
-            .get(carols["token"].as_str().unwrap())
+            .token(carols["token"].as_str().unwrap())
             .is_err()
     })
     .await;
-    tokio::time::sleep(Duration::from_millis(100)).await;
+    tokio_time::sleep(Duration::from_millis(100)).await;
     assert_eq!(g.chat_history().len(), 1, "the call goes on");
     act(&a, "end", Value::Null).await;
     assert!(!lock().calls.contains_key(id));
@@ -996,12 +1003,12 @@ async fn ends_when_both_leave() {
     );
 
     // One leaving (or both, for less than the grace period) doesn't end it.
-    galene::group::del_client(&g, da.as_ref());
-    tokio::time::sleep(Duration::from_millis(2000)).await;
+    group::delete_client(&g, da.as_ref());
+    tokio_time::sleep(Duration::from_millis(2000)).await;
     assert!(lock().calls.contains_key(id));
     let (_, da) = join(group, call["token"].as_str().unwrap()).unwrap();
-    galene::group::del_client(&g, da.as_ref());
-    galene::group::del_client(&g, db.as_ref());
+    group::delete_client(&g, da.as_ref());
+    group::delete_client(&g, db.as_ref());
     let t0 = Instant::now();
     assert_eq!(ea.wait("ended").await, json!({"type": "ended", "id": id}));
     assert!(t0.elapsed() >= Duration::from_millis(1000));
@@ -1155,12 +1162,7 @@ async fn admin_names() {
     let b = login("bob", "bob-pw-1").await;
     api("PUT", "contacts/alice", &b, Value::Null).await;
     let mut eb = listen(&b);
-    let basic = |u: &str, p: &str| {
-        format!(
-            "Basic {}",
-            base64::engine::general_purpose::STANDARD.encode(format!("{u}:{p}"))
-        )
-    };
+    let basic = |u: &str, p: &str| format!("Basic {}", STANDARD.encode(format!("{u}:{p}")));
     let call = |method: &str, path: &str, auth: String, body: &str| {
         let r = HttpRequest::builder()
             .method(method)
@@ -1169,11 +1171,9 @@ async fn admin_names() {
             .body(Body::from(body.to_owned()))
             .unwrap();
         async move {
-            let res = galene::web::router().oneshot(r).await.unwrap();
+            let res = web::router().oneshot(r).await.unwrap();
             let code = res.status();
-            let body = axum::body::to_bytes(res.into_body(), usize::MAX)
-                .await
-                .unwrap();
+            let body = body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
             (
                 code,
                 serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null),
@@ -1260,7 +1260,7 @@ async fn invite_codes() {
     // Accounts made by the admin without a password: nobody can sign in to them.
     for u in ["dave", "erin"] {
         config::store()
-            .update_user(&group, u, false, "", &UserDescription::default())
+            .set_user(&group, UserRef::Named(u), "", &UserDescription::default())
             .unwrap();
     }
     let dave_login = || {
@@ -1290,19 +1290,14 @@ async fn invite_codes() {
             .uri(format!("http://localhost/calls-api/v1/admin/{path}"))
             .header(
                 "Authorization",
-                format!(
-                    "Basic {}",
-                    base64::engine::general_purpose::STANDARD.encode("root:root-pw")
-                ),
+                format!("Basic {}", STANDARD.encode("root:root-pw")),
             )
             .body(Body::empty())
             .unwrap();
         async move {
-            let res = galene::web::router().oneshot(r).await.unwrap();
+            let res = web::router().oneshot(r).await.unwrap();
             let code = res.status();
-            let body = axum::body::to_bytes(res.into_body(), usize::MAX)
-                .await
-                .unwrap();
+            let body = body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
             (
                 code,
                 serde_json::from_slice::<Value>(&body).unwrap_or(Value::Null),
@@ -1313,11 +1308,7 @@ async fn invite_codes() {
     assert_eq!(code, StatusCode::OK);
     let code1 = inv["code"].as_str().unwrap().to_owned();
     assert!(code1.len() >= 20, "{code1}");
-    let expires = OffsetDateTime::parse(
-        inv["expires"].as_str().unwrap(),
-        &time::format_description::well_known::Rfc3339,
-    )
-    .unwrap();
+    let expires = OffsetDateTime::parse(inv["expires"].as_str().unwrap(), &Rfc3339).unwrap();
     assert!(
         expires > now() + time::Duration::days(89) && expires <= now() + time::Duration::days(90)
     );
@@ -1485,11 +1476,12 @@ async fn adding_people() {
     let (code, acc) = act(&c, &id, "accept", Value::Null).await;
     assert_eq!(code, StatusCode::OK, "{acc}");
     assert_eq!(acc["group"], call["group"]);
-    let (_, perms) = permission(
+    let perms = permission(
         acc["group"].as_str().unwrap(),
         acc["token"].as_str().unwrap(),
     )
-    .unwrap();
+    .unwrap()
+    .permissions;
     assert!(perms.contains(&"present".to_string()));
     assert_eq!(
         ec2.pending(),
@@ -1548,7 +1540,7 @@ async fn adding_people() {
     // Not answered in time: missed for her, the call goes on.
     lock().ring_timeout = Duration::from_millis(300);
     act(&c, &id, "add", json!({"to": "alice"})).await;
-    tokio::time::sleep(Duration::from_millis(600)).await;
+    tokio_time::sleep(Duration::from_millis(600)).await;
     assert_eq!(
         ea.pending().last(),
         Some(&json!({"type": "missed", "id": id}))
@@ -1572,10 +1564,15 @@ async fn call_waiting() {
     let _env = setup(false);
     let group = settings().group;
     config::store()
-        .update_user(&group, "dave", false, "", &UserDescription::default())
+        .set_user(
+            &group,
+            UserRef::Named("dave"),
+            "",
+            &UserDescription::default(),
+        )
         .unwrap();
     config::store()
-        .set_user_password(&group, "dave", false, Password::plain("dave-pw-1"))
+        .set_password(&group, UserRef::Named("dave"), Password::plain("dave-pw-1"))
         .unwrap();
     let (a, b, c, d) = (
         login("alice", "alice-pw").await,
@@ -1671,7 +1668,7 @@ async fn full_call_and_one_to_one_end() {
     for i in 0..7 {
         let u = format!("p{i}");
         config::store()
-            .update_user(&group, &u, false, "", &UserDescription::default())
+            .set_user(&group, UserRef::Named(&u), "", &UserDescription::default())
             .unwrap();
         let pw = Password {
             kind: "plain".into(),
@@ -1679,7 +1676,7 @@ async fn full_call_and_one_to_one_end() {
             ..Default::default()
         };
         config::store()
-            .set_user_password(&group, &u, false, pw)
+            .set_password(&group, UserRef::Named(&u), pw)
             .unwrap();
         sessions.push(login(&u, &format!("{u}-password")).await);
     }
@@ -1756,10 +1753,10 @@ async fn back_office() {
         ..Default::default()
     };
     let etag = config::store()
-        .get_user_tag(&group, "alice", false)
+        .user_tag(&group, UserRef::Named("alice"))
         .unwrap();
     config::store()
-        .update_user(&group, "alice", false, &etag, &desc)
+        .set_user(&group, UserRef::Named("alice"), &etag, &desc)
         .unwrap();
     let a = login("alice", "alice-pw").await;
     assert_eq!(
@@ -1769,14 +1766,14 @@ async fn back_office() {
         StatusCode::FORBIDDEN
     );
     let etag = config::store()
-        .get_user_tag(&group, "alice", false)
+        .user_tag(&group, UserRef::Named("alice"))
         .unwrap();
     let desc = UserDescription {
         permissions: galene_config::Permissions::List(vec!["present".into(), "admin".into()]),
         ..Default::default()
     };
     config::store()
-        .update_user(&group, "alice", false, &etag, &desc)
+        .set_user(&group, UserRef::Named("alice"), &etag, &desc)
         .unwrap();
     let (code, list) = api("GET", "admin/accounts", &a, Value::Null).await;
     assert_eq!(code, StatusCode::OK);
@@ -2104,14 +2101,14 @@ async fn admin_passwords() {
         login("bob", "bob-pw-1").await,
     );
     let etag = config::store()
-        .get_user_tag(&group, "alice", false)
+        .user_tag(&group, UserRef::Named("alice"))
         .unwrap();
     let desc = UserDescription {
         permissions: galene_config::Permissions::List(vec!["admin".into()]),
         ..Default::default()
     };
     config::store()
-        .update_user(&group, "alice", false, &etag, &desc)
+        .set_user(&group, UserRef::Named("alice"), &etag, &desc)
         .unwrap();
     let set = |who: &str, user: &str, pw: &str| {
         let (path, who, body) = (
@@ -2137,10 +2134,9 @@ async fn admin_passwords() {
     // Bob's phone stays signed in; only the new password signs in.
     let stale = login("bob", "bob-pw-1").await;
     config::store()
-        .set_user_password(
+        .set_password(
             &group,
-            "bob",
-            false,
+            UserRef::Named("bob"),
             Password::bcrypt("changed-in-the-file", 4).unwrap(),
         )
         .unwrap();
@@ -2224,14 +2220,14 @@ async fn server_name() {
     );
     let group = settings().group;
     let etag = config::store()
-        .get_user_tag(&group, "alice", false)
+        .user_tag(&group, UserRef::Named("alice"))
         .unwrap();
     let desc = UserDescription {
         permissions: galene_config::Permissions::List(vec!["admin".into()]),
         ..Default::default()
     };
     config::store()
-        .update_user(&group, "alice", false, &etag, &desc)
+        .set_user(&group, UserRef::Named("alice"), &etag, &desc)
         .unwrap();
     let mut eb = listen(&b);
 
@@ -2303,14 +2299,14 @@ async fn setting_up_a_phone() {
     );
     let group = settings().group;
     let etag = config::store()
-        .get_user_tag(&group, "alice", false)
+        .user_tag(&group, UserRef::Named("alice"))
         .unwrap();
     let desc = UserDescription {
         permissions: galene_config::Permissions::List(vec!["admin".into()]),
         ..Default::default()
     };
     config::store()
-        .update_user(&group, "alice", false, &etag, &desc)
+        .set_user(&group, UserRef::Named("alice"), &etag, &desc)
         .unwrap();
     let mut eb = listen(&b);
     let row = |list: Value| {
@@ -2492,7 +2488,7 @@ async fn invite_links() {
             .body(Body::empty())
             .unwrap();
         async move {
-            let res = galene::web::router().oneshot(r).await.unwrap();
+            let res = web::router().oneshot(r).await.unwrap();
             (
                 res.status(),
                 res.headers()
@@ -2516,8 +2512,8 @@ async fn invite_links() {
     );
 
     let config = r#"{"writableGroups": true, "proxyURL": "https://calls.example:8443"}"#;
-    std::fs::write(env.data.path().join("config.json"), config).unwrap();
-    galene::config::init(env._groups.path(), env.data.path());
+    fs::write(env.data.path().join("config.json"), config).unwrap();
+    config::init(env._groups.path(), env.data.path());
     assert_eq!(
         go("/invite/bob", desktop).await.1,
         "https://calls.example:8443/calls/#u=bob"
@@ -2575,19 +2571,19 @@ async fn invite_links() {
 async fn first_administrator() {
     let _serial = galene::SERIAL.lock().await;
     galene::set_app(crate::app());
-    galene::init_test_server(true, &std::env::temp_dir());
+    galene::init_test_server(true, &env::temp_dir());
     let env = Env {
         _groups: tempfile::tempdir().unwrap(),
         data: tempfile::tempdir().unwrap(),
     };
     let (groups, data) = (&env._groups, &env.data);
-    galene::config::init(groups.path(), data.path());
+    config::init(groups.path(), data.path());
     init(data.path(), groups.path());
 
     // A new server: the back office may add accounts, and the account admin comes with an invite.
     let code = first_run(data.path()).expect("an invite for admin");
     assert_eq!(
-        std::fs::read_to_string(data.path().join("config.json")).unwrap(),
+        fs::read_to_string(data.path().join("config.json")).unwrap(),
         "{\"writableGroups\": true}\n"
     );
     let (code_, v) = api(
@@ -2617,10 +2613,10 @@ async fn first_administrator() {
     );
 
     // Then nothing more, and a config.json stays as it is.
-    std::fs::write(data.path().join("config.json"), "{}").unwrap();
+    fs::write(data.path().join("config.json"), "{}").unwrap();
     assert_eq!(first_run(data.path()), None);
     assert_eq!(
-        std::fs::read_to_string(data.path().join("config.json")).unwrap(),
+        fs::read_to_string(data.path().join("config.json")).unwrap(),
         "{}"
     );
 }
@@ -2631,14 +2627,14 @@ async fn raw(
     path: &str,
     session: &str,
     body: Vec<u8>,
-) -> (StatusCode, axum::http::HeaderMap, Vec<u8>) {
+) -> (StatusCode, HeaderMap, Vec<u8>) {
     let mut r = HttpRequest::builder()
         .method(method)
         .uri(format!("http://localhost/calls-api/v1/{path}"));
     if !session.is_empty() {
         r = r.header("Authorization", format!("Bearer {session}"));
     }
-    let res = galene::web::router()
+    let res = web::router()
         .oneshot(r.body(Body::from(body)).unwrap())
         .await
         .unwrap();
@@ -2646,10 +2642,7 @@ async fn raw(
     (
         parts.status,
         parts.headers,
-        axum::body::to_bytes(body, usize::MAX)
-            .await
-            .unwrap()
-            .to_vec(),
+        body::to_bytes(body, usize::MAX).await.unwrap().to_vec(),
     )
 }
 
@@ -2784,8 +2777,8 @@ async fn avatars() {
 
     // A version only once its picture is on disk: one that can't be written gets none.
     let avatars = env.data.path().join("var/calls/avatars");
-    std::fs::remove_dir_all(&avatars).unwrap();
-    std::fs::write(&avatars, "not a directory").unwrap();
+    fs::remove_dir_all(&avatars).unwrap();
+    fs::write(&avatars, "not a directory").unwrap();
     assert_eq!(
         raw("PUT", "avatar", &a, jpeg(100)).await.0,
         StatusCode::INTERNAL_SERVER_ERROR
@@ -2809,19 +2802,19 @@ async fn mock_fcm(seen: Arc<Mutex<Mock>>) -> String {
     let public = rsa::PrivateKey::from_pkcs8_pem(TEST_KEY)
         .unwrap()
         .to_public_key();
-    let verifier = rsa::pkcs1v15::VerifyingKey::<Sha256>::new(public);
-    let listener = tokio::net::TcpListener::bind("127.0.0.1:0").await.unwrap();
+    let verifier = VerifyingKey::<Sha256>::new(public);
+    let listener = TcpListener::bind("127.0.0.1:0").await.unwrap();
     let base = format!("http://{}", listener.local_addr().unwrap());
     let s1 = seen.clone();
     let app = Router::new()
         .route(
             "/token",
             post(move |body: Bytes| async move {
-                let form: std::collections::HashMap<String, String> = url::form_urlencoded::parse(&body).into_owned().collect();
+                let form: HashMap<String, String> = form_urlencoded::parse(&body).into_owned().collect();
                 assert_eq!(form["grant_type"], "urn:ietf:params:oauth:grant-type:jwt-bearer");
                 let parts: Vec<&str> = form["assertion"].split('.').collect();
-                let b64 = |s: &str| base64::engine::general_purpose::URL_SAFE_NO_PAD.decode(s).unwrap();
-                let sig = rsa::pkcs1v15::Signature::try_from(b64(parts[2]).as_slice()).unwrap();
+                let b64 = |s: &str| URL_SAFE_NO_PAD.decode(s).unwrap();
+                let sig = Signature::try_from(b64(parts[2]).as_slice()).unwrap();
                 verifier.verify(format!("{}.{}", parts[0], parts[1]).as_bytes(), &sig).expect("RS256 signature");
                 let header: Value = serde_json::from_slice(&b64(parts[0])).unwrap();
                 assert_eq!(header["alg"], "RS256");
@@ -2841,7 +2834,7 @@ async fn mock_fcm(seen: Arc<Mutex<Mock>>) -> String {
                 seen.lock().messages.push(m);
                 if slow {
                     // Holds up the one sender: what comes meanwhile waits in the queue.
-                    tokio::time::sleep(Duration::from_millis(500)).await;
+                    tokio_time::sleep(Duration::from_millis(500)).await;
                 }
                 if dead {
                     let details = json!([{"@type": "type.googleapis.com/google.firebase.fcm.v1.FcmError", "errorCode": "UNREGISTERED"}]);
@@ -2861,7 +2854,7 @@ async fn until(what: &str, f: impl Fn() -> bool) {
             t0.elapsed() < Duration::from_secs(10),
             "timed out waiting for {what}"
         );
-        tokio::time::sleep(Duration::from_millis(20)).await;
+        tokio_time::sleep(Duration::from_millis(20)).await;
     }
 }
 
@@ -2887,8 +2880,8 @@ async fn push_messages() {
         "private_key": TEST_KEY,
         "token_uri": format!("{base}/token"),
     });
-    std::fs::write(env.data.path().join("fcm.json"), key.to_string()).unwrap();
-    std::fs::write(env.data.path().join("calls.json"), r#"{"fcm": "fcm.json"}"#).unwrap();
+    fs::write(env.data.path().join("fcm.json"), key.to_string()).unwrap();
+    fs::write(env.data.path().join("calls.json"), r#"{"fcm": "fcm.json"}"#).unwrap();
     push::ENDPOINTS.write().fcm = base.clone();
     assert_eq!(
         api("GET", "config", "", Value::Null).await.1,
@@ -2919,7 +2912,7 @@ async fn push_messages() {
         json!({"appId": "1:123456789012:android:abc", "apiKey": "AIza-abc"}),
         json!({"appId": "1:123456789012:android:play", "apiKey": "AIza-play"}),
     );
-    std::fs::write(
+    fs::write(
         env.data.path().join("google-services.json"),
         services(&["app.twogether"]),
     )
@@ -2929,7 +2922,7 @@ async fn push_messages() {
         json!({"projectId": "test-project", "senderId": "123456789012", "appId": apk["appId"], "apiKey": apk["apiKey"], "apps": {"app.twogether": apk}})
     );
     // The Play app (you.me.twogether) beside the APK: apps before 1.9 keep the APK's at the top.
-    std::fs::write(
+    fs::write(
         env.data.path().join("google-services.json"),
         services(&["you.me.twogether", "app.twogether"]),
     )
@@ -2939,7 +2932,7 @@ async fn push_messages() {
         json!({"projectId": "test-project", "senderId": "123456789012", "appId": apk["appId"], "apiKey": apk["apiKey"],
             "apps": {"app.twogether": apk, "you.me.twogether": play}})
     );
-    std::fs::write(
+    fs::write(
         env.data.path().join("google-services.json"),
         services(&["you.me.twogether"]),
     )
@@ -2948,7 +2941,7 @@ async fn push_messages() {
         api("GET", "config", "", Value::Null).await.1["firebase"]["appId"],
         play["appId"]
     );
-    std::fs::write(
+    fs::write(
         env.data.path().join("google-services.json"),
         services(&["com.example.third"]),
     )
@@ -3327,7 +3320,7 @@ async fn push_messages() {
         None,
     );
     until("the cancelled push", || seen.lock().messages.len() == n + 3).await;
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    tokio_time::sleep(Duration::from_millis(300)).await;
     let sent: Vec<Value> = seen.lock().messages[n..]
         .iter()
         .map(|m| json!([m["message"]["token"], m["message"]["data"]["type"]]))
@@ -3346,20 +3339,15 @@ async fn push_messages() {
 
 /// A back-office request with the admin API's credentials.
 async fn admin_get(path: &str) -> (StatusCode, Value) {
-    let auth = format!(
-        "Basic {}",
-        base64::engine::general_purpose::STANDARD.encode("root:root-pw")
-    );
+    let auth = format!("Basic {}", STANDARD.encode("root:root-pw"));
     let r = HttpRequest::builder()
         .uri(format!("http://localhost/calls-api/v1/admin/{path}"))
         .header("Authorization", auth)
         .body(Body::empty())
         .unwrap();
-    let res = galene::web::router().oneshot(r).await.unwrap();
+    let res = web::router().oneshot(r).await.unwrap();
     let code = res.status();
-    let body = axum::body::to_bytes(res.into_body(), usize::MAX)
-        .await
-        .unwrap();
+    let body = body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
     (code, serde_json::from_slice(&body).unwrap_or(Value::Null))
 }
 
@@ -3485,13 +3473,7 @@ async fn past_calls() {
         (&first["id"], &first["video"], &first["added"]),
         (&json!(id), &json!(true), &json!([]))
     );
-    let t = |k: &str| {
-        OffsetDateTime::parse(
-            first[k].as_str().unwrap(),
-            &time::format_description::well_known::Rfc3339,
-        )
-        .unwrap()
-    };
+    let t = |k: &str| OffsetDateTime::parse(first[k].as_str().unwrap(), &Rfc3339).unwrap();
     assert!(t("started") <= t("answered") && t("answered") <= t("ended"));
     let quality = |u: &str| {
         first["quality"]
@@ -3546,14 +3528,14 @@ async fn past_calls() {
 /// Makes alice an administrator of the calls group.
 fn make_alice_admin() {
     let etag = config::store()
-        .get_user_tag("calls", "alice", false)
+        .user_tag("calls", UserRef::Named("alice"))
         .unwrap();
     let desc = UserDescription {
         permissions: galene_config::Permissions::List(vec!["admin".into()]),
         ..Default::default()
     };
     config::store()
-        .update_user("calls", "alice", false, &etag, &desc)
+        .set_user("calls", UserRef::Named("alice"), &etag, &desc)
         .unwrap();
 }
 
@@ -3667,10 +3649,7 @@ async fn abuse_limits() {
     assert_eq!(name_key("علی\u{200c}رضا"), name_key("علیرضا"));
 
     // Cached Basic credentials (the admin API's) only from this site's pages, or no browser.
-    let basic = format!(
-        "Basic {}",
-        base64::engine::general_purpose::STANDARD.encode("root:root-pw")
-    );
+    let basic = format!("Basic {}", STANDARD.encode("root:root-pw"));
     let admin = |origin: Option<&str>| {
         let mut r = HttpRequest::builder()
             .method("POST")
@@ -3680,7 +3659,7 @@ async fn abuse_limits() {
             r = r.header("Origin", o);
         }
         let r = r.body(Body::from(r#"{"reset": true}"#)).unwrap();
-        async move { galene::web::router().oneshot(r).await.unwrap().status() }
+        async move { web::router().oneshot(r).await.unwrap().status() }
     };
     assert_eq!(
         admin(Some("https://evil.example")).await,
@@ -3694,7 +3673,7 @@ async fn abuse_limits() {
 async fn password_guessing_waits() {
     let _serial = galene::SERIAL.lock().await;
     let _env = setup(false);
-    galene_config::throttle::enable(true); // as the server, from its start
+    throttle::enable(); // as the server, from its start
     let login_as = |pw: &'static str| async move {
         api(
             "POST",
@@ -3711,31 +3690,29 @@ async fn password_guessing_waits() {
     // Now even the right password waits, answered as a wrong one; other accounts don't.
     assert_eq!(login_as("bob-pw-1").await, StatusCode::UNAUTHORIZED);
     login("alice", "alice-pw").await;
-    galene_config::throttle::reset();
+    throttle::reset();
     login("bob", "bob-pw-1").await;
 }
 
 /// A login from `peer`, as the web server sees it: the status and the body.
 async fn login_from(peer: &str, user: &str, pw: &str) -> (StatusCode, Value) {
-    login_via(galene::web::router(), peer, user, pw).await
+    login_via(web::router(), peer, user, pw).await
 }
 
 /// [`login_from`] through `app`, which many can share.
 async fn login_via(app: Router, peer: &str, user: &str, pw: &str) -> (StatusCode, Value) {
-    let peer = std::net::SocketAddr::new(peer.parse().unwrap(), 40000);
+    let peer = SocketAddr::new(peer.parse().unwrap(), 40000);
     let req = HttpRequest::builder()
         .method("POST")
         .uri("http://localhost/calls-api/v1/login")
-        .extension(axum::extract::ConnectInfo(peer))
+        .extension(ConnectInfo(peer))
         .body(Body::from(
             json!({"username": user, "password": pw}).to_string(),
         ))
         .unwrap();
     let res = app.oneshot(req).await.unwrap();
     let code = res.status();
-    let body = axum::body::to_bytes(res.into_body(), usize::MAX)
-        .await
-        .unwrap();
+    let body = body::to_bytes(res.into_body(), usize::MAX).await.unwrap();
     (code, serde_json::from_slice(&body).unwrap_or(Value::Null))
 }
 
@@ -3749,7 +3726,7 @@ fn waits(peer: &str, user: &str) -> bool {
 async fn a_guesser_waits_alone_and_learns_no_names() {
     let _serial = galene::SERIAL.lock().await;
     let _env = setup(false);
-    galene_config::throttle::enable(true);
+    throttle::enable();
     let (guesser, owner) = ("203.0.113.5", "203.0.113.6");
     let wrong = (
         StatusCode::UNAUTHORIZED,
@@ -3767,7 +3744,7 @@ async fn a_guesser_waits_alone_and_learns_no_names() {
     }
     // Bob himself, from elsewhere, isn't kept out by someone else's guesses.
     assert_eq!(login_from(owner, "bob", "bob-pw-1").await.0, StatusCode::OK);
-    galene_config::throttle::reset();
+    throttle::reset();
 }
 
 /// Wrong Basic credentials for the back office, too, make only their sender wait, though they
@@ -3776,18 +3753,18 @@ async fn a_guesser_waits_alone_and_learns_no_names() {
 async fn a_basic_guesser_waits_alone() {
     let _serial = galene::SERIAL.lock().await;
     let _env = setup(false);
-    galene_config::throttle::enable(true);
+    throttle::enable();
     let (guesser, owner) = ("203.0.113.8", "203.0.113.9");
     let basic = |peer: &str, user: &str, pw: &str| {
-        let creds = base64::engine::general_purpose::STANDARD.encode(format!("{user}:{pw}"));
-        let peer = std::net::SocketAddr::new(peer.parse().unwrap(), 40000);
+        let creds = STANDARD.encode(format!("{user}:{pw}"));
+        let peer = SocketAddr::new(peer.parse().unwrap(), 40000);
         let req = HttpRequest::builder()
             .uri("http://localhost/calls-api/v1/admin/accounts")
             .header("Authorization", format!("Basic {creds}"))
-            .extension(axum::extract::ConnectInfo(peer))
+            .extension(ConnectInfo(peer))
             .body(Body::empty())
             .unwrap();
-        async move { galene::web::router().oneshot(req).await.unwrap().status() }
+        async move { web::router().oneshot(req).await.unwrap().status() }
     };
     for _ in 0..5 {
         for user in ["root", "bob"] {
@@ -3803,7 +3780,7 @@ async fn a_basic_guesser_waits_alone() {
     // The global administrator (config.json) and bob, from elsewhere, aren't kept out.
     assert_eq!(basic(owner, "root", "root-pw").await, StatusCode::OK);
     assert_eq!(login_from(owner, "bob", "bob-pw-1").await.0, StatusCode::OK);
-    galene_config::throttle::reset();
+    throttle::reset();
 }
 
 /// The oracle a wait would be: after a flood of made-up names (which used to push an account's
@@ -3813,14 +3790,14 @@ async fn a_basic_guesser_waits_alone() {
 async fn a_waiting_account_answers_as_a_made_up_name() {
     let _serial = galene::SERIAL.lock().await;
     let _env = setup(false);
-    galene_config::throttle::enable(true);
+    throttle::enable();
     let guesser = "203.0.113.7";
     for _ in 0..5 {
         login_from(guesser, "bob", "guess").await;
     }
     assert!(waits(guesser, "bob"));
     // More than the table holds (10,000) had each counted for its sender and for everyone.
-    let (app, mut flood) = (galene::web::router(), tokio::task::JoinSet::new());
+    let (app, mut flood) = (web::router(), JoinSet::new());
     for i in 0..6000 {
         let (app, peer, name) = (
             app.clone(),
@@ -3838,7 +3815,7 @@ async fn a_waiting_account_answers_as_a_made_up_name() {
     assert_eq!(bob.0, StatusCode::UNAUTHORIZED);
     // 20 at once, each name from a sender of its own: the same 20 answers.
     let burst = |user: &'static str, peer: &'static str| async move {
-        let mut set = tokio::task::JoinSet::new();
+        let mut set = JoinSet::new();
         for _ in 0..20 {
             set.spawn(login_from(peer, user, "guess"));
         }
@@ -3850,7 +3827,7 @@ async fn a_waiting_account_answers_as_a_made_up_name() {
     );
     assert_eq!(account, made_up);
     assert!(account.iter().all(|a| *a == bob), "{account:?}");
-    galene_config::throttle::reset();
+    throttle::reset();
 }
 
 #[tokio::test]
@@ -3868,15 +3845,12 @@ async fn only_a_calls_room_can_be_joined() {
             password: "alice-pw".into(),
             ..creds("")
         };
-        galene::group::add_client(group, d, Some(creds)).map(|_| ())
+        group::add_client(group, d, Some(creds)).map(|_| ())
     };
     // The accounts group, with an account's own password: as if it weren't there.
     for group in [settings().group, rooms_group()] {
         assert!(
-            matches!(
-                with_password(&group),
-                Err(galene::group::JoinError::NotFound)
-            ),
+            matches!(with_password(&group), Err(JoinError::NotFound)),
             "{group}"
         );
     }
@@ -3884,7 +3858,7 @@ async fn only_a_calls_room_can_be_joined() {
     let room = format!("{}/nothing-here", rooms_group());
     assert!(matches!(
         with_password(&room),
-        Err(galene::group::JoinError::NotAuthorised(_))
+        Err(JoinError::NotAuthorised(_))
     ));
 }
 
@@ -3905,7 +3879,7 @@ async fn call_tokens_go_with_a_restart() {
     // The server restarts: its calls are gone, and their tokens with them.
     init(env.data.path(), env._groups.path());
     assert!(permission(group, acc["token"].as_str().unwrap()).is_err());
-    assert!(config::tokens().get(&old).is_err());
+    assert!(config::tokens().token(&old).is_err());
 }
 
 /// The rooms group holds a person to so many Galène connections in all their calls together: a
@@ -3918,7 +3892,7 @@ async fn connections_a_person_has_in_calls() {
     let env = setup(false);
     let groups = env._groups.path();
     let rooms = groups.join("calls-rooms.json");
-    let read = || serde_json::from_slice::<Value>(&std::fs::read(&rooms).unwrap()).unwrap();
+    let read = || serde_json::from_slice::<Value>(&fs::read(&rooms).unwrap()).unwrap();
     let known = clients_per_person_known();
     let limited = |mut v: Value, n: u32| {
         if known {
@@ -3947,7 +3921,7 @@ async fn connections_a_person_has_in_calls() {
                 .map(|r| r.as_ref().err().map(|e| format!("{e:?}")))
                 .collect();
             for (g, d) in joins.into_iter().flatten() {
-                galene::group::del_client(&g, d.as_ref());
+                group::delete_client(&g, d.as_ref());
             }
             api("POST", &format!("calls/{id}/end"), &a, Value::Null).await;
             answers
@@ -3957,18 +3931,18 @@ async fn connections_a_person_has_in_calls() {
     let fifth = known.then(|| r#"User("too many connections")"#.to_owned());
     assert_eq!(connections(5).await, [None, None, None, None, fifth]);
     let old = json!({"comment": "the calls", "auto-subgroups": true, "max-clients": 6});
-    std::fs::write(&rooms, old.to_string()).unwrap();
+    fs::write(&rooms, old.to_string()).unwrap();
     let other = r#"{"comment": "not the calls'", "auto-subgroups": true}"#;
-    std::fs::write(groups.join("other.json"), other).unwrap();
+    fs::write(groups.join("other.json"), other).unwrap();
     init(env.data.path(), groups);
     assert_eq!(read(), limited(old.clone(), 4));
     assert_eq!(
-        std::fs::read_to_string(groups.join("other.json")).unwrap(),
+        fs::read_to_string(groups.join("other.json")).unwrap(),
         other
     );
     let mut owners = old.clone();
     owners["max-clients-per-user"] = json!(8);
-    std::fs::write(&rooms, owners.to_string()).unwrap();
+    fs::write(&rooms, owners.to_string()).unwrap();
     init(env.data.path(), groups);
     assert_eq!(read(), limited(old, 8));
     assert_eq!(connections(5).await, vec![None; 5]);
@@ -4100,7 +4074,7 @@ async fn get_page(path: &str) -> Response {
         .uri(format!("http://family.example{path}"))
         .body(Body::empty())
         .unwrap();
-    galene::web::router().oneshot(r).await.unwrap()
+    web::router().oneshot(r).await.unwrap()
 }
 
 #[tokio::test]
@@ -4178,10 +4152,10 @@ async fn unreadable_files_are_kept() {
     let _serial = galene::SERIAL.lock().await;
     let env = setup(false);
     let dir = env.data.path().join("var/calls");
-    std::fs::create_dir_all(&dir).unwrap();
+    fs::create_dir_all(&dir).unwrap();
     // Cut short, as a power cut could leave it.
     let half = r#"{"name": "Alice Lid"#;
-    std::fs::write(dir.join("alice.json"), half).unwrap();
+    fs::write(dir.join("alice.json"), half).unwrap();
     let a = login("alice", "alice-pw").await;
     // The next save would have been the end of it.
     assert_eq!(
@@ -4189,7 +4163,7 @@ async fn unreadable_files_are_kept() {
         StatusCode::NO_CONTENT
     );
     flush();
-    let kept: Vec<String> = std::fs::read_dir(&dir)
+    let kept: Vec<String> = fs::read_dir(&dir)
         .unwrap()
         .filter_map(|e| e.ok()?.file_name().into_string().ok())
         .filter(|n| n.contains(".unreadable-"))
@@ -4200,7 +4174,7 @@ async fn unreadable_files_are_kept() {
         "alice's, and none for a file that isn't there: {kept:?}"
     );
     assert!(kept[0].starts_with("alice.json.unreadable-"), "{kept:?}");
-    assert_eq!(std::fs::read_to_string(dir.join(&kept[0])).unwrap(), half);
+    assert_eq!(fs::read_to_string(dir.join(&kept[0])).unwrap(), half);
 }
 
 /// What writes cut short by a crash left (they can hold a deleted account's data) goes at the
@@ -4210,7 +4184,7 @@ async fn a_crashs_leftovers_go_at_the_start() {
     let _serial = galene::SERIAL.lock().await;
     let env = setup(false);
     let var = env.data.path().join("var");
-    std::fs::create_dir_all(var.join("calls/avatars")).unwrap();
+    fs::create_dir_all(var.join("calls/avatars")).unwrap();
     let gone = [
         "call-sessions.json.12.tmp",
         "call-log.json.tmp",
@@ -4228,9 +4202,9 @@ async fn a_crashs_leftovers_go_at_the_start() {
         "tokens123",
     ];
     for f in gone.iter().chain(&kept) {
-        std::fs::write(var.join(f), "{}").unwrap();
+        fs::write(var.join(f), "{}").unwrap();
     }
-    std::fs::create_dir(var.join("calls/carol.json.7.tmp")).unwrap();
+    fs::create_dir(var.join("calls/carol.json.7.tmp")).unwrap();
     init(env.data.path(), env._groups.path());
     for f in gone {
         assert!(!var.join(f).exists(), "{f}");
@@ -4244,7 +4218,7 @@ async fn a_crashs_leftovers_go_at_the_start() {
 
 /// The name in a user's data file, if it has one.
 fn name_in_file(env: &Env, user: &str) -> Option<String> {
-    let data = std::fs::read(env.data.path().join(format!("var/calls/{user}.json"))).ok()?;
+    let data = fs::read(env.data.path().join(format!("var/calls/{user}.json"))).ok()?;
     let v: Value = serde_json::from_slice(&data).unwrap();
     Some(v["name"].as_str()?.to_owned())
 }
@@ -4349,7 +4323,7 @@ async fn an_account_keeps_so_many_sessions() {
     );
     // One more: the oldest goes, with its push token and event socket.
     let newest = login("alice", "alice-pw").await;
-    let closed = tokio::time::timeout(Duration::from_secs(10), ev.rx.recv()).await;
+    let closed = tokio_time::timeout(Duration::from_secs(10), ev.rx.recv()).await;
     assert_eq!(closed, Ok(Some(ToSocket::Close)), "socket asked to close");
     ev.close();
     assert_eq!(
@@ -4411,7 +4385,12 @@ async fn failed_logins_take_the_same_time() {
     let _env = setup(false);
     // dave has a pending invite: an account without a password, as the back office makes them.
     config::store()
-        .update_user("calls", "dave", false, "", &UserDescription::default())
+        .set_user(
+            "calls",
+            UserRef::Named("dave"),
+            "",
+            &UserDescription::default(),
+        )
         .unwrap();
     // bob's password as the server keeps them: bcrypt, which only he needs checked.
     let pw = Password::bcrypt("bob-pw-1", 8).unwrap();
@@ -4423,11 +4402,11 @@ async fn failed_logins_take_the_same_time() {
     // The fastest of a few each: a busy machine only makes some slower.
     let bcrypt = (0..3).map(|_| check()).min().unwrap();
     config::store()
-        .set_user_password("calls", "bob", false, pw)
+        .set_password("calls", UserRef::Named("bob"), pw)
         .unwrap();
     let basic = |user: &str| {
         let creds = format!("{user}:a-wrong-password");
-        let creds = base64::engine::general_purpose::STANDARD.encode(creds);
+        let creds = STANDARD.encode(creds);
         HttpRequest::builder()
             .uri("http://localhost/calls-api/v1/admin/accounts")
             .header("Authorization", format!("Basic {creds}"))
@@ -4444,11 +4423,7 @@ async fn failed_logins_take_the_same_time() {
                     let body = json!({"username": user, "password": "a-wrong-password"});
                     api("POST", "login", "", body).await.0
                 } else {
-                    galene::web::router()
-                        .oneshot(basic(user))
-                        .await
-                        .unwrap()
-                        .status()
+                    web::router().oneshot(basic(user)).await.unwrap().status()
                 };
                 assert_eq!(code, StatusCode::UNAUTHORIZED, "{user} {via}");
                 t = t.min(t0.elapsed());
@@ -4477,15 +4452,15 @@ async fn failed_logins_at_once_take_the_same_time() {
         let (store, user) = (config::store(), format!("user-{i}"));
         let default = UserDescription::default();
         store
-            .update_user("calls", &user, false, "", &default)
+            .set_user("calls", UserRef::Named(&user), "", &default)
             .unwrap();
         store
-            .set_user_password("calls", &user, false, pw.clone())
+            .set_password("calls", UserRef::Named(&user), pw.clone())
             .unwrap();
     }
     // Two at once for each of 50 names: as many as one name may have checked at once.
     let at_once = |prefix: &'static str| async move {
-        let mut set = tokio::task::JoinSet::new();
+        let mut set = JoinSet::new();
         for i in 0..100 {
             set.spawn(async move {
                 let t0 = Instant::now();
@@ -4513,7 +4488,7 @@ async fn failed_logins_at_once_take_the_same_time() {
     // The right password still gets in, though its check takes longer than a failure's answer.
     let pw = Password::bcrypt("bob-pw-1", 11).unwrap();
     config::store()
-        .set_user_password("calls", "bob", false, pw)
+        .set_password("calls", UserRef::Named("bob"), pw)
         .unwrap();
     login("bob", "bob-pw-1").await;
 }
@@ -4528,11 +4503,11 @@ async fn one_accounts_logins_dont_hold_up_anothers() {
     for (user, pw) in [("alice", "alice-pw"), ("bob", "bob-pw-1")] {
         let pw = Password::bcrypt(pw, 9).unwrap();
         config::store()
-            .set_user_password("calls", user, false, pw)
+            .set_password("calls", UserRef::Named(user), pw)
             .unwrap();
     }
-    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
-    let mut alice = tokio::task::JoinSet::new();
+    let stop = Arc::new(AtomicBool::new(false));
+    let mut alice = JoinSet::new();
     for _ in 0..8 * turns {
         let stop = stop.clone();
         alice.spawn(async move {
@@ -4544,7 +4519,7 @@ async fn one_accounts_logins_dont_hold_up_anothers() {
             codes
         });
     }
-    tokio::time::sleep(Duration::from_millis(400)).await;
+    tokio_time::sleep(Duration::from_millis(400)).await;
     for _ in 0..5 {
         login("bob", "bob-pw-1").await;
     }
@@ -4597,10 +4572,10 @@ async fn account_changes_are_seen_at_once() {
     let set = |pw: &'static str| {
         let file = file.clone();
         change_accounts(move |store| {
-            let before = std::fs::metadata(&file)?.modified()?;
-            store.set_user_password("calls", "alice", false, Password::plain(pw))?;
+            let before = fs::metadata(&file)?.modified()?;
+            store.set_password("calls", UserRef::Named("alice"), Password::plain(pw))?;
             // Within one tick of a coarse clock: the time it had.
-            std::fs::File::open(&file)?.set_modified(before)?;
+            File::open(&file)?.set_modified(before)?;
             Ok(())
         })
     };
@@ -4623,8 +4598,8 @@ async fn account_changes_are_seen_at_once() {
 fn a_file_written_twice_at_once() {
     let dir = tempfile::tempdir().unwrap();
     let path = dir.path().join("alice.jpg");
-    let (start, failed) = (std::sync::Barrier::new(8), AtomicU64::new(0));
-    std::thread::scope(|s| {
+    let (start, failed) = (Barrier::new(8), AtomicU64::new(0));
+    thread::scope(|s| {
         for i in 0..8u8 {
             let (path, start, failed) = (&path, &start, &failed);
             s.spawn(move || {
@@ -4638,9 +4613,9 @@ fn a_file_written_twice_at_once() {
         }
     });
     assert_eq!(failed.into_inner(), 0, "writes failed");
-    let left: Vec<_> = std::fs::read_dir(dir.path()).unwrap().collect();
+    let left: Vec<_> = fs::read_dir(dir.path()).unwrap().collect();
     assert_eq!(left.len(), 1, "no temporary file left");
-    let data = std::fs::read(&path).unwrap();
+    let data = fs::read(&path).unwrap();
     assert!(
         data.len() == 100_000 && data.iter().all(|b| *b == data[0]),
         "one whole write"
@@ -4792,7 +4767,7 @@ async fn account_changes_are_on_disk_before_the_answer() {
         let slow = store::WRITING.lock();
         let req = tokio::spawn(async move { api(method, path, &a, body).await.0 });
         async move {
-            tokio::time::sleep(Duration::from_millis(300)).await;
+            tokio_time::sleep(Duration::from_millis(300)).await;
             assert!(!req.is_finished(), "{method} {path} waits for the disk");
             drop(slow);
             req.await.unwrap()
@@ -4831,7 +4806,7 @@ async fn a_used_link_is_gone_from_the_disk_first() {
     flush();
     // The code on the disk of the account's invite or link (null: none).
     let on_disk = |user: &str| {
-        let data = std::fs::read(env.data.path().join("var/call-invites.json")).unwrap();
+        let data = fs::read(env.data.path().join("var/call-invites.json")).unwrap();
         serde_json::from_slice::<Value>(&data).unwrap()[user]["code"].clone()
     };
     for (user, link) in [
@@ -4861,7 +4836,7 @@ async fn a_used_link_is_gone_from_the_disk_first() {
     );
     let reset = admin("POST", "admin/invites/carol", json!({"reset": true}));
     let new_link = admin("POST", "admin/sign-ins/alice", Value::Null);
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    tokio_time::sleep(Duration::from_millis(300)).await;
     for r in [&claim, &sign_in, &set, &reset, &new_link] {
         assert!(!r.is_finished(), "waits for the disk");
     }
@@ -4925,7 +4900,7 @@ async fn a_dropped_request_doesnt_stop_halfway() {
         tokio::spawn(async move { api("PUT", &path, &a, body).await })
     };
     let (eves, carols) = (set("eve", "eve-password"), set("carol", "carol-password"));
-    tokio::time::sleep(Duration::from_millis(300)).await;
+    tokio_time::sleep(Duration::from_millis(300)).await;
     // Dropped, as the web server drops a request whose client closed the connection.
     for r in [&claim, &sign_in, &eves, &carols] {
         assert!(!r.is_finished(), "waits for the disk");

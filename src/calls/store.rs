@@ -5,12 +5,15 @@
 //! (`data/var/call-log.json`), the server's name (`data/var/call-server.json`), ringing and active calls, and open event sockets.  Everything sits behind one lock; files are small and rewritten whole, by one thread without the lock ([`write_changes`]).
 
 use std::collections::{HashMap, HashSet, VecDeque};
+use std::fs::{self, DirBuilder, OpenOptions};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicU64, Ordering};
 use std::sync::{OnceLock, mpsc};
 use std::time::{Duration, Instant};
+use std::{env, io, mem, thread};
 
 use parking_lot::{Condvar, Mutex};
+use serde::de::DeserializeOwned;
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
 use time::OffsetDateTime;
@@ -427,14 +430,14 @@ struct ServerFile {
 
 /// A file that is there but can't be read starts again empty, and is kept under another name
 /// (`<name>.unreadable-<unix seconds>`) to recover by hand: the next save would overwrite it.
-fn read_json<T: serde::de::DeserializeOwned + Default>(path: &Path) -> T {
-    let why = match std::fs::read(path) {
+fn read_json<T: DeserializeOwned + Default>(path: &Path) -> T {
+    let why = match fs::read(path) {
         Ok(data) => match serde_json::from_slice(&data) {
             Ok(v) => return v,
             // Not the error's text: it can quote the file, and so someone's name.
             Err(e) => format!("line {} column {}", e.line(), e.column()),
         },
-        Err(e) if e.kind() == std::io::ErrorKind::NotFound => return T::default(),
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return T::default(),
         Err(e) => e.to_string(),
     };
     let suffix = format!(".unreadable-{}", OffsetDateTime::now_utc().unix_timestamp());
@@ -442,7 +445,7 @@ fn read_json<T: serde::de::DeserializeOwned + Default>(path: &Path) -> T {
     aside.push(&suffix);
     // The directory, not the file: its name can be a username.
     let dir = path.parent().unwrap_or(path).display();
-    match std::fs::rename(path, &aside) {
+    match fs::rename(path, &aside) {
         Ok(()) => log::warn!("{dir}: a file can't be read ({why}); kept as <name>{suffix}"),
         Err(e) => log::warn!("{dir}: a file can't be read ({why}), nor set aside: {e}"),
     }
@@ -451,24 +454,21 @@ fn read_json<T: serde::de::DeserializeOwned + Default>(path: &Path) -> T {
 
 /// Write to a temporary file and rename, so a crash never leaves half a file. Only the server's
 /// user may read it (sessions, invite codes, push tokens), as galene-config's own files.
-pub fn write_file(path: &Path, data: &[u8]) -> std::io::Result<()> {
+pub fn write_file(path: &Path, data: &[u8]) -> io::Result<()> {
     use std::io::Write;
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
     // A name of its own: two uploads of one picture are written at the same time.
     static NEXT: AtomicU64 = AtomicU64::new(0);
     let mut tmp = path.as_os_str().to_owned();
     tmp.push(format!(".{}.tmp", NEXT.fetch_add(1, Ordering::Relaxed)));
-    let _ = std::fs::remove_file(&tmp); // the mode applies only to a new file (one a crash left)
+    let _ = fs::remove_file(&tmp); // the mode applies only to a new file (one a crash left)
     let r = path
         .parent()
         .map_or(Ok(()), |d| {
-            std::fs::DirBuilder::new()
-                .recursive(true)
-                .mode(0o700)
-                .create(d)
+            DirBuilder::new().recursive(true).mode(0o700).create(d)
         })
         .and_then(|()| {
-            let mut f = std::fs::OpenOptions::new()
+            let mut f = OpenOptions::new()
                 .write(true)
                 .create_new(true)
                 .mode(0o600)
@@ -477,9 +477,9 @@ pub fn write_file(path: &Path, data: &[u8]) -> std::io::Result<()> {
             // On disk before it takes the name: a power cut must not leave the name on an empty file.
             f.sync_all()
         })
-        .and_then(|()| std::fs::rename(&tmp, path));
+        .and_then(|()| fs::rename(&tmp, path));
     if let Err(e) = &r {
-        let _ = std::fs::remove_file(&tmp);
+        let _ = fs::remove_file(&tmp);
         // The directory, not the file: its name can be a username.
         let dir = path.parent().unwrap_or(path).display();
         log::info!("Write a file in {dir}: {e}");
@@ -501,7 +501,7 @@ fn writer() -> &'static mpsc::SyncSender<()> {
     static WAKE: OnceLock<mpsc::SyncSender<()>> = OnceLock::new();
     WAKE.get_or_init(|| {
         let (tx, rx) = mpsc::sync_channel(1);
-        std::thread::spawn(move || {
+        thread::spawn(move || {
             for () in rx {
                 write_changes();
             }
@@ -560,8 +560,8 @@ pub fn written() {
 /// Removes a deleted account's data file or picture, or a picture deleted; one that isn't there is
 /// gone already.
 pub fn remove_file(path: &Path) {
-    if let Err(e) = std::fs::remove_file(path)
-        && e.kind() != std::io::ErrorKind::NotFound
+    if let Err(e) = fs::remove_file(path)
+        && e.kind() != io::ErrorKind::NotFound
     {
         // The directory, not the file: its name can be a username.
         let dir = path.parent().unwrap_or(path).display();
@@ -577,7 +577,7 @@ fn user_file(dir: &Path, name: &str) -> PathBuf {
 /// writer makes meanwhile is of data in memory, which [`State::known_users`] adds.
 pub fn user_files(dir: &Path) -> Vec<String> {
     let dir = dir.join("var").join("calls");
-    std::fs::read_dir(dir)
+    fs::read_dir(dir)
         .into_iter()
         .flatten()
         .flatten()
@@ -587,7 +587,7 @@ pub fn user_files(dir: &Path) -> Vec<String> {
 
 fn secs(var: &str, default: u64) -> Duration {
     Duration::from_secs(
-        std::env::var(var)
+        env::var(var)
             .ok()
             .and_then(|v| v.parse().ok())
             .unwrap_or(default),
@@ -610,10 +610,10 @@ fn remove_leftovers(var: &Path) {
     };
     let mut n = 0;
     for dir in [var.to_owned(), var.join("calls"), var.join("calls/avatars")] {
-        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+        for e in fs::read_dir(dir).into_iter().flatten().flatten() {
             if e.file_name().to_str().is_some_and(leftover)
                 && e.file_type().is_ok_and(|t| t.is_file())
-                && std::fs::remove_file(e.path()).is_ok()
+                && fs::remove_file(e.path()).is_ok()
             {
                 n += 1;
             }
@@ -654,7 +654,7 @@ impl State {
     /// Only serialising happens under the lock: small files, and the log (up to ~0.7 MB, ~1 ms on
     /// a laptop).
     pub(super) fn take_changes(&mut self) -> Vec<(PathBuf, Option<Vec<u8>>)> {
-        let c = std::mem::take(&mut self.changes);
+        let c = mem::take(&mut self.changes);
         let var = |name: &str| self.dir.join("var").join(name);
         let mut files = vec![];
         if c.sessions {
@@ -885,7 +885,7 @@ mod tests {
     fn unknown_values_dont_lose_a_file() {
         let dir = tempfile::tempdir().unwrap();
         let calls = dir.path().join("var/calls");
-        std::fs::create_dir_all(&calls).unwrap();
+        fs::create_dir_all(&calls).unwrap();
         let entry = |status: &str, direction: &str| json!({"id": status, "peer": "bob", "direction": direction, "video": true, "started": "2026-12-21T09:00:00Z", "status": status});
         let file = json!({
             "name": "Alice",
@@ -893,7 +893,7 @@ mod tests {
             "push": [{"token": "t1", "platform": "windows", "session": "s"}, {"token": "t2", "platform": "android", "session": "s"}],
             "lang": "de",
         });
-        std::fs::write(calls.join("alice.json"), file.to_string()).unwrap();
+        fs::write(calls.join("alice.json"), file.to_string()).unwrap();
         let mut st = State::new(dir.path());
         let d = st.user("alice");
         assert_eq!(d.name, "Alice");
@@ -911,7 +911,7 @@ mod tests {
         let platforms: Vec<Platform> = d.push.iter().map(|p| p.platform).collect();
         assert_eq!(platforms, [Platform::Unknown, Platform::Android]);
         assert_eq!(d.lang, Lang::Unset);
-        let left: Vec<_> = std::fs::read_dir(&calls).unwrap().collect();
+        let left: Vec<_> = fs::read_dir(&calls).unwrap().collect();
         assert_eq!(left.len(), 1, "not set aside");
         let written: Value = serde_json::from_slice(&to_json(d)).unwrap();
         assert_eq!(

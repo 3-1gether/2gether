@@ -34,8 +34,9 @@ phone without a new app.
 - In a call, a tap on your own picture makes it big, then just your photo or initials, then small
   again, with a little wobble. With the buttons hidden it moves to the very top, as it already
   moved to the very bottom, and the ⋮ button stays readable over a bright picture.
-- Under the hood (galene 0.3): the server's code follows Rust's usual style, with no unsafe code
-  and simpler locking, and a wrong password always counts only against whoever typed it.
+- Under the hood (galene 0.4): the server's code follows Google's Rust style guide, checked by
+  the tools, with no unsafe code and simpler locking, and a wrong password always counts only
+  against whoever typed it.
 
 ## 1.9.7 (2026-12-20)
 
