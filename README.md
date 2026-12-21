@@ -36,7 +36,7 @@ Galène (meetings in a group need Galène's web client, `-static <galene>/static
 Flags (Galène's): `-http`, `-insecure`, `-data`, `-groups`, `-recordings`, `-static`
 (serve another web client, e.g. Galène's `static/`), `-udp-range port` (one shared UDP
 port) or `-udp-range lo-hi` (a port per connection), `-turn` (built-in TURN server,
-`auto` by default, `""` to disable), `-relay-only`, `-mdns`. `TWOGETHER_DEBUG=1` logs every
+`auto` by default, `""` to disable), `-relay-only`, `-mdns`. `GALENE_DEBUG=1` logs every
 signalling message.
 
 One-to-one video and voice calls (accounts, contacts, ringing, push to the Android and iOS apps) are
