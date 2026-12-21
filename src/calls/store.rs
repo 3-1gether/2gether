@@ -2,11 +2,13 @@
 //! password and sign-in links for accounts with one (`data/var/call-invites.json`), per-user name, contacts,
 //! history and push tokens (`data/var/calls/<username>.json`) and picture
 //! (`data/var/calls/avatars/<username>.jpg`), the back office's log of finished calls
-//! (`data/var/call-log.json`), the server's name (`data/var/call-server.json`), ringing and active calls, and open event sockets.  Everything sits behind one lock; files are small and rewritten whole.
+//! (`data/var/call-log.json`), the server's name (`data/var/call-server.json`), ringing and active calls, and open event sockets.  Everything sits behind one lock; files are small and rewritten whole, by one thread without the lock ([`write_changes`]).
 
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 use std::path::{Path, PathBuf};
-use std::time::Duration;
+use std::sync::atomic::{AtomicU64, Ordering};
+use std::sync::{Condvar, Mutex, OnceLock, mpsc};
+use std::time::{Duration, Instant};
 
 use serde::{Deserialize, Serialize};
 use serde_json::{Value, json};
@@ -107,7 +109,8 @@ pub struct Call {
     pub video: bool,
     pub started: OffsetDateTime,
     pub answered: Option<OffsetDateTime>,
-    pub tokens: Vec<String>,
+    /// The passes to its group, with whose they are.
+    pub tokens: Vec<(String, String)>,
     /// People added during the call (a group call once there is one).
     pub added: Vec<Added>,
     /// The caller or callee, once they left a group call.
@@ -116,6 +119,8 @@ pub struct Call {
     pub quality: Vec<(String, Quality)>,
     /// How the callee's phone rings, as it said (`POST calls/<id>/ringer`): the one most likely heard.
     pub ringer: Option<Value>,
+    /// The caller asked the callee's phones to ring louder (once a call: each ask rings them all again).
+    pub louder: bool,
 }
 
 /// One person's connection during an answered call, from samples of what the server receives
@@ -213,6 +218,12 @@ impl Call {
         self.added.iter().filter(|a| a.state == "ringing")
     }
 
+    /// Ringing for `user` to answer: the callee of a call not yet answered, or someone added.
+    pub fn ringing_for(&self, user: &str) -> bool {
+        (self.callee == user && self.answered.is_none())
+            || self.ringing_added().any(|a| a.user == user)
+    }
+
     /// Ringing for `user` (unanswered, or an add), or `user` ringing someone with it: busy for
     /// any other call then. Someone in an answered call can still be rung (call waiting).
     pub fn rings(&self, user: &str) -> bool {
@@ -242,6 +253,21 @@ pub struct State {
     pub conns: HashMap<String, Vec<Conn>>,
     pub ring_timeout: Duration,
     pub grace: Duration,
+    /// The calls each account may start at once (see `new_call`), and when that was counted.
+    pub call_credit: HashMap<String, (f64, Instant)>,
+    changes: Changes,
+}
+
+/// The files changed since the writer last took them; it writes each as it is then, so many
+/// changes make one write.
+#[derive(Default)]
+struct Changes {
+    sessions: bool,
+    invites: bool,
+    log: bool,
+    server: bool,
+    /// By username: write the file (true), or remove it (false: the account was deleted).
+    users: HashMap<String, bool>,
 }
 
 /// `data/var/call-server.json`.
@@ -280,9 +306,11 @@ fn read_json<T: serde::de::DeserializeOwned + Default>(path: &Path) -> T {
 pub fn write_file(path: &Path, data: &[u8]) -> std::io::Result<()> {
     use std::io::Write;
     use std::os::unix::fs::{DirBuilderExt, OpenOptionsExt};
+    // A name of its own: two uploads of one picture are written at the same time.
+    static NEXT: AtomicU64 = AtomicU64::new(0);
     let mut tmp = path.as_os_str().to_owned();
-    tmp.push(".tmp");
-    let _ = std::fs::remove_file(&tmp); // the mode applies only to a new file
+    tmp.push(format!(".{}.tmp", NEXT.fetch_add(1, Ordering::Relaxed)));
+    let _ = std::fs::remove_file(&tmp); // the mode applies only to a new file (one a crash left)
     let r = path
         .parent()
         .map_or(Ok(()), |d| {
@@ -303,6 +331,7 @@ pub fn write_file(path: &Path, data: &[u8]) -> std::io::Result<()> {
         })
         .and_then(|()| std::fs::rename(&tmp, path));
     if let Err(e) = &r {
+        let _ = std::fs::remove_file(&tmp);
         // The directory, not the file: its name can be a username.
         let dir = path.parent().unwrap_or(path).display();
         log::info!("Write a file in {dir}: {e}");
@@ -310,8 +339,65 @@ pub fn write_file(path: &Path, data: &[u8]) -> std::io::Result<()> {
     r
 }
 
-fn write_json(path: &Path, v: &impl Serialize) {
-    let _ = write_file(path, &serde_json::to_vec(v).unwrap_or_default());
+fn to_json(v: &impl Serialize) -> Vec<u8> {
+    serde_json::to_vec(v).unwrap_or_default()
+}
+
+/// Changes so far, each counted with the state's lock held; and how many of them are on disk.
+static CHANGED: AtomicU64 = AtomicU64::new(0);
+static WRITTEN: Mutex<u64> = Mutex::new(0);
+static ON_DISK: Condvar = Condvar::new();
+
+/// Counts a change and wakes the writer thread (started the first time), unless it is already due
+/// to run. Called with the state's lock held.
+fn wake_writer() {
+    CHANGED.fetch_add(1, Ordering::Relaxed);
+    static WAKE: OnceLock<mpsc::SyncSender<()>> = OnceLock::new();
+    let wake = WAKE.get_or_init(|| {
+        let (tx, rx) = mpsc::sync_channel(1);
+        std::thread::spawn(move || {
+            for () in rx {
+                write_changes();
+            }
+        });
+        tx
+    });
+    let _ = wake.try_send(());
+}
+
+/// Held while the changes are written: one run at a time (the writer thread's, or a flush), so a
+/// file's last write is its latest state.
+pub(super) static WRITING: Mutex<()> = Mutex::new(());
+
+/// Writes the files changed since the last time, without the lock: on an SD card each takes tens
+/// of ms, and every request needs the lock.
+pub fn write_changes() {
+    let _one = WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    let (files, upto) = {
+        let mut st = super::lock();
+        (st.take_changes(), CHANGED.load(Ordering::Relaxed))
+    };
+    for (path, data) in files {
+        let _ = match data {
+            Some(data) => write_file(&path, &data),
+            None => std::fs::remove_file(&path),
+        };
+    }
+    let mut written = WRITTEN.lock().unwrap_or_else(|e| e.into_inner());
+    *written = (*written).max(upto);
+    ON_DISK.notify_all();
+}
+
+/// Waits until every change so far is on disk, as the writer thread writes them. Not by writing
+/// them here: the writer, done, takes its turn again at once while changes keep coming, and this
+/// could wait for ever.
+pub fn written() {
+    let want = {
+        let _st = super::lock();
+        CHANGED.load(Ordering::Relaxed)
+    };
+    let written = WRITTEN.lock().unwrap_or_else(|e| e.into_inner());
+    drop(ON_DISK.wait_while(written, |w| *w < want));
 }
 
 fn secs(var: &str, default: u64) -> Duration {
@@ -323,8 +409,39 @@ fn secs(var: &str, default: u64) -> Duration {
     )
 }
 
+/// Removes what writes cut short by a crash left in `var` ([`write_file`]'s `<file>.<n>.tmp`, and
+/// `<file>.tmp` from servers before): nothing else would, and they can hold a deleted account's
+/// data, which backups would keep. Only those: data files and pictures.
+fn remove_leftovers(var: &Path) {
+    let leftover = |name: &str| {
+        let Some(file) = name.strip_suffix(".tmp") else {
+            return false;
+        };
+        let file = match file.rsplit_once('.') {
+            Some((f, n)) if !n.is_empty() && n.bytes().all(|b| b.is_ascii_digit()) => f,
+            _ => file,
+        };
+        file.ends_with(".json") || file.ends_with(".jpg")
+    };
+    let mut n = 0;
+    for dir in [var.to_owned(), var.join("calls"), var.join("calls/avatars")] {
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            if e.file_name().to_str().is_some_and(leftover)
+                && e.file_type().is_ok_and(|t| t.is_file())
+                && std::fs::remove_file(e.path()).is_ok()
+            {
+                n += 1;
+            }
+        }
+    }
+    if n > 0 {
+        log::info!("Calls: removed {n} temporary files that a crash left");
+    }
+}
+
 impl State {
     pub fn new(dir: &Path) -> State {
+        remove_leftovers(&dir.join("var"));
         let mut sessions: HashMap<String, Session> =
             read_json(&dir.join("var").join("call-sessions.json"));
         let now = OffsetDateTime::now_utc();
@@ -343,7 +460,41 @@ impl State {
             conns: HashMap::new(),
             ring_timeout: secs("TWOGETHER_RING_TIMEOUT_SECS", 45),
             grace: secs("TWOGETHER_CALL_GRACE_SECS", 30),
+            call_credit: HashMap::new(),
+            changes: Changes::default(),
         }
+    }
+
+    /// What changed, for the writer: each file with its content now, or None to remove it.
+    /// Only serialising happens under the lock: small files, and the log (up to ~0.7 MB, ~1 ms on
+    /// a laptop).
+    pub(super) fn take_changes(&mut self) -> Vec<(PathBuf, Option<Vec<u8>>)> {
+        let c = std::mem::take(&mut self.changes);
+        let var = |name: &str| self.dir.join("var").join(name);
+        let mut files = vec![];
+        if c.sessions {
+            files.push((var("call-sessions.json"), Some(to_json(&self.sessions))));
+        }
+        if c.invites {
+            files.push((var("call-invites.json"), Some(to_json(&self.invites))));
+        }
+        if c.log {
+            files.push((var("call-log.json"), Some(to_json(&self.log))));
+        }
+        if c.server {
+            let name = self.server_name.clone();
+            files.push((var("call-server.json"), Some(to_json(&ServerFile { name }))));
+        }
+        files.extend(c.users.into_iter().filter_map(|(name, write)| {
+            // One to write is in memory: save_user loads it, forget leaves it empty.
+            let data = if write {
+                Some(to_json(self.users.get(&name)?))
+            } else {
+                None
+            };
+            Some((self.user_file(&name), data))
+        }));
+        files
     }
 
     fn user_file(&self, name: &str) -> PathBuf {
@@ -367,27 +518,19 @@ impl State {
         (d.name.clone(), d.avatar)
     }
 
-    pub fn save_invites(&self) {
-        write_json(
-            &self.dir.join("var").join("call-invites.json"),
-            &self.invites,
-        );
+    pub fn save_invites(&mut self) {
+        self.changes.invites = true;
+        wake_writer();
     }
 
-    pub fn save_server(&self) {
-        write_json(
-            &self.dir.join("var").join("call-server.json"),
-            &ServerFile {
-                name: self.server_name.clone(),
-            },
-        );
+    pub fn save_server(&mut self) {
+        self.changes.server = true;
+        wake_writer();
     }
 
-    pub fn save_sessions(&self) {
-        write_json(
-            &self.dir.join("var").join("call-sessions.json"),
-            &self.sessions,
-        );
+    pub fn save_sessions(&mut self) {
+        self.changes.sessions = true;
+        wake_writer();
     }
 
     /// A user's data, read from disk the first time.  Calls that were ringing or active
@@ -407,32 +550,31 @@ impl State {
         self.users.get_mut(name).expect("inserted above")
     }
 
-    /// Forgets a deleted account: its data and picture.
+    /// Forgets a deleted account: its data and picture. Its data stays in memory, empty, so
+    /// nothing reads back the file before the writer removes it.
     pub fn forget(&mut self, name: &str) {
-        self.users.remove(name);
-        let _ = std::fs::remove_file(self.user_file(name));
+        self.users.insert(name.to_owned(), UserData::default());
+        self.changes.users.insert(name.to_owned(), false);
+        wake_writer();
         let _ = std::fs::remove_file(self.avatar_file(name));
     }
 
     pub fn save_user(&mut self, name: &str) {
-        let file = self.user_file(name);
-        write_json(&file, self.user(name));
+        self.user(name); // in memory, where the writer takes it from
+        self.changes.users.insert(name.to_owned(), true);
+        wake_writer();
     }
 
-    /// Usernames with a data file (for push token moves).
+    /// Usernames with data, in a file or so far only in memory (for push token moves).
     pub fn known_users(&self) -> Vec<String> {
+        let mut names: HashSet<String> = self.users.keys().cloned().collect();
         let dir = self.dir.join("var").join("calls");
-        let Ok(rd) = std::fs::read_dir(dir) else {
-            return vec![];
-        };
-        rd.filter_map(|e| {
-            e.ok()?
-                .file_name()
-                .to_str()?
-                .strip_suffix(".json")
-                .map(str::to_owned)
-        })
-        .collect()
+        for e in std::fs::read_dir(dir).into_iter().flatten().flatten() {
+            if let Some(u) = e.file_name().to_str().and_then(|n| n.strip_suffix(".json")) {
+                names.insert(u.to_owned());
+            }
+        }
+        names.into_iter().collect()
     }
 
     pub fn add_history(&mut self, name: &str, e: Entry) {
@@ -442,11 +584,12 @@ impl State {
         self.save_user(name);
     }
 
-    // shortcut: rewrites up to 1000 calls (~1 MB) when one ends, fine at a few calls an hour; append to a file if that grows.
+    // shortcut: the writer rewrites up to 1000 calls (~0.7 MB, serialised under the lock) after calls end, fine at a few calls an hour; append to a file if that grows.
     pub fn log_call(&mut self, call: Value) {
         self.log.insert(0, call);
         self.log.truncate(MAX_LOG);
-        write_json(&self.dir.join("var").join("call-log.json"), &self.log);
+        self.changes.log = true;
+        wake_writer();
     }
 
     pub fn update_history(&mut self, name: &str, id: &str, f: impl FnOnce(&mut Entry)) {

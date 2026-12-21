@@ -23,6 +23,18 @@ struct Env {
     data: tempfile::TempDir,
 }
 
+/// The writer done before the directories go: it would make them again.
+impl Drop for Env {
+    fn drop(&mut self) {
+        store::write_changes();
+    }
+}
+
+/// Every change on disk, for a test that looks at the files.
+fn flush() {
+    assert!(super::flush(Duration::from_secs(10)), "flushed");
+}
+
 /// A clean server: accounts alice, bob and carol in the calls group.
 fn setup(registration: bool) -> Env {
     galene::set_app(crate::app()); // its routes in galene::web::router()
@@ -209,6 +221,7 @@ async fn sessions() {
     assert_eq!(code, StatusCode::UNAUTHORIZED);
 
     // Stored hashed.
+    flush();
     let file = std::fs::read_to_string(env.data.path().join("var/call-sessions.json")).unwrap();
     assert!(!file.contains(&s) && file.contains(&session_hash(&s)));
 
@@ -708,10 +721,11 @@ async fn call_accept_end() {
         assert_eq!(h["status"], "completed");
         assert!(h["ended"].is_string());
     }
-    assert!(
-        config::tokens().get(ta).is_err() && config::tokens().get(tb).is_err(),
-        "tokens revoked"
-    );
+    // Revoked in the background (each a write of the tokens file).
+    until("tokens revoked", || {
+        config::tokens().get(ta).is_err() && config::tokens().get(tb).is_err()
+    })
+    .await;
     assert!(permission(group, ta).is_err());
     assert_eq!(
         api("POST", &format!("calls/{id}/end"), &b1, Value::Null)
@@ -755,7 +769,7 @@ async fn decline_cancel_missed() {
     );
     assert_eq!(history(&a).await[0]["status"], "declined");
     assert_eq!(history(&b).await[0]["status"], "declined");
-    assert!(config::tokens().get(&token).is_err());
+    until("token revoked", || config::tokens().get(&token).is_err()).await;
     assert_eq!(
         api("POST", &format!("calls/{id}/decline"), &b, Value::Null)
             .await
@@ -900,6 +914,53 @@ fn join(
     Ok((g, d))
 }
 
+/// A call's chat goes when the call ends (Galène keeps an empty group's for hours), not when
+/// someone leaves a group call that goes on.
+#[tokio::test]
+async fn a_calls_chat_ends_with_it() {
+    let _serial = galene::SERIAL.lock().await;
+    let _env = setup(false);
+    let (a, b, c) = (
+        login("alice", "alice-pw").await,
+        login("bob", "bob-pw-1").await,
+        login("carol", "carol-pw").await,
+    );
+    let (_, call) = api("POST", "calls", &a, json!({"to": "bob"})).await;
+    let id = call["id"].as_str().unwrap();
+    let act = |s: &str, action: &str, body: Value| {
+        let (s, path) = (s.to_owned(), format!("calls/{id}/{action}"));
+        async move { api("POST", &path, &s, body).await.0 }
+    };
+    act(&b, "accept", Value::Null).await;
+    let (g, _) = join(
+        call["group"].as_str().unwrap(),
+        call["token"].as_str().unwrap(),
+    )
+    .unwrap();
+    g.add_to_chat_history(galene::group::ChatEntry {
+        id: "m1".into(),
+        source: "alice-client".into(),
+        user: Some("alice".into()),
+        time: std::time::SystemTime::now(),
+        kind: String::new(),
+        value: None,
+    });
+    act(&a, "add", json!({"to": "carol"})).await;
+    let (_, carols) = api("POST", &format!("calls/{id}/accept"), &c, Value::Null).await;
+    act(&c, "end", Value::Null).await;
+    until("carol's pass revoked", || {
+        config::tokens()
+            .get(carols["token"].as_str().unwrap())
+            .is_err()
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(100)).await;
+    assert_eq!(g.chat_history().len(), 1, "the call goes on");
+    act(&a, "end", Value::Null).await;
+    assert!(!lock().calls.contains_key(id));
+    until("the chat cleared", || g.chat_history().is_empty()).await;
+}
+
 #[tokio::test]
 async fn ends_when_both_leave() {
     let _serial = galene::SERIAL.lock().await;
@@ -939,10 +1000,10 @@ async fn ends_when_both_leave() {
     assert_eq!(ea.wait("ended").await, json!({"type": "ended", "id": id}));
     assert!(t0.elapsed() >= Duration::from_millis(1000));
     assert_eq!(history(&a).await[0]["status"], "completed");
-    assert!(
-        join(group, call["token"].as_str().unwrap()).is_err(),
-        "token revoked"
-    );
+    until("token revoked", || {
+        join(group, call["token"].as_str().unwrap()).is_err()
+    })
+    .await;
 }
 
 #[tokio::test]
@@ -1457,7 +1518,10 @@ async fn adding_people() {
     assert_eq!(history(&b).await[0]["status"], "active");
     // Her token went with her (with it a client could join again, unseen); theirs still work.
     let group = call["group"].as_str().unwrap();
-    assert!(permission(group, call["token"].as_str().unwrap()).is_err());
+    until("her token revoked", || {
+        permission(group, call["token"].as_str().unwrap()).is_err()
+    })
+    .await;
     assert!(permission(group, acc["token"].as_str().unwrap()).is_ok());
     assert_eq!(
         act(&a, &id, "add", json!({"to": "alice"})).await.0,
@@ -1980,6 +2044,7 @@ async fn back_office() {
     );
     let d = login("dave", "dave-password-2").await;
     api("PUT", "name", &d, json!({"name": "Old Dave"})).await;
+    flush();
     assert!(env.data.path().join("var/calls/dave.json").exists());
     assert_eq!(
         api("DELETE", "admin/accounts/dave", &a, Value::Null)
@@ -1991,6 +2056,7 @@ async fn back_office() {
         api("GET", "me", &d, Value::Null).await.0,
         StatusCode::UNAUTHORIZED
     );
+    flush();
     assert!(!env.data.path().join("var/calls/dave.json").exists());
     assert!(
         row(
@@ -2455,9 +2521,10 @@ async fn invite_links() {
         "https://calls.example:8443/calls/#u=bob",
         "a web view can't open apps"
     );
+    // Only the Play app opens it: any app can claim twogether://, and invite links carry codes.
     let fallback = "https%3A%2F%2Fcalls.example%3A8443%2Fcalls%2F%23u%3Dbob";
     let want = format!(
-        "intent://calls.example:8443/calls/?u=bob#Intent;scheme=twogether;S.browser_fallback_url={fallback};end"
+        "intent://calls.example:8443/calls/?u=bob#Intent;scheme=twogether;package=you.me.twogether;S.browser_fallback_url={fallback};end"
     );
     assert_eq!(go("/invite/bob", phone).await, (StatusCode::FOUND, want));
     // Whatever a username holds can't break out of its place in the URL.
@@ -2489,6 +2556,13 @@ async fn invite_links() {
         go("/invite/bob?signin=Zz9", desktop).await.1,
         "https://calls.example:8443/calls/#u=bob&signin=Zz9"
     );
+    let (_, signin) = go("/invite/bob?signin=Zz9", phone).await;
+    assert!(
+        signin.starts_with(
+            "intent://calls.example:8443/calls/?u=bob&signin=Zz9#Intent;scheme=twogether;package=you.me.twogether;"
+        ),
+        "{signin}"
+    );
 }
 
 #[tokio::test]
@@ -2496,7 +2570,11 @@ async fn first_administrator() {
     let _serial = galene::SERIAL.lock().await;
     galene::set_app(crate::app());
     galene::init_test_server(true, &std::env::temp_dir());
-    let (groups, data) = (tempfile::tempdir().unwrap(), tempfile::tempdir().unwrap());
+    let env = Env {
+        _groups: tempfile::tempdir().unwrap(),
+        data: tempfile::tempdir().unwrap(),
+    };
+    let (groups, data) = (&env._groups, &env.data);
     galene::config::init(groups.path(), data.path());
     init(data.path(), groups.path());
 
@@ -2697,6 +2775,17 @@ async fn avatars() {
         StatusCode::NOT_FOUND
     );
     assert_eq!(api("GET", "me", &a, Value::Null).await.1["avatar"], 0);
+
+    // A version only once its picture is on disk: one that can't be written gets none.
+    let avatars = env.data.path().join("var/calls/avatars");
+    std::fs::remove_dir_all(&avatars).unwrap();
+    std::fs::write(&avatars, "not a directory").unwrap();
+    assert_eq!(
+        raw("PUT", "avatar", &a, jpeg(100)).await.0,
+        StatusCode::INTERNAL_SERVER_ERROR
+    );
+    assert_eq!(api("GET", "me", &a, Value::Null).await.1["avatar"], 0);
+    assert!(eb.pending().iter().all(|e| e["type"] != "profile"));
 }
 
 // ---------- push ----------
@@ -2742,7 +2831,12 @@ async fn mock_fcm(seen: Arc<StdMutex<Mock>>) -> String {
                 assert_eq!(headers["authorization"], "Bearer access-1");
                 let m: Value = serde_json::from_slice(&body).unwrap();
                 let dead = m["message"]["token"] == "dead-device";
+                let slow = m["message"]["token"] == "slow-device";
                 seen.lock().unwrap().messages.push(m);
+                if slow {
+                    // Holds up the one sender: what comes meanwhile waits in the queue.
+                    tokio::time::sleep(Duration::from_millis(500)).await;
+                }
                 if dead {
                     let details = json!([{"@type": "type.googleapis.com/google.firebase.fcm.v1.FcmError", "errorCode": "UNREGISTERED"}]);
                     return reply(StatusCode::NOT_FOUND, json!({"error": {"code": 404, "status": "NOT_FOUND", "details": details}}));
@@ -3075,7 +3169,22 @@ async fn push_messages() {
         ea.pending().iter().all(|e| e["type"] != "ringer"),
         "vibrate is less than sound: not sent"
     );
+    // Once a call: asked again, nothing more is sent (the next push is the answer's).
+    for _ in 0..3 {
+        assert_eq!(
+            api("POST", &louder, &a, Value::Null).await.0,
+            StatusCode::NO_CONTENT
+        );
+    }
     api("POST", &format!("calls/{id}/accept"), &b, Value::Null).await;
+    until("cancelled push", || {
+        seen.lock().unwrap().messages.len() == 13
+    })
+    .await;
+    assert_eq!(
+        seen.lock().unwrap().messages[12]["message"]["data"]["type"],
+        "cancelled"
+    );
     assert_eq!(
         api("POST", &louder, &a, Value::Null).await.0,
         StatusCode::CONFLICT,
@@ -3193,6 +3302,74 @@ async fn push_messages() {
     })
     .await;
     assert_eq!(last()["data"], from_bob);
+
+    // A push that waited in the queue past its time isn't sent: its call has stopped ringing.
+    let n = seen.lock().unwrap().messages.len();
+    let to = |token: &str| {
+        vec![push::Target {
+            user: "carol".into(),
+            token: token.into(),
+            server: "http://localhost".into(),
+            platform: "android".into(),
+        }]
+    };
+    let ring = json!({"type": "incoming", "id": "x"});
+    push::send(to("too-late"), ring.clone(), Some(Duration::ZERO));
+    push::send(to("in-time"), ring, Some(Duration::from_secs(30)));
+    until("the push in time", || {
+        seen.lock().unwrap().messages.len() == n + 1
+    })
+    .await;
+    let m = last();
+    assert_eq!(
+        (&m["token"], &m["android"]["ttl"]),
+        (&json!("in-time"), &json!("30s"))
+    );
+
+    // A call that ends while its pushes still wait in the queue costs neither its incoming nor
+    // its cancelled push (a burst of calls would hold up everyone's ringing); a loud ring that
+    // waits goes too, but the cancelled push follows a ring that went.
+    let n = seen.lock().unwrap().messages.len();
+    let ring = Some(Duration::from_secs(30));
+    push::send(
+        to("carol-tablet"),
+        json!({"type": "incoming", "id": "y"}),
+        ring,
+    );
+    until("the ring", || seen.lock().unwrap().messages.len() == n + 1).await;
+    push::send(
+        to("slow-device"),
+        json!({"type": "incoming", "id": "z"}),
+        ring,
+    );
+    assert_eq!(tokens_of("bob"), ["bob-device", "bob-phone"]);
+    let (_, call) = api("POST", "calls", &a, json!({"to": "bob"})).await;
+    let cancel = format!("calls/{}/cancel", call["id"].as_str().unwrap());
+    api("POST", &cancel, &a, Value::Null).await;
+    let loud = json!({"type": "incoming", "id": "y", "loud": "1"});
+    push::send(to("carol-tablet"), loud, ring);
+    push::send(
+        to("carol-tablet"),
+        json!({"type": "cancelled", "id": "y"}),
+        None,
+    );
+    until("the cancelled push", || {
+        seen.lock().unwrap().messages.len() == n + 3
+    })
+    .await;
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    let sent: Vec<Value> = seen.lock().unwrap().messages[n..]
+        .iter()
+        .map(|m| json!([m["message"]["token"], m["message"]["data"]["type"]]))
+        .collect();
+    assert_eq!(
+        sent,
+        [
+            json!(["carol-tablet", "incoming"]),
+            json!(["slow-device", "incoming"]),
+            json!(["carol-tablet", "cancelled"])
+        ]
+    );
 }
 
 // ---------- the back office's past calls ----------
@@ -3437,7 +3614,10 @@ async fn deleted_or_reset_accounts_leave_their_calls() {
     let (code, _) = api("POST", "admin/invites/carol", &a, json!({"reset": true})).await;
     assert_eq!(code, StatusCode::OK);
     assert_eq!(lock().calls[&id].joined(), vec!["alice", "bob"]);
-    assert!(permission(&group, tc["token"].as_str().unwrap()).is_err());
+    until("her token revoked", || {
+        permission(&group, tc["token"].as_str().unwrap()).is_err()
+    })
+    .await;
     assert!(permission(&group, tb["token"].as_str().unwrap()).is_ok());
 
     // Bob deleted: alice would be alone, so the call ends, with every token.
@@ -3446,7 +3626,10 @@ async fn deleted_or_reset_accounts_leave_their_calls() {
         StatusCode::NO_CONTENT
     );
     assert!(!lock().calls.contains_key(&id));
-    assert!(permission(&group, call["token"].as_str().unwrap()).is_err());
+    until("the tokens revoked", || {
+        permission(&group, call["token"].as_str().unwrap()).is_err()
+    })
+    .await;
 
     // A call still ringing for someone deleted ends as declined.
     let (code, call) = api("POST", "calls", &a, json!({"to": "carol"})).await;
@@ -3555,16 +3738,21 @@ async fn password_guessing_waits() {
     for _ in 0..5 {
         assert_eq!(login_as("guess").await, StatusCode::UNAUTHORIZED);
     }
-    // Now even the right password waits; other accounts don't.
-    assert_eq!(login_as("bob-pw-1").await, StatusCode::TOO_MANY_REQUESTS);
+    // Now even the right password waits, answered as a wrong one; other accounts don't.
+    assert_eq!(login_as("bob-pw-1").await, StatusCode::UNAUTHORIZED);
     login("alice", "alice-pw").await;
     galene_config::throttle::reset();
     login("bob", "bob-pw-1").await;
 }
 
-/// A login from `peer`, as the web server sees it.
-async fn login_from(peer: &str, user: &str, pw: &str) -> StatusCode {
-    let peer: std::net::SocketAddr = format!("{peer}:40000").parse().unwrap();
+/// A login from `peer`, as the web server sees it: the status and the body.
+async fn login_from(peer: &str, user: &str, pw: &str) -> (StatusCode, Value) {
+    login_via(galene::web::router(), peer, user, pw).await
+}
+
+/// [`login_from`] through `app`, which many can share.
+async fn login_via(app: Router, peer: &str, user: &str, pw: &str) -> (StatusCode, Value) {
+    let peer = std::net::SocketAddr::new(peer.parse().unwrap(), 40000);
     let req = HttpRequest::builder()
         .method("POST")
         .uri("http://localhost/calls-api/v1/login")
@@ -3573,7 +3761,18 @@ async fn login_from(peer: &str, user: &str, pw: &str) -> StatusCode {
             json!({"username": user, "password": pw}).to_string(),
         ))
         .unwrap();
-    galene::web::router().oneshot(req).await.unwrap().status()
+    let res = app.oneshot(req).await.unwrap();
+    let code = res.status();
+    let body = axum::body::to_bytes(res.into_body(), usize::MAX)
+        .await
+        .unwrap();
+    (code, serde_json::from_slice(&body).unwrap_or(Value::Null))
+}
+
+/// Whether `user` waits for `peer`'s next password.
+fn waits(peer: &str, user: &str) -> bool {
+    use galene_config::throttle;
+    throttle::from_sender(peer.parse().ok(), || throttle::wait("calls", user)).is_some()
 }
 
 #[tokio::test]
@@ -3582,26 +3781,105 @@ async fn a_guesser_waits_alone_and_learns_no_names() {
     let _env = setup(false);
     galene_config::throttle::enable(true);
     let (guesser, owner) = ("203.0.113.5", "203.0.113.6");
+    let wrong = (
+        StatusCode::UNAUTHORIZED,
+        json!({"error": "wrong username or password"}),
+    );
     for _ in 0..5 {
-        assert_eq!(
-            login_from(guesser, "bob", "guess").await,
-            StatusCode::UNAUTHORIZED
-        );
-        // A name that isn't an account's counts the same: the wait doesn't tell which exist.
-        assert_eq!(
-            login_from(guesser, "nobody", "guess").await,
-            StatusCode::UNAUTHORIZED
-        );
+        assert_eq!(login_from(guesser, "bob", "guess").await, wrong);
+        assert_eq!(login_from(guesser, "nobody", "guess").await, wrong);
     }
+    // Bob's account waits, and answers even his password as a wrong one: as for a name that isn't
+    // an account's, which isn't counted at all.
+    assert!(waits(guesser, "bob") && !waits(guesser, "nobody"));
     for user in ["bob", "nobody"] {
-        assert_eq!(
-            login_from(guesser, user, "bob-pw-1").await,
-            StatusCode::TOO_MANY_REQUESTS,
-            "{user}"
-        );
+        assert_eq!(login_from(guesser, user, "bob-pw-1").await, wrong, "{user}");
     }
     // Bob himself, from elsewhere, isn't kept out by someone else's guesses.
-    assert_eq!(login_from(owner, "bob", "bob-pw-1").await, StatusCode::OK);
+    assert_eq!(login_from(owner, "bob", "bob-pw-1").await.0, StatusCode::OK);
+    galene_config::throttle::reset();
+}
+
+/// Wrong Basic credentials for the back office, too, make only their sender wait, though they
+/// are checked in a task of their own (in_turn), where Galène can't see the sender.
+#[tokio::test]
+async fn a_basic_guesser_waits_alone() {
+    let _serial = galene::SERIAL.lock().await;
+    let _env = setup(false);
+    galene_config::throttle::enable(true);
+    let (guesser, owner) = ("203.0.113.8", "203.0.113.9");
+    let basic = |peer: &str, user: &str, pw: &str| {
+        let creds = base64::engine::general_purpose::STANDARD.encode(format!("{user}:{pw}"));
+        let peer = std::net::SocketAddr::new(peer.parse().unwrap(), 40000);
+        let req = HttpRequest::builder()
+            .uri("http://localhost/calls-api/v1/admin/accounts")
+            .header("Authorization", format!("Basic {creds}"))
+            .extension(axum::extract::ConnectInfo(peer))
+            .body(Body::empty())
+            .unwrap();
+        async move { galene::web::router().oneshot(req).await.unwrap().status() }
+    };
+    for _ in 0..5 {
+        for user in ["root", "bob"] {
+            let code = basic(guesser, user, "guess").await;
+            assert_eq!(code, StatusCode::UNAUTHORIZED);
+        }
+    }
+    assert!(waits(guesser, "bob") && !waits(owner, "bob"));
+    assert_eq!(
+        basic(guesser, "root", "root-pw").await,
+        StatusCode::UNAUTHORIZED
+    );
+    // The global administrator (config.json) and bob, from elsewhere, aren't kept out.
+    assert_eq!(basic(owner, "root", "root-pw").await, StatusCode::OK);
+    assert_eq!(login_from(owner, "bob", "bob-pw-1").await.0, StatusCode::OK);
+    galene_config::throttle::reset();
+}
+
+/// The oracle a wait would be: after a flood of made-up names (which used to push an account's
+/// count out of the throttle's table before theirs, or theirs before it), a waiting account still
+/// answers as a made-up name does, its own password included; and so do 20 guesses at once.
+#[tokio::test(flavor = "multi_thread")]
+async fn a_waiting_account_answers_as_a_made_up_name() {
+    let _serial = galene::SERIAL.lock().await;
+    let _env = setup(false);
+    galene_config::throttle::enable(true);
+    let guesser = "203.0.113.7";
+    for _ in 0..5 {
+        login_from(guesser, "bob", "guess").await;
+    }
+    assert!(waits(guesser, "bob"));
+    // More than the table holds (10,000) had each counted for its sender and for everyone.
+    let (app, mut flood) = (galene::web::router(), tokio::task::JoinSet::new());
+    for i in 0..6000 {
+        let (app, peer, name) = (
+            app.clone(),
+            format!("2001:db8:7:{i:x}::1"),
+            format!("made-up-{i}"),
+        );
+        flood.spawn(async move { login_via(app, &peer, &name, "guess").await.0 });
+    }
+    while let Some(code) = flood.join_next().await {
+        assert_eq!(code.unwrap(), StatusCode::UNAUTHORIZED);
+    }
+    assert!(waits(guesser, "bob"), "still counted");
+    let bob = login_from(guesser, "bob", "bob-pw-1").await;
+    assert_eq!(bob, login_from(guesser, "nobody", "bob-pw-1").await);
+    assert_eq!(bob.0, StatusCode::UNAUTHORIZED);
+    // 20 at once, each name from a sender of its own: the same 20 answers.
+    let burst = |user: &'static str, peer: &'static str| async move {
+        let mut set = tokio::task::JoinSet::new();
+        for _ in 0..20 {
+            set.spawn(login_from(peer, user, "guess"));
+        }
+        set.join_all().await
+    };
+    let (account, made_up) = (
+        burst("bob", "198.51.100.71").await,
+        burst("nobody-else", "198.51.100.72").await,
+    );
+    assert_eq!(account, made_up);
+    assert!(account.iter().all(|a| *a == bob), "{account:?}");
     galene_config::throttle::reset();
 }
 
@@ -3658,6 +3936,72 @@ async fn call_tokens_go_with_a_restart() {
     init(env.data.path(), env._groups.path());
     assert!(permission(group, acc["token"].as_str().unwrap()).is_err());
     assert!(config::tokens().get(&old).is_err());
+}
+
+/// The rooms group holds a person to so many Galène connections in all their calls together: a
+/// new server's file says so, an older one's gets the field with the rest of it kept, and one the
+/// owner set stays; as long as the galene in use reads the field. One that doesn't (0.2.1)
+/// refuses the file with it, so then it goes, or no call would open.
+#[tokio::test]
+async fn connections_a_person_has_in_calls() {
+    let _serial = galene::SERIAL.lock().await;
+    let env = setup(false);
+    let groups = env._groups.path();
+    let rooms = groups.join("calls-rooms.json");
+    let read = || serde_json::from_slice::<Value>(&std::fs::read(&rooms).unwrap()).unwrap();
+    let known = clients_per_person_known();
+    let limited = |mut v: Value, n: u32| {
+        if known {
+            v["max-clients-per-user"] = json!(n);
+        }
+        v
+    };
+    let (a, b) = (
+        login("alice", "alice-pw").await,
+        login("bob", "bob-pw-1").await,
+    );
+    // alice's connections to a call: each let in (None) or what refused it.
+    let connections = |n: usize| {
+        let (a, b) = (a.clone(), b.clone());
+        async move {
+            let (_, call) = api("POST", "calls", &a, json!({"to": "bob"})).await;
+            let id = call["id"].as_str().unwrap();
+            api("POST", &format!("calls/{id}/accept"), &b, Value::Null).await;
+            let (group, token) = (
+                call["group"].as_str().unwrap(),
+                call["token"].as_str().unwrap(),
+            );
+            let joins: Vec<_> = (0..n).map(|_| join(group, token)).collect();
+            let answers: Vec<_> = joins
+                .iter()
+                .map(|r| r.as_ref().err().map(|e| format!("{e:?}")))
+                .collect();
+            for (g, d) in joins.into_iter().flatten() {
+                galene::group::del_client(&g, d.as_ref());
+            }
+            api("POST", &format!("calls/{id}/end"), &a, Value::Null).await;
+            answers
+        }
+    };
+    assert_eq!(read(), limited(json!({"auto-subgroups": true}), 4));
+    let fifth = known.then(|| r#"User("too many connections")"#.to_owned());
+    assert_eq!(connections(5).await, [None, None, None, None, fifth]);
+    let old = json!({"comment": "the calls", "auto-subgroups": true, "max-clients": 6});
+    std::fs::write(&rooms, old.to_string()).unwrap();
+    let other = r#"{"comment": "not the calls'", "auto-subgroups": true}"#;
+    std::fs::write(groups.join("other.json"), other).unwrap();
+    init(env.data.path(), groups);
+    assert_eq!(read(), limited(old.clone(), 4));
+    assert_eq!(
+        std::fs::read_to_string(groups.join("other.json")).unwrap(),
+        other
+    );
+    let mut owners = old.clone();
+    owners["max-clients-per-user"] = json!(8);
+    std::fs::write(&rooms, owners.to_string()).unwrap();
+    init(env.data.path(), groups);
+    assert_eq!(read(), limited(old, 8));
+    assert_eq!(connections(5).await, vec![None; 5]);
 }
 
 #[tokio::test]
@@ -3874,6 +4218,7 @@ async fn unreadable_files_are_kept() {
         api("PUT", "name", &a, json!({"name": "Alice"})).await.0,
         StatusCode::NO_CONTENT
     );
+    flush();
     let kept: Vec<String> = std::fs::read_dir(&dir)
         .unwrap()
         .filter_map(|e| e.ok()?.file_name().into_string().ok())
@@ -3886,4 +4231,658 @@ async fn unreadable_files_are_kept() {
     );
     assert!(kept[0].starts_with("alice.json.unreadable-"), "{kept:?}");
     assert_eq!(std::fs::read_to_string(dir.join(&kept[0])).unwrap(), half);
+}
+
+/// What writes cut short by a crash left (they can hold a deleted account's data) goes at the
+/// start; nothing else does.
+#[tokio::test]
+async fn a_crashs_leftovers_go_at_the_start() {
+    let _serial = galene::SERIAL.lock().await;
+    let env = setup(false);
+    let var = env.data.path().join("var");
+    std::fs::create_dir_all(var.join("calls/avatars")).unwrap();
+    let gone = [
+        "call-sessions.json.12.tmp",
+        "call-log.json.tmp",
+        "calls/mallory.json.3.tmp",
+        "calls/avatars/mallory.jpg.0.tmp",
+    ];
+    let kept = [
+        "call-server.json",
+        "calls/alice.json",
+        "calls/alice.json.unreadable-1765615200",
+        "calls/bob.json.x1.tmp",
+        "calls/bob.json.5.tmp.old",
+        "calls/avatars/bob.png.1.tmp",
+        "notes.tmp",
+        "tokens123",
+    ];
+    for f in gone.iter().chain(&kept) {
+        std::fs::write(var.join(f), "{}").unwrap();
+    }
+    std::fs::create_dir(var.join("calls/carol.json.7.tmp")).unwrap();
+    init(env.data.path(), env._groups.path());
+    for f in gone {
+        assert!(!var.join(f).exists(), "{f}");
+    }
+    for f in kept.iter().chain(&["calls/carol.json.7.tmp"]) {
+        assert!(var.join(f).exists(), "{f}");
+    }
+}
+
+// ---------- the data files ----------
+
+/// The name in a user's data file, if it has one.
+fn name_in_file(env: &Env, user: &str) -> Option<String> {
+    let data = std::fs::read(env.data.path().join(format!("var/calls/{user}.json"))).ok()?;
+    let v: Value = serde_json::from_slice(&data).unwrap();
+    Some(v["name"].as_str()?.to_owned())
+}
+
+/// One thread writes the data files, without the lock, each as it is when it gets to it.
+#[tokio::test]
+async fn data_files_are_written_by_one_thread() {
+    let _serial = galene::SERIAL.lock().await;
+    let env = setup(false);
+    let file = |user: &str| env.data.path().join(format!("var/calls/{user}.json"));
+
+    // Many changes make one write of each file, with what is there then.
+    {
+        let mut st = lock();
+        for i in 0..100 {
+            st.user("alice").name = format!("Alice {i}");
+            st.save_user("alice");
+            st.save_sessions();
+        }
+        let files = st.take_changes();
+        assert_eq!(files.len(), 2, "alice's and the sessions");
+        let (_, alice) = files
+            .iter()
+            .find(|(p, _)| p.ends_with("alice.json"))
+            .unwrap();
+        let alice: Value = serde_json::from_slice(alice.as_ref().unwrap()).unwrap();
+        assert_eq!(alice["name"], "Alice 99");
+        assert!(st.take_changes().is_empty(), "taken");
+    }
+    // In order: the last change is the one on disk.
+    let a = login("alice", "alice-pw").await;
+    for i in 0..20 {
+        api("PUT", "name", &a, json!({"name": format!("Alice {i}")})).await;
+    }
+    flush();
+    assert_eq!(name_in_file(&env, "alice").as_deref(), Some("Alice 19"));
+
+    // A deleted account is empty at once, though its file is still there; a save just before
+    // doesn't bring it back.
+    lock().user("bob").name = "Bob".into();
+    lock().save_user("bob");
+    flush();
+    assert_eq!(name_in_file(&env, "bob").as_deref(), Some("Bob"));
+    {
+        let mut st = lock();
+        st.user("bob").name = "Bob B.".into();
+        st.save_user("bob");
+        st.forget("bob");
+        assert!(file("bob").exists(), "the writer waits for the lock");
+        assert_eq!(st.user("bob").name, "", "not read back from it");
+    }
+    flush();
+    assert!(!file("bob").exists());
+    // Made again (an account with the same username): its new data, not the removal.
+    {
+        let mut st = lock();
+        st.forget("bob");
+        st.user("bob").name = "New Bob".into();
+        st.save_user("bob");
+    }
+    flush();
+    assert_eq!(name_in_file(&env, "bob").as_deref(), Some("New Bob"));
+
+    // Someone whose file isn't written yet counts as known (push tokens move between accounts).
+    {
+        let mut st = lock();
+        st.user("carol").contacts.push("alice".into());
+        st.save_user("carol");
+        assert!(!file("carol").exists());
+        assert!(st.known_users().contains(&"carol".to_owned()));
+    }
+    // A restart writes what is left first.
+    lock().user("carol").name = "Carol".into();
+    lock().save_user("carol");
+    init(env.data.path(), env._groups.path());
+    assert_eq!(lock().user("carol").name, "Carol");
+}
+
+#[tokio::test]
+async fn an_account_keeps_so_many_sessions() {
+    let _serial = galene::SERIAL.lock().await;
+    let _env = setup(false);
+    let first = login("alice", "alice-pw").await;
+    let mut ev = listen(&first);
+    api("POST", "push", &first, json!({"token": "alice-old-phone"})).await;
+    let b = login("bob", "bob-pw-1").await;
+    // Newer sessions, as logins would make them (faster than bcrypt).
+    let s = lock().sessions[&session_hash(&first)].clone();
+    for i in 0..MAX_SESSIONS - 2 {
+        let later = Session {
+            expires: now() + time::Duration::days(SESSION_DAYS),
+            ..s.clone()
+        };
+        lock().sessions.insert(format!("later-{i}"), later);
+    }
+    let last = login("alice", "alice-pw").await;
+    assert_eq!(
+        api("GET", "me", &first, Value::Null).await.0,
+        StatusCode::OK,
+        "32: all kept"
+    );
+    // One more: the oldest goes, with its push token and event socket.
+    let newest = login("alice", "alice-pw").await;
+    let closed = tokio::time::timeout(Duration::from_secs(10), ev.rx.recv()).await;
+    assert_eq!(closed, Ok(Some(None)), "socket asked to close");
+    ev.close();
+    assert_eq!(
+        api("GET", "me", &first, Value::Null).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    assert!(tokens_of("alice").is_empty());
+    for s in [&last, &newest, &b] {
+        assert_eq!(api("GET", "me", s, Value::Null).await.0, StatusCode::OK);
+    }
+    let alices = |st: &State| {
+        st.sessions
+            .values()
+            .filter(|s| s.username == "alice")
+            .count()
+    };
+    assert_eq!(alices(&lock()), MAX_SESSIONS);
+}
+
+/// A device ID is whatever an app says (another server's app could tell someone's): it replaces
+/// only the account's own entries. A token moves to the account that registered it last.
+#[tokio::test]
+async fn a_device_id_moves_nothing_between_accounts() {
+    let _serial = galene::SERIAL.lock().await;
+    let _env = setup(false);
+    let (a, c) = (
+        login("alice", "alice-pw").await,
+        login("carol", "carol-pw").await,
+    );
+    let register = |s: &str, token: &str, device: &str| {
+        let (s, body) = (s.to_owned(), json!({"token": token, "device": device}));
+        async move { api("POST", "push", &s, body).await.0 }
+    };
+    assert_eq!(
+        register(&a, "alice-phone", "dev-1").await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(
+        register(&c, "carol-junk", "dev-1").await,
+        StatusCode::NO_CONTENT
+    );
+    assert_eq!(tokens_of("alice"), ["alice-phone"], "still alice's");
+    assert_eq!(tokens_of("carol"), ["carol-junk"]);
+    // Her own app with a new token on the same device: the older entry goes.
+    register(&a, "alice-phone-2", "dev-1").await;
+    assert_eq!(tokens_of("alice"), ["alice-phone-2"]);
+    // The same token, though, belongs to whoever registered it last.
+    register(&c, "alice-phone-2", "dev-2").await;
+    assert!(tokens_of("alice").is_empty());
+    assert_eq!(tokens_of("carol"), ["carol-junk", "alice-phone-2"]);
+}
+
+/// A failed login takes the same time whether the account exists, has a password or not: so
+/// alike that a wait after bcrypt, or anything only some of them do, would show. So does a failed
+/// check of the back office's Basic credentials.
+#[tokio::test]
+async fn failed_logins_take_the_same_time() {
+    let _serial = galene::SERIAL.lock().await;
+    let _env = setup(false);
+    // dave has a pending invite: an account without a password, as the back office makes them.
+    config::store()
+        .update_user("calls", "dave", false, "", &UserDescription::default())
+        .unwrap();
+    // bob's password as the server keeps them: bcrypt, which only he needs checked.
+    let pw = Password::bcrypt("bob-pw-1", 8).unwrap();
+    let check = || {
+        let t0 = Instant::now();
+        assert!(!pw.matches("a-wrong-password").unwrap());
+        t0.elapsed()
+    };
+    // The fastest of a few each: a busy machine only makes some slower.
+    let bcrypt = (0..3).map(|_| check()).min().unwrap();
+    config::store()
+        .set_user_password("calls", "bob", false, pw)
+        .unwrap();
+    let basic = |user: &str| {
+        let creds = format!("{user}:a-wrong-password");
+        let creds = base64::engine::general_purpose::STANDARD.encode(creds);
+        HttpRequest::builder()
+            .uri("http://localhost/calls-api/v1/admin/accounts")
+            .header("Authorization", format!("Basic {creds}"))
+            .body(Body::empty())
+            .unwrap()
+    };
+    let mut fastest = vec![];
+    for user in ["nobody", "dave", "bob"] {
+        for via in ["login", "Basic"] {
+            let mut t = Duration::MAX;
+            for _ in 0..3 {
+                let t0 = Instant::now();
+                let code = if via == "login" {
+                    let body = json!({"username": user, "password": "a-wrong-password"});
+                    api("POST", "login", "", body).await.0
+                } else {
+                    galene::web::router()
+                        .oneshot(basic(user))
+                        .await
+                        .unwrap()
+                        .status()
+                };
+                assert_eq!(code, StatusCode::UNAUTHORIZED, "{user} {via}");
+                t = t.min(t0.elapsed());
+            }
+            assert!(t >= FAILED_CHECK, "{user} {via}: {t:?}");
+            fastest.push(t);
+        }
+    }
+    let spread = *fastest.iter().max().unwrap() - *fastest.iter().min().unwrap();
+    assert!(
+        spread < bcrypt / 2,
+        "{fastest:?}, one bcrypt check {bcrypt:?}"
+    );
+}
+
+/// Many failed logins at once for accounts take no longer than for made-up names, though only
+/// the accounts' need bcrypt: they take turns (`CHECKS`), and those whose turn doesn't come in
+/// time aren't checked. Bcrypt at cost 9 (~85 ms unoptimised) stands for a slow server.
+#[tokio::test(flavor = "multi_thread")]
+async fn failed_logins_at_once_take_the_same_time() {
+    let _serial = galene::SERIAL.lock().await;
+    let _env = setup(false);
+    let turns = CHECKS.available_permits();
+    let pw = Password::bcrypt("a-password", 9).unwrap();
+    for i in 0..50 {
+        let (store, user) = (config::store(), format!("user-{i}"));
+        let default = UserDescription::default();
+        store
+            .update_user("calls", &user, false, "", &default)
+            .unwrap();
+        store
+            .set_user_password("calls", &user, false, pw.clone())
+            .unwrap();
+    }
+    // Two at once for each of 50 names: as many as one name may have checked at once.
+    let at_once = |prefix: &'static str| async move {
+        let mut set = tokio::task::JoinSet::new();
+        for i in 0..100 {
+            set.spawn(async move {
+                let t0 = Instant::now();
+                let user = format!("{prefix}-{}", i / 2);
+                let body = json!({"username": user, "password": "a-wrong-password"});
+                (api("POST", "login", "", body).await.0, t0.elapsed())
+            });
+        }
+        let mut times = vec![];
+        for (code, t) in set.join_all().await {
+            assert_eq!(code, StatusCode::UNAUTHORIZED, "{prefix}");
+            times.push(t);
+        }
+        times.sort();
+        times
+    };
+    let accounts = at_once("user").await;
+    until("their checks", || CHECKS.available_permits() == turns).await;
+    let made_up = at_once("nobody").await;
+    let late = FAILED_CHECK + Duration::from_millis(100);
+    assert!(
+        accounts[0] >= FAILED_CHECK && accounts[99] < late && made_up[99] < late,
+        "accounts {accounts:?}, made-up names {made_up:?}"
+    );
+    // The right password still gets in, though its check takes longer than a failure's answer.
+    let pw = Password::bcrypt("bob-pw-1", 11).unwrap();
+    config::store()
+        .set_user_password("calls", "bob", false, pw)
+        .unwrap();
+    login("bob", "bob-pw-1").await;
+}
+
+/// One account's logins over and over, even with its right password (which nothing limits), don't
+/// take another's turn: a name has two checks at once, and more fail as a wrong password.
+#[tokio::test(flavor = "multi_thread")]
+async fn one_accounts_logins_dont_hold_up_anothers() {
+    let _serial = galene::SERIAL.lock().await;
+    let _env = setup(false);
+    let turns = CHECKS.available_permits();
+    for (user, pw) in [("alice", "alice-pw"), ("bob", "bob-pw-1")] {
+        let pw = Password::bcrypt(pw, 9).unwrap();
+        config::store()
+            .set_user_password("calls", user, false, pw)
+            .unwrap();
+    }
+    let stop = Arc::new(std::sync::atomic::AtomicBool::new(false));
+    let mut alice = tokio::task::JoinSet::new();
+    for _ in 0..8 * turns {
+        let stop = stop.clone();
+        alice.spawn(async move {
+            let mut codes = vec![];
+            while !stop.load(Ordering::Relaxed) {
+                let body = json!({"username": "alice", "password": "alice-pw"});
+                codes.push(api("POST", "login", "", body).await.0);
+            }
+            codes
+        });
+    }
+    tokio::time::sleep(Duration::from_millis(400)).await;
+    for _ in 0..5 {
+        login("bob", "bob-pw-1").await;
+    }
+    stop.store(true, Ordering::Relaxed);
+    let codes: Vec<StatusCode> = alice.join_all().await.into_iter().flatten().collect();
+    assert!(codes.contains(&StatusCode::OK), "alice too");
+    assert!(
+        codes
+            .iter()
+            .all(|c| [StatusCode::OK, StatusCode::UNAUTHORIZED].contains(c))
+    );
+}
+
+/// An accept whose pass was made (without the lock) as the call stopped ringing: the pass isn't
+/// used, and goes again (call_action revokes what act leaves).
+#[tokio::test]
+async fn an_accept_too_late_uses_no_pass() {
+    let _serial = galene::SERIAL.lock().await;
+    let _env = setup(false);
+    let (a, b) = (
+        login("alice", "alice-pw").await,
+        login("bob", "bob-pw-1").await,
+    );
+    let (_, call) = api("POST", "calls", &a, json!({"to": "bob"})).await;
+    let id = call["id"].as_str().unwrap().to_owned();
+    let pass = new_token(call["group"].as_str().unwrap().into(), "bob".into())
+        .await
+        .unwrap();
+    api("POST", &format!("calls/{id}/cancel"), &a, Value::Null).await;
+    let mut token = Some(pass.clone());
+    let bob = session_auth(&b).unwrap();
+    let r = act(id, "accept".into(), &bob, Bytes::new(), &mut token);
+    assert_eq!(r.unwrap_err().0, StatusCode::NOT_FOUND);
+    assert_eq!(token, Some(pass), "left to revoke");
+}
+
+/// Accounts change through a store of their own (Galène's flushes the file to disk under the lock
+/// every request and join reads accounts through): Galène's still sees each change at once, even
+/// one that keeps the file's size and, with a coarse clock, its time.
+#[tokio::test]
+async fn account_changes_are_seen_at_once() {
+    let _serial = galene::SERIAL.lock().await;
+    let env = setup(false);
+    let file = env._groups.path().join("calls.json");
+    let set = |pw: &'static str| {
+        let file = file.clone();
+        change_accounts(move |store| {
+            let before = std::fs::metadata(&file)?.modified()?;
+            store.set_user_password("calls", "alice", false, Password::plain(pw))?;
+            // Within one tick of a coarse clock: the time it had.
+            std::fs::File::open(&file)?.set_modified(before)?;
+            Ok(())
+        })
+    };
+    set("alice-pw").await.unwrap().unwrap(); // written as the store writes it
+    assert!(
+        account("calls", "alice").is_some(),
+        "read, and kept, by Galène's store"
+    );
+    set("alice-PW").await.unwrap().unwrap(); // the same size
+    assert_eq!(
+        account("calls", "alice").unwrap().password,
+        Password::plain("alice-PW")
+    );
+    login("alice", "alice-PW").await;
+}
+
+/// Pictures are written without the lock: two uploads of one write the same file at the same
+/// time, each through a temporary file of its own.
+#[test]
+fn a_file_written_twice_at_once() {
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("alice.jpg");
+    let (start, failed) = (std::sync::Barrier::new(8), AtomicU64::new(0));
+    std::thread::scope(|s| {
+        for i in 0..8u8 {
+            let (path, start, failed) = (&path, &start, &failed);
+            s.spawn(move || {
+                for _ in 0..50 {
+                    start.wait();
+                    if store::write_file(path, &[i; 100_000]).is_err() {
+                        failed.fetch_add(1, Ordering::Relaxed);
+                    }
+                }
+            });
+        }
+    });
+    assert_eq!(failed.into_inner(), 0, "writes failed");
+    let left: Vec<_> = std::fs::read_dir(dir.path()).unwrap().collect();
+    assert_eq!(left.len(), 1, "no temporary file left");
+    let data = std::fs::read(&path).unwrap();
+    assert!(
+        data.len() == 100_000 && data.iter().all(|b| *b == data[0]),
+        "one whole write"
+    );
+}
+
+/// An account starts so many calls at once, then one every so often: each rings phones and
+/// makes a pass to revoke.
+#[tokio::test]
+async fn calls_at_once() {
+    let _serial = galene::SERIAL.lock().await;
+    let _env = setup(false);
+    let (a, b) = (
+        login("alice", "alice-pw").await,
+        login("bob", "bob-pw-1").await,
+    );
+    let call = |s: &str| {
+        let s = s.to_owned();
+        async move {
+            let (code, v) = api("POST", "calls", &s, json!({"to": "carol"})).await;
+            if code == StatusCode::CREATED {
+                let cancel = format!("calls/{}/cancel", v["id"].as_str().unwrap());
+                api("POST", &cancel, &s, Value::Null).await;
+            }
+            (code, v)
+        }
+    };
+    for _ in 0..CALLS_AT_ONCE as usize {
+        assert_eq!(call(&a).await.0, StatusCode::CREATED);
+    }
+    let (code, v) = call(&a).await;
+    assert_eq!(
+        (code, v["error"].as_str()),
+        (
+            StatusCode::TOO_MANY_REQUESTS,
+            Some("Too many calls. Try again in a minute.")
+        )
+    );
+    assert_eq!(call(&b).await.0, StatusCode::CREATED, "only alice's");
+    // A while later, one more.
+    {
+        let mut st = lock();
+        let at = &mut st.call_credit.get_mut("alice").unwrap().1;
+        *at = at.checked_sub(CALL_EVERY).unwrap();
+    }
+    assert_eq!(call(&a).await.0, StatusCode::CREATED);
+    assert_eq!(call(&a).await.0, StatusCode::TOO_MANY_REQUESTS);
+}
+
+/// An account deleted, or made, is on disk before the answer: after a crash, an account made
+/// with a deleted one's username would otherwise find its data.
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // the writer held up, as by a slow disk
+async fn account_changes_are_on_disk_before_the_answer() {
+    let _serial = galene::SERIAL.lock().await;
+    let env = setup(false);
+    make_alice_admin();
+    let a = login("alice", "alice-pw").await;
+    lock().user("bob").name = "Old Bob".into();
+    lock().save_user("bob");
+    flush();
+    let held = |a: &str, method: &'static str, path: &'static str, body: Value| {
+        let a = a.to_owned();
+        let slow = store::WRITING.lock().unwrap_or_else(|e| e.into_inner());
+        let req = tokio::spawn(async move { api(method, path, &a, body).await.0 });
+        async move {
+            tokio::time::sleep(Duration::from_millis(300)).await;
+            assert!(!req.is_finished(), "{method} {path} waits for the disk");
+            drop(slow);
+            req.await.unwrap()
+        }
+    };
+    let gone = held(&a, "DELETE", "admin/accounts/bob", Value::Null).await;
+    assert_eq!(gone, StatusCode::NO_CONTENT);
+    assert_eq!(name_in_file(&env, "bob"), None);
+    let body = json!({"username": "bob", "name": "New Bob"});
+    assert_eq!(
+        held(&a, "POST", "admin/accounts", body).await,
+        StatusCode::CREATED
+    );
+    assert_eq!(name_in_file(&env, "bob").as_deref(), Some("New Bob"));
+}
+
+/// An invite or sign-in link that is used, or that a password the back office sets ends, is gone
+/// from the disk before the password is set or the session's token goes out: after a crash it
+/// would sign in without the password (an invite's code does, once the account has one). So is a
+/// link that a reset or a new link replaces, before the password goes or the answer.
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // the writer held up, as by a slow disk
+async fn a_used_link_is_gone_from_the_disk_first() {
+    let _serial = galene::SERIAL.lock().await;
+    let env = setup(false);
+    make_alice_admin();
+    let a = login("alice", "alice-pw").await;
+    let (_, dave) = api("POST", "admin/accounts", &a, json!({"username": "dave"})).await;
+    let (_, bob) = api("POST", "admin/sign-ins/bob", &a, Value::Null).await;
+    let (_, carol) = api("POST", "admin/sign-ins/carol", &a, Value::Null).await;
+    let (_, alice) = api("POST", "admin/sign-ins/alice", &a, Value::Null).await;
+    api("POST", "admin/accounts", &a, json!({"username": "eve"})).await;
+    flush();
+    // The code on the disk of the account's invite or link (null: none).
+    let on_disk = |user: &str| {
+        let data = std::fs::read(env.data.path().join("var/call-invites.json")).unwrap();
+        serde_json::from_slice::<Value>(&data).unwrap()[user]["code"].clone()
+    };
+    for (user, link) in [
+        ("dave", &dave),
+        ("bob", &bob),
+        ("carol", &carol),
+        ("alice", &alice),
+    ] {
+        assert_eq!(on_disk(user), link["code"], "{user}");
+    }
+    assert!(!on_disk("eve").is_null());
+    let password = |user: &str| account("calls", user).unwrap().password;
+    let (bobs, carols, eves) = (password("bob"), password("carol"), password("eve"));
+    let slow = store::WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    let body = json!({"username": "dave", "code": dave["code"], "password": "dave-password"});
+    let claim = tokio::spawn(api("POST", "claim", "", body));
+    let body = json!({"username": "bob", "code": bob["code"]});
+    let sign_in = tokio::spawn(api("POST", "sign-in", "", body));
+    let admin = |method: &'static str, path: &'static str, body: Value| {
+        let a = a.clone();
+        tokio::spawn(async move { api(method, path, &a, body).await })
+    };
+    let set = admin(
+        "PUT",
+        "admin/passwords/eve",
+        json!({"password": "eve-password"}),
+    );
+    let reset = admin("POST", "admin/invites/carol", json!({"reset": true}));
+    let new_link = admin("POST", "admin/sign-ins/alice", Value::Null);
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    for r in [&claim, &sign_in, &set, &reset, &new_link] {
+        assert!(!r.is_finished(), "waits for the disk");
+    }
+    assert!(password("dave").kind.is_empty());
+    assert!(password("eve") == eves && password("carol") == carols);
+    drop(slow);
+    assert_eq!(claim.await.unwrap().0, StatusCode::OK);
+    assert_eq!(sign_in.await.unwrap().0, StatusCode::OK);
+    assert_eq!(set.await.unwrap().0, StatusCode::NO_CONTENT);
+    let (code, carols_invite) = reset.await.unwrap();
+    assert_eq!(code, StatusCode::OK);
+    let (code, alices_link) = new_link.await.unwrap();
+    assert_eq!(code, StatusCode::OK);
+    for user in ["dave", "bob", "eve"] {
+        assert!(on_disk(user).is_null(), "{user}");
+    }
+    assert_eq!(on_disk("carol"), carols_invite["code"]);
+    assert_eq!(on_disk("alice"), alices_link["code"]);
+    assert!(password("eve") != eves && password("bob") == bobs);
+    assert!(password("carol").kind.is_empty());
+    let bobs_sessions = lock()
+        .sessions
+        .values()
+        .filter(|s| s.username == "bob")
+        .count();
+    assert_eq!(bobs_sessions, 1);
+    // carol's old link can't choose her password.
+    let body = json!({"username": "carol", "code": carol["code"], "password": "mallory-pw"});
+    assert_eq!(api("POST", "claim", "", body).await.0, StatusCode::GONE);
+}
+
+/// A request dropped while it waits for the disk (its client gave up) doesn't stop halfway: the
+/// invite it used still sets the password chosen, the link it used has made its session, and the
+/// password the back office set is set, its account's phones still signed in.
+#[tokio::test]
+#[allow(clippy::await_holding_lock)] // the writer held up, as by a slow disk
+async fn a_dropped_request_doesnt_stop_halfway() {
+    let _serial = galene::SERIAL.lock().await;
+    let _env = setup(false);
+    make_alice_admin();
+    let a = login("alice", "alice-pw").await;
+    let (_, dave) = api("POST", "admin/accounts", &a, json!({"username": "dave"})).await;
+    api("POST", "admin/accounts", &a, json!({"username": "eve"})).await;
+    let (_, bob) = api("POST", "admin/sign-ins/bob", &a, Value::Null).await;
+    let c = login("carol", "carol-pw").await;
+    flush();
+    let slow = store::WRITING.lock().unwrap_or_else(|e| e.into_inner());
+    let body = json!({"username": "dave", "code": dave["code"], "password": "dave-password"});
+    let claim = tokio::spawn(api("POST", "claim", "", body));
+    let body = json!({"username": "bob", "code": bob["code"]});
+    let sign_in = tokio::spawn(api("POST", "sign-in", "", body));
+    let set = |user: &str, pw: &str| {
+        let (path, body, a) = (
+            format!("admin/passwords/{user}"),
+            json!({"password": pw}),
+            a.clone(),
+        );
+        tokio::spawn(async move { api("PUT", &path, &a, body).await })
+    };
+    let (eves, carols) = (set("eve", "eve-password"), set("carol", "carol-password"));
+    tokio::time::sleep(Duration::from_millis(300)).await;
+    // Dropped, as the web server drops a request whose client closed the connection.
+    for r in [&claim, &sign_in, &eves, &carols] {
+        assert!(!r.is_finished(), "waits for the disk");
+        r.abort();
+    }
+    drop(slow);
+    let changed = |user: &str, pw: &str| {
+        account("calls", user)
+            .unwrap()
+            .password
+            .matches(pw)
+            .unwrap_or(false)
+    };
+    until("dave's password", || changed("dave", "dave-password")).await;
+    until("eve's password", || changed("eve", "eve-password")).await;
+    until("carol's password", || changed("carol", "carol-password")).await;
+    login("dave", "dave-password").await;
+    login("eve", "eve-password").await;
+    let me = api("GET", "me", &c, Value::Null).await.0;
+    assert_eq!(me, StatusCode::OK, "carol's phone still signed in");
+    let bobs_sessions = lock()
+        .sessions
+        .values()
+        .filter(|s| s.username == "bob")
+        .count();
+    assert_eq!(bobs_sessions, 1, "the link's");
 }

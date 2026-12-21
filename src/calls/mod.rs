@@ -65,6 +65,7 @@ impl Default for Settings {
 }
 
 static DATA_DIR: RwLock<PathBuf> = RwLock::new(PathBuf::new());
+static GROUPS_DIR: RwLock<PathBuf> = RwLock::new(PathBuf::new());
 static STATE: LazyLock<Mutex<State>> = LazyLock::new(|| Mutex::new(State::new(&data_dir())));
 
 fn data_dir() -> PathBuf {
@@ -125,6 +126,8 @@ pub fn settings() -> Settings {
 /// tests, which starts from a clean state).
 pub fn init(data_dir: &Path, groups_dir: &Path) {
     *DATA_DIR.write().unwrap() = data_dir.to_owned();
+    *GROUPS_DIR.write().unwrap() = groups_dir.to_owned();
+    store::write_changes(); // a test's restart: what the state before changed, on disk first
     *lock() = State::new(data_dir);
     push::init();
     backup::start(groups_dir);
@@ -162,6 +165,9 @@ pub fn init(data_dir: &Path, groups_dir: &Path) {
         Ok(_) => {}
         Err(_) => create_group(groups_dir, &group, "{\"users\": {}}\n"),
     }
+    // Before Galène reads it: see limit_clients.
+    let file = groups_dir.join(format!("{rooms}.json"));
+    limit_clients(&file);
     match config::store().get_description(&rooms) {
         Ok(d)
             if !d.auto_subgroups
@@ -174,8 +180,65 @@ pub fn init(data_dir: &Path, groups_dir: &Path) {
             )
         }
         Ok(_) => {}
-        Err(_) => create_group(groups_dir, &rooms, "{\"auto-subgroups\": true}\n"),
+        Err(_) => {
+            create_group(groups_dir, &rooms, "{\"auto-subgroups\": true}\n");
+            limit_clients(&file);
+        }
     }
+}
+
+/// Galène connections a person may have open in calls, all their calls together: a call's pass
+/// would otherwise open any number, each with its own ports. The rooms group's
+/// "max-clients-per-user", which its calls share.
+const CLIENTS_PER_PERSON: u32 = 4;
+
+/// Whether the galene in use reads "max-clients-per-user": a field it knows comes back when a
+/// description is written out. galene-config 0.2.1 doesn't, and refuses a group file that has it
+/// (it reads them strictly: any field it doesn't know), so no call would open.
+fn clients_per_person_known() -> bool {
+    serde_json::from_value::<galene_config::Description>(json!({"max-clients-per-user": 1}))
+        .ok()
+        .and_then(|d| serde_json::to_value(d).ok())
+        .is_some_and(|d| d.get("max-clients-per-user").is_some())
+}
+
+/// Gives the rooms group's file (`file`) "max-clients-per-user" if it has none (older servers made
+/// it without), or takes it out for a galene that doesn't read it (one rolled back, say). As JSON,
+/// so whatever else the file says stays.
+fn limit_clients(file: &Path) {
+    let desc = std::fs::read(file)
+        .ok()
+        .and_then(|d| serde_json::from_slice(&d).ok());
+    let Some(Value::Object(mut desc)) = desc else {
+        return;
+    };
+    let known = clients_per_person_known();
+    match (known, desc.contains_key("max-clients-per-user")) {
+        (true, false) => desc.insert("max-clients-per-user".into(), json!(CLIENTS_PER_PERSON)),
+        (false, true) => desc.remove("max-clients-per-user"),
+        _ => return,
+    };
+    let mut data = serde_json::to_vec_pretty(&desc).unwrap_or_default();
+    data.push(b'\n');
+    if store::write_file(file, &data).is_ok() {
+        let what = if known {
+            "added"
+        } else {
+            "removed (this galene can't read it)"
+        };
+        log::info!("Calls: {}: \"max-clients-per-user\" {what}", file.display());
+    }
+}
+
+/// Waits until every change is on disk, for at most `within` (a disk that hangs): main calls it
+/// once the server has stopped, so a restart loses nothing.
+pub fn flush(within: Duration) -> bool {
+    let (tx, rx) = std::sync::mpsc::channel();
+    std::thread::spawn(move || {
+        store::write_changes();
+        let _ = tx.send(());
+    });
+    rx.recv_timeout(within).is_ok()
 }
 
 fn create_group(groups_dir: &Path, group: &str, json: &str) {
@@ -199,6 +262,33 @@ fn account(group: &str, user: &str) -> Option<UserDescription> {
         .as_ref()?
         .get(user)
         .cloned()
+}
+
+/// Changes the accounts (the calls group's file) on another thread, one change at a time, through
+/// a store of its own: Galène's holds its lock while it flushes the file to disk (tens of ms on an
+/// SD card), and every request, and every join, reads accounts through it.
+async fn change_accounts<T: Send + 'static>(
+    change: impl FnOnce(&galene_config::GroupStore) -> Result<T, ConfError> + Send + 'static,
+) -> Result<Result<T, ConfError>, ApiError> {
+    static ONE: Mutex<()> = Mutex::new(());
+    let (groups, data) = (GROUPS_DIR.read().unwrap().clone(), data_dir());
+    let file = groups.join(format!("{}.json", settings().group));
+    blocking(move || {
+        let _one = ONE.lock().unwrap_or_else(|e| e.into_inner());
+        let mtime = |f: &Path| std::fs::metadata(f).and_then(|m| m.modified());
+        let before = mtime(&file);
+        let r = change(&galene_config::GroupStore::new(groups, data));
+        // Galène's store sees a change by the file's size and time: a new password keeps the size,
+        // and a coarse clock can give two writes the same time.
+        if let (Ok(_), Ok(before), Ok(after)) = (&r, before, mtime(&file))
+            && after <= before
+        {
+            let later = before + Duration::from_millis(1);
+            let _ = std::fs::File::open(&file).and_then(|f| f.set_modified(later));
+        }
+        r
+    })
+    .await
 }
 
 fn fingerprint(pw: &Password) -> String {
@@ -335,6 +425,14 @@ async fn blocking<T: Send + 'static>(
     tokio::task::spawn_blocking(f).await.map_err(internal)
 }
 
+/// Runs `f` to its end in a task of its own, even if the request is dropped (its client gave up):
+/// for the rest of a change that mustn't stop halfway.
+async fn whole<T: Send + 'static>(
+    f: impl Future<Output = T> + Send + 'static,
+) -> Result<T, ApiError> {
+    tokio::spawn(f).await.map_err(internal)
+}
+
 /// An authenticated request: the user and the SHA-256 (hex) of their session token.
 pub struct Auth {
     pub user: String,
@@ -368,6 +466,9 @@ fn auth(headers: &HeaderMap) -> Result<Auth, ApiError> {
     session_auth(&galene::web::bearer(headers))
 }
 
+/// The most sessions an account keeps (its phones and browsers): each login makes one.
+const MAX_SESSIONS: usize = 32;
+
 fn new_session(user: &str, pw: &Password) -> String {
     let token = random(32);
     let mut st = lock();
@@ -380,6 +481,18 @@ fn new_session(user: &str, pw: &Password) -> String {
     };
     st.sessions
         .insert(hex(&Sha256::digest(token.as_bytes())), s);
+    // The oldest go, with their push tokens and event sockets: a loop of logins would otherwise
+    // pile them up, in memory and in the file, for 180 days.
+    let mut mine: Vec<(OffsetDateTime, String)> = st
+        .sessions
+        .iter()
+        .filter(|(_, s)| s.username == user)
+        .map(|(h, s)| (s.expires, h.clone()))
+        .collect();
+    mine.sort();
+    let extra = mine.len().saturating_sub(MAX_SESSIONS);
+    let old: Vec<String> = mine.into_iter().take(extra).map(|(_, h)| h).collect();
+    st.revoke(|h, _| old.iter().any(|o| o == h));
     st.save_sessions();
     token
 }
@@ -482,9 +595,9 @@ async fn register(body: Bytes) -> ApiResult {
     let pw = hash_password(c.password).await?;
     let (g, u, p) = (group.clone(), c.username.clone(), pw.clone());
     // As the admin API does: create the user, then set its password.
-    blocking(move || {
-        config::store().update_user(&g, &u, false, "", &UserDescription::default())?;
-        config::store().set_user_password(&g, &u, false, p)
+    change_accounts(move |store| {
+        store.update_user(&g, &u, false, "", &UserDescription::default())?;
+        store.set_user_password(&g, &u, false, p)
     })
     .await?
     .map_err(|e| match e {
@@ -499,20 +612,88 @@ async fn register(body: Bytes) -> ApiResult {
     ))
 }
 
+/// How long a failed password check takes from its start, whatever failed: bcrypt (cost 8) runs
+/// only for an account with a password, ~13 ms on a laptop and, by estimate, 50–60 ms on a
+/// Raspberry Pi 4; 300 ms leaves room for five times that on a Pi busy with other work.
+const FAILED_CHECK: Duration = Duration::from_millis(300);
+
+/// Password checks running at once: half the cores. Those beyond wait their turn, so that a flood
+/// of them leaves cores to calls, and to answers: an account's failures, which bcrypt runs for,
+/// come no later than a made-up name's.
+static CHECKS: LazyLock<tokio::sync::Semaphore> = LazyLock::new(|| {
+    let cores = std::thread::available_parallelism().map_or(1, |n| n.get());
+    tokio::sync::Semaphore::new((cores / 2).max(1))
+});
+
+/// Checks of one username at once (waiting for their turn or running): a right password isn't
+/// limited, so one account's logins could otherwise take everyone's turns.
+const CHECKS_PER_NAME: usize = 2;
+
+/// A check of a username in flight (see CHECKS_PER_NAME), till it is dropped.
+struct InFlight(String);
+
+static IN_FLIGHT: Mutex<std::collections::BTreeMap<String, usize>> =
+    Mutex::new(std::collections::BTreeMap::new());
+
+impl InFlight {
+    fn take(name: &str) -> Option<InFlight> {
+        let mut all = IN_FLIGHT.lock().unwrap_or_else(|e| e.into_inner());
+        let n = all.entry(name.to_owned()).or_default();
+        (*n < CHECKS_PER_NAME).then(|| {
+            *n += 1;
+            InFlight(name.to_owned())
+        })
+    }
+}
+
+impl Drop for InFlight {
+    fn drop(&mut self) {
+        let mut all = IN_FLIGHT.lock().unwrap_or_else(|e| e.into_inner());
+        if let Some(n) = all.get_mut(&self.0) {
+            *n -= 1;
+            if *n == 0 {
+                all.remove(&self.0);
+            }
+        }
+    }
+}
+
+/// Runs `check`, a password check for `name` of a request that `arrived` then, in its turn: what
+/// it found, or None (as a wrong password) if the name has too many in flight, or its turn hasn't
+/// come in the first half of FAILED_CHECK, which leaves the rest for the check. One started is
+/// waited for: a right password on a busy server gets in late rather than not at all. In a task
+/// of its own, which keeps the turn until the check ends, even if the request is dropped.
+async fn in_turn<T: Send + 'static>(
+    arrived: tokio::time::Instant,
+    name: &str,
+    check: impl Future<Output = Option<T>> + Send + 'static,
+) -> Option<T> {
+    let mine = InFlight::take(name)?;
+    let start_by = arrived + FAILED_CHECK / 2;
+    let task = tokio::spawn(async move {
+        let _mine = mine;
+        let _turn = tokio::time::timeout_at(start_by, CHECKS.acquire())
+            .await
+            .ok()?;
+        check.await
+    });
+    task.await.ok()?
+}
+
 /// Checks a password against the account, delaying failures as Galène does. After a few wrong
 /// ones from the same sender, that sender's passwords for the account aren't checked for a while
-/// (galene-config's throttle, shared with Galène's own password checks): 429. Names that don't
-/// exist count the same, so the 429 doesn't tell which do.
+/// (galene-config's throttle, shared with Galène's own password checks). Every failure gets the
+/// same answer at the same time: a wrong password, an account that waits (even with the right
+/// one), one without a password, a check whose turn didn't come (many at once), or a name that
+/// isn't an account's. So nothing tells which names are accounts, and those that aren't aren't
+/// counted.
 async fn verify(group: &str, user: &str, password: String) -> Result<Password, ApiError> {
     use galene_config::throttle;
+    let arrived = tokio::time::Instant::now();
     let who = galene::web::sender();
-    if throttle::from_sender(who, || throttle::wait(group, user)).is_some() {
-        return Err(err(
-            StatusCode::TOO_MANY_REQUESTS,
-            "Too many wrong passwords. Try again in a few minutes.",
-        ));
-    }
-    let entry = if valid_username(user) {
+    let entry = if valid_username(user)
+        && throttle::from_sender(who, || throttle::wait(group, user)).is_none()
+    {
         account(group, user)
     } else {
         None
@@ -520,23 +701,18 @@ async fn verify(group: &str, user: &str, password: String) -> Result<Password, A
     let (g, u) = (group.to_owned(), user.to_owned());
     let good = match entry {
         Some(a) => {
-            blocking(move || {
+            let check = blocking(move || {
+                // Refused unchecked (checks in flight took the last tries): as a wrong one.
                 throttle::from_sender(who, || throttle::matches(&g, &u, &a.password, &password))
                     .unwrap_or(false)
                     .then_some(a.password)
-            })
-            .await?
+            });
+            in_turn(arrived, user, async { check.await.ok().flatten() }).await
         }
-        None => {
-            // Not a name too long to be one: the table of failures would hold whatever was sent.
-            if valid_username(user) {
-                throttle::from_sender(who, || throttle::record(group, user, false));
-            }
-            None
-        }
+        None => None,
     };
     if good.is_none() {
-        tokio::time::sleep(Duration::from_millis(200)).await;
+        tokio::time::sleep_until(arrived + FAILED_CHECK).await;
     }
     good.ok_or_else(|| err(StatusCode::UNAUTHORIZED, "wrong username or password"))
 }
@@ -673,11 +849,18 @@ async fn claim(body: Bytes) -> ApiResult {
         st.invites.remove(&c.username);
         st.save_invites();
     }
+    // Gone from the disk before the password is set: after a crash it would sign in without it.
+    // Whole: a request dropped while it waits would leave the invite used and no password.
     let (g, u, p) = (group.clone(), c.username.clone(), pw.clone());
-    blocking(move || config::store().set_user_password(&g, &u, false, p))
-        .await?
-        .map_err(internal)?;
-    log::info!("Calls: an account chose its password with an invite");
+    whole(async move {
+        blocking(store::written).await?;
+        change_accounts(move |store| store.set_user_password(&g, &u, false, p))
+            .await?
+            .map_err(internal)?;
+        log::info!("Calls: an account chose its password with an invite");
+        Ok(())
+    })
+    .await??;
     let session = new_session(&c.username, &pw);
     let (name, avatar) = lock().profile(&c.username);
     ok(json!({"session": session, "username": c.username, "name": name, "avatar": avatar}))
@@ -718,7 +901,10 @@ async fn sign_in(body: Bytes) -> ApiResult {
         ));
     };
     log::info!("Calls: an account signed in with a link");
+    // Made with the link's use, which a dropped request can't then come between; its token goes
+    // out once the link is gone from the disk: after a crash it would sign in again.
     let session = new_session(&c.username, &pw);
+    blocking(store::written).await?;
     let (name, avatar) = lock().profile(&c.username);
     ok(json!({"session": session, "username": c.username, "name": name, "avatar": avatar}))
 }
@@ -758,10 +944,10 @@ fn jpeg_size(b: &[u8]) -> Option<(u16, u16)> {
 /// size, and serves it only as image/jpeg with nosniff.
 async fn set_avatar(headers: HeaderMap, body: Bytes) -> ApiResult {
     let a = auth(&headers)?;
-    store_avatar(&a.user, &body)
+    store_avatar(&a.user, body).await
 }
 
-fn store_avatar(user: &str, body: &Bytes) -> ApiResult {
+async fn store_avatar(user: &str, body: Bytes) -> ApiResult {
     if body.len() > MAX_AVATAR {
         return Err(err(
             StatusCode::PAYLOAD_TOO_LARGE,
@@ -772,7 +958,7 @@ fn store_avatar(user: &str, body: &Bytes) -> ApiResult {
         return Err(err(StatusCode::BAD_REQUEST, "the picture must be a JPEG"));
     }
     // What it says it is, before anyone's phone believes it: a few bytes can claim 65535 × 65535.
-    match jpeg_size(body) {
+    match jpeg_size(&body) {
         Some((w, h)) if w == 0 || h == 0 => {
             return Err(err(StatusCode::BAD_REQUEST, "the picture must be a JPEG"));
         }
@@ -785,9 +971,23 @@ fn store_avatar(user: &str, body: &Bytes) -> ApiResult {
         }
         None => return Err(err(StatusCode::BAD_REQUEST, "the picture must be a JPEG")),
     }
+    // On disk before its version exists (contacts cache a version for good), and not under the
+    // lock: flushing it to an SD card takes a while.
+    let file = lock().avatar_file(user);
+    let f = file.clone();
+    blocking(move || store::write_file(&f, &body))
+        .await?
+        .map_err(internal)?;
     let mut st = lock();
-    let file = st.avatar_file(user);
-    store::write_file(&file, body).map_err(internal)?;
+    if account(&settings().group, user).is_none() {
+        // Deleted meanwhile: nothing of it stays.
+        let _ = std::fs::remove_file(&file);
+        return Err(err(StatusCode::NOT_FOUND, "no such user"));
+    }
+    if !file.exists() {
+        // Removed meanwhile (`DELETE avatar`), after this was written: that came last.
+        return ok(json!({"avatar": st.user(user).avatar}));
+    }
     let d = st.user(user);
     d.avatar = ((now().unix_timestamp_nanos() / 1_000_000) as u64).max(d.avatar + 1);
     let version = d.avatar;
@@ -871,7 +1071,7 @@ async fn change_password(headers: HeaderMap, body: Bytes) -> ApiResult {
     }
     let pw = hash_password(p.new).await?;
     let (g, u, pp) = (group, a.user.clone(), pw.clone());
-    blocking(move || config::store().set_user_password(&g, &u, false, pp))
+    change_accounts(move |store| store.set_user_password(&g, &u, false, pp))
         .await?
         .map_err(internal)?;
     let mut st = lock();
@@ -971,7 +1171,7 @@ struct PushRegistration {
     /// The app's version, shown in the back office.
     #[serde(default)]
     version: String,
-    /// Stays the same when the app is reinstalled (Android's ANDROID_ID): the device's older entry goes.
+    /// Stays the same when the app is reinstalled: the device's older entry in the account goes.
     #[serde(default)]
     device: String,
 }
@@ -1011,14 +1211,18 @@ async fn add_push(headers: HeaderMap, body: Bytes) -> ApiResult {
         return Err(err(StatusCode::BAD_REQUEST, "bad token"));
     }
     let mut st = lock();
-    // A device belongs to one account: the last one that registered it, with its latest token.
+    // A token belongs to one account: the last one that registered it. A device keeps its latest
+    // token, but only within an account: its ID is whatever the app says, so another server's
+    // app (or anyone) could send one to take a phone off someone's account.
     // Only once the registration is valid: a refused one changes nobody's.
     // shortcut: reads every account's file, fine for a family-sized server; index tokens if that grows.
     for u in st.known_users() {
+        let mine = u == a.user;
         let d = st.user(&u);
         let n = d.push.len();
-        d.push
-            .retain(|t| t.token != p.token && (p.device.is_empty() || t.device != p.device));
+        d.push.retain(|t| {
+            t.token != p.token && (!mine || p.device.is_empty() || t.device != p.device)
+        });
         if d.push.len() != n {
             st.save_user(&u);
         }
@@ -1121,6 +1325,41 @@ fn revoke_token(token: &str) {
     }
 }
 
+// Galène's token store holds its lock while each revocation rewrites its file and flushes it to
+// disk: tokens are made and revoked off the runtime, and never under the state's lock.
+
+/// A call's pass for `user`, made on another thread.
+async fn new_token(group: String, user: String) -> Result<String, ApiError> {
+    blocking(move || make_token(&group, &user)).await?
+}
+
+/// Revokes a pass made for nothing (nobody got it), in the background.
+fn revoke_later(token: String) {
+    tokio::task::spawn_blocking(move || revoke_token(&token));
+}
+
+/// Revokes `tokens`, then kicks out of `group` its clients (only `user`'s, with one), in the
+/// background. The tokens go first: with one, a client could join again unseen. Without `user` the
+/// call is over, and its chat goes too: Galène keeps an empty group's for hours.
+fn revoke_and_kick(tokens: Vec<String>, group: String, user: Option<String>, why: &'static str) {
+    tokio::task::spawn_blocking(move || {
+        for t in &tokens {
+            revoke_token(t);
+        }
+        let g = galene::group::get(&group);
+        for client in g
+            .iter()
+            .flat_map(|g| g.get_clients(None))
+            .filter(|c| user.as_ref().is_none_or(|u| c.username() == *u))
+        {
+            client.kick("", None, why);
+        }
+        if let (Some(g), None) = (g, user) {
+            g.clear_chat_history("", "");
+        }
+    });
+}
+
 fn server_url(headers: &HeaderMap) -> String {
     galene::web::request_base_url(headers)
         .map(|b| b.to_string().trim_end_matches('/').to_owned())
@@ -1171,10 +1410,11 @@ pub async fn invite(
         .unwrap_or_default();
     let target = match base.strip_prefix("https://") {
         // The app opens twogether://x as https://x, so only for an https server.  The fragment
-        // can't go in an intent: URL, hence ?u=.  No package: the APK and the Play app have
-        // different ones, and either opens it.
+        // can't go in an intent: URL, hence ?u=.  Only the Play app may open it (the APK
+        // app.twogether is retired): any app can claim twogether://, and the link can carry a
+        // code that signs in.
         Some(rest) if ua.contains("Android") && !ua.contains("; wv)") => format!(
-            "intent://{rest}/calls/?u={u}#Intent;scheme=twogether;S.browser_fallback_url={};end",
+            "intent://{rest}/calls/?u={u}#Intent;scheme=twogether;package=you.me.twogether;S.browser_fallback_url={};end",
             url_encode(&page)
         ),
         _ => page,
@@ -1195,6 +1435,12 @@ struct NewCall {
     #[serde(default)]
     video: bool,
 }
+
+/// An account can start this many calls at once, then one every [`CALL_EVERY`]. Each rings phones
+/// (pushes go out one at a time, everyone's) and makes a pass, whose revocation is a flushed write
+/// of Galène's tokens file, which every join waits for.
+const CALLS_AT_ONCE: f64 = 20.0;
+const CALL_EVERY: Duration = Duration::from_secs(6);
 
 async fn new_call(headers: HeaderMap, body: Bytes) -> ApiResult {
     let a = auth(&headers)?;
@@ -1232,22 +1478,54 @@ async fn new_call(headers: HeaderMap, body: Bytes) -> ApiResult {
         left: vec![],
         quality: vec![],
         ringer: None,
+        louder: false,
+    };
+    let busy = |st: &State| st.calls.values().any(|x| x.rings(&c.to));
+    let busy_now = {
+        let mut st = lock();
+        let (credit, at) = st
+            .call_credit
+            .entry(a.user.clone())
+            .or_insert((CALLS_AT_ONCE, Instant::now()));
+        let earned = at.elapsed().as_secs_f64() / CALL_EVERY.as_secs_f64();
+        *credit = (*credit + earned).min(CALLS_AT_ONCE);
+        *at = Instant::now();
+        if *credit < 1.0 {
+            return Err(err(
+                StatusCode::TOO_MANY_REQUESTS,
+                "Too many calls. Try again in a minute.",
+            ));
+        }
+        *credit -= 1.0;
+        busy(&st)
+    };
+    // The caller's pass first, without the lock (see new_token), unless it would be for nothing.
+    let token = if busy_now {
+        None
+    } else {
+        Some(new_token(call_group.clone(), a.user.clone()).await?)
     };
     let mut st = lock();
-    if st.calls.values().any(|x| x.rings(&c.to)) {
-        // Redialling within the minute isn't logged again: a loop of them would push the real calls
-        // out of the logs (and write them each time).
-        let again = st.user(&a.user).history.first().is_some_and(|e| {
-            e.peer == c.to && e.status == "busy" && t - e.started < time::Duration::minutes(1)
-        });
-        if !again {
-            st.add_history(&a.user, entry(&c.to, "out", "busy"));
-            admin::log(&mut st, &id, &call, "busy", t);
+    let token = match token {
+        Some(token) if !busy(&st) => token,
+        made => {
+            // Busy meanwhile: the pass goes again.
+            if let Some(t) = made {
+                revoke_later(t);
+            }
+            // Redialling within the minute isn't logged again: a loop of them would push the real calls
+            // out of the logs (and write them each time).
+            let again = st.user(&a.user).history.first().is_some_and(|e| {
+                e.peer == c.to && e.status == "busy" && t - e.started < time::Duration::minutes(1)
+            });
+            if !again {
+                st.add_history(&a.user, entry(&c.to, "out", "busy"));
+                admin::log(&mut st, &id, &call, "busy", t);
+            }
+            return Err(err(StatusCode::CONFLICT, "busy"));
         }
-        return Err(err(StatusCode::CONFLICT, "busy"));
-    }
-    let token = make_token(&call_group, &a.user)?;
-    call.tokens.push(token.clone());
+    };
+    call.tokens.push((a.user.clone(), token.clone()));
     st.calls.insert(id.clone(), call);
     st.add_history(&a.user, entry(&c.to, "out", "ringing"));
     st.add_history(&c.to, entry(&a.user, "in", "ringing"));
@@ -1258,7 +1536,7 @@ async fn new_call(headers: HeaderMap, body: Bytes) -> ApiResult {
     drop(st);
     // `server` is set per device, to the address it registered through.
     let data = incoming_push_data(&id, &a.user, &name, avatar, c.video);
-    push::send(targets, data, Some(format!("{}s", ring.as_secs())));
+    push::send(targets, data, Some(ring));
     tokio::spawn(ring_timer(id.clone(), ring));
     Ok(reply(
         StatusCode::CREATED,
@@ -1354,14 +1632,8 @@ fn finish(mut st: MutexGuard<'_, State>, id: &str, status: &str, event: &str, by
     }
     admin::log(&mut st, id, &c, status, t);
     drop(st);
-    for tok in &c.tokens {
-        revoke_token(tok);
-    }
-    if let Some(g) = galene::group::get(&c.group) {
-        for client in g.get_clients(None) {
-            client.kick("", None, "the call has ended");
-        }
-    }
+    let tokens = c.tokens.into_iter().map(|(_, t)| t).collect();
+    revoke_and_kick(tokens, c.group, None, "the call has ended");
     for (targets, data) in pushes {
         push::send(targets, data, None);
     }
@@ -1394,14 +1666,32 @@ async fn call_action(
     body: Bytes,
 ) -> ApiResult {
     let a = auth(&headers)?;
+    // The answerer's pass first, without the lock (see new_token), if it rings for them.
+    let group = match action.as_str() {
+        "accept" => lock()
+            .calls
+            .get(&id)
+            .filter(|c| c.ringing_for(&a.user))
+            .map(|c| c.group.clone()),
+        _ => None,
+    };
+    let mut token = match group {
+        Some(g) => Some(new_token(g, a.user.clone()).await?),
+        None => None,
+    };
+    let r = act(id, action, &a, body, &mut token);
+    // Not answered after all (it stopped ringing meanwhile): the pass goes again.
+    if let Some(t) = token {
+        revoke_later(t);
+    }
+    r
+}
+
+/// A call action, under the lock; `token` is the pass for `accept`, taken if used.
+fn act(id: String, action: String, a: &Auth, body: Bytes, token: &mut Option<String>) -> ApiResult {
     let mut st = lock();
     // Answering a waiting call: they leave the call they're in, as with `end` there.
-    if action == "accept"
-        && st.calls.get(&id).is_some_and(|c| {
-            c.ringing_added().any(|x| x.user == a.user)
-                || (c.callee == a.user && c.answered.is_none())
-        })
-    {
+    if action == "accept" && st.calls.get(&id).is_some_and(|c| c.ringing_for(&a.user)) {
         let others: Vec<String> = st
             .calls
             .iter()
@@ -1443,8 +1733,11 @@ async fn call_action(
         "cancel" if c.answered.is_some() => conflict("the call is not ringing"),
         "end" | "add" if c.answered.is_none() => conflict("the call has not been answered"),
         "end" | "add" if !in_call => conflict("you are not in the call"),
-        "accept" if added.is_some() => accept_added(st, &id, &a),
-        "accept" => accept(st, &id, &a),
+        "accept" => match token.take() {
+            Some(t) if added.is_some() => accept_added(st, &id, a, t),
+            Some(t) => accept(st, &id, a, t),
+            None => conflict("the call is not ringing"),
+        },
         "decline" if added.is_some() => {
             not_joining(st, &id, &a.user, "declined", Some(&a.session));
             no_content()
@@ -1461,14 +1754,14 @@ async fn call_action(
             leave(st, &id, &a.user);
             no_content()
         }
-        "add" => add(st, &id, &a, &body),
+        "add" => add(st, &id, a, &body),
         "ringer" if !callee || !ringing_for_me => conflict("the call is not ringing"),
         "ringer" => ringer(st, &id, &body),
         "louder" if a.user != c.caller || added.is_some() => {
             conflict("only the caller can do that")
         }
         "louder" if c.answered.is_some() => conflict("the call is not ringing"),
-        "louder" => louder(st, &id, &a),
+        "louder" => louder(st, &id, a),
         _ => Err(err(StatusCode::NOT_FOUND, "no such action")),
     }
 }
@@ -1507,7 +1800,7 @@ fn ringer(mut st: MutexGuard<'_, State>, id: &str, body: &Bytes) -> ApiResult {
 }
 
 /// The caller has the callee's phones ring at full volume, even on silent or vibrate
-/// (docs/calls-api.md, Ring status): only someone in the callee's contacts.
+/// (docs/calls-api.md, Ring status): only someone in the callee's contacts, once a call.
 fn louder(mut st: MutexGuard<'_, State>, id: &str, a: &Auth) -> ApiResult {
     let c = &st.calls[id];
     let (callee, video, started) = (c.callee.clone(), c.video, c.started);
@@ -1516,6 +1809,11 @@ fn louder(mut st: MutexGuard<'_, State>, id: &str, a: &Auth) -> ApiResult {
             StatusCode::FORBIDDEN,
             "only their contacts can make their phone ring louder",
         ));
+    }
+    // Again would only ring them again (and fill everyone's push queue): done already.
+    let c = st.calls.get_mut(id).expect("checked by call_action");
+    if std::mem::replace(&mut c.louder, true) {
+        return no_content();
     }
     let (name, avatar) = st.profile(&a.user);
     // The Android app does it; an iPhone's VoIP push must always start a call.
@@ -1529,7 +1827,7 @@ fn louder(mut st: MutexGuard<'_, State>, id: &str, a: &Auth) -> ApiResult {
     drop(st);
     let mut data = incoming_push_data(id, &a.user, &name, avatar, video);
     data["loud"] = json!("1");
-    push::send(targets, data, Some(format!("{}s", left.as_secs().max(1))));
+    push::send(targets, data, Some(left));
     no_content()
 }
 
@@ -1595,18 +1893,13 @@ fn leave(mut st: MutexGuard<'_, State>, id: &str, user: &str) {
         Some(a) => a.state = "left".into(),
         None => c.left.push(user.to_owned()),
     }
-    // Their tokens go before they're kicked: with one, a client could join again unseen.
     let theirs: Vec<String> = c
         .tokens
         .iter()
-        .filter(|t| {
-            config::tokens()
-                .get(t)
-                .is_ok_and(|(s, _)| s.username.as_deref() == Some(user))
-        })
-        .cloned()
+        .filter(|(u, _)| u == user)
+        .map(|(_, t)| t.clone())
         .collect();
-    c.tokens.retain(|t| !theirs.contains(t));
+    c.tokens.retain(|(u, _)| u != user);
     let t = now();
     st.update_history(user, id, |e| {
         e.status = "completed".into();
@@ -1615,18 +1908,7 @@ fn leave(mut st: MutexGuard<'_, State>, id: &str, user: &str) {
     st.emit(user, &json!({"type": "ended", "id": id}));
     members(&mut st, id);
     drop(st);
-    for t in &theirs {
-        revoke_token(t);
-    }
-    if let Some(g) = galene::group::get(&group) {
-        for client in g
-            .get_clients(None)
-            .into_iter()
-            .filter(|c| c.username() == user)
-        {
-            client.kick("", None, "you left the call");
-        }
-    }
+    revoke_and_kick(theirs, group, Some(user.to_owned()), "you left the call");
 }
 
 /// Takes someone out of every call, as if they'd hung up, or declined or cancelled one still
@@ -1715,7 +1997,7 @@ fn add(mut st: MutexGuard<'_, State>, id: &str, a: &Auth, body: &Bytes) -> ApiRe
     push::send(
         targets,
         incoming_push_data(id, &a.user, &name, avatar, video),
-        Some(format!("{}s", ring.as_secs())),
+        Some(ring),
     );
     tokio::spawn(ring_added(id.to_owned(), p.to, ring));
     no_content()
@@ -1772,13 +2054,12 @@ fn not_joining(
     push::send(targets, data, None);
 }
 
-/// Someone added joins: their pass to the call's group; everyone's history names them.
-fn accept_added(mut st: MutexGuard<'_, State>, id: &str, a: &Auth) -> ApiResult {
+/// Someone added joins: their pass to the call's group (`token`); everyone's history names them.
+fn accept_added(mut st: MutexGuard<'_, State>, id: &str, a: &Auth, token: String) -> ApiResult {
     let group = st.calls[id].group.clone();
-    let token = make_token(&group, &a.user)?;
     let t = now();
     let c = st.calls.get_mut(id).expect("checked by the caller");
-    c.tokens.push(token.clone());
+    c.tokens.push((a.user.clone(), token.clone()));
     if let Some(x) = c.added.iter_mut().find(|x| x.user == a.user) {
         x.state = "joined".into();
     }
@@ -1803,13 +2084,12 @@ fn accept_added(mut st: MutexGuard<'_, State>, id: &str, a: &Auth) -> ApiResult 
     ok(json!({"id": id, "group": group, "token": token}))
 }
 
-fn accept(mut st: MutexGuard<'_, State>, id: &str, a: &Auth) -> ApiResult {
+fn accept(mut st: MutexGuard<'_, State>, id: &str, a: &Auth, token: String) -> ApiResult {
     let group = st.calls[id].group.clone();
-    let token = make_token(&group, &a.user)?;
     let t = now();
     let c = st.calls.get_mut(id).expect("checked by the caller");
     c.answered = Some(t);
-    c.tokens.push(token.clone());
+    c.tokens.push((a.user.clone(), token.clone()));
     let (caller, callee) = (c.caller.clone(), c.callee.clone());
     for u in [&caller, &callee] {
         st.update_history(u, id, |e| {

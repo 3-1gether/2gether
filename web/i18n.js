@@ -112,7 +112,8 @@ const FA = {
         'این پیوند ورود منقضی شده یا پیش‌تر استفاده شده است. با رمز عبورتان وارد شوید یا پیوند تازه‌ای بخواهید.',
     'You are already signed in. To use this sign-in link, sign out first.':
         'شما وارد شده‌اید. برای استفاده از این پیوند ورود، اول از حساب خارج شوید.',
-    'Wrong username or password.': 'نام کاربری یا رمز عبور نادرست است.',
+    'Wrong username or password. After five wrong tries, wait a few minutes.':
+        'نام کاربری یا رمز عبور نادرست است. پس از پنج بار اشتباه، چند دقیقه صبر کنید.',
     'No account? Ask the person who runs this server for an invite link.':
         'حساب کاربری ندارید؟ از کسی که این سرور را اداره می‌کند یک پیوند دعوت بخواهید.',
     "Couldn't reach the server. Check your internet connection and try again.":
@@ -120,6 +121,7 @@ const FA = {
     "The server isn't working right now. Try again later, or tell the person who runs it.":
         'سرور اکنون کار نمی‌کند. بعداً دوباره امتحان کنید، یا به کسی که آن را اداره می‌کند خبر دهید.',
     'Your password was changed.': 'رمز عبورتان تغییر کرد.',
+    'Wrong password. After five wrong tries, wait a few minutes.': 'رمز عبور نادرست است. پس از پنج بار اشتباه، چند دقیقه صبر کنید.',
     'Your name: {name}. Change it': 'نام شما: {name}. تغییر دادن',
     'Your photo was changed.': 'عکستان تغییر کرد.',
     "Couldn't read that picture.": 'این تصویر خوانده نشد.',
@@ -197,7 +199,6 @@ const FA = {
     'End this call and answer': 'پایان این تماس و پاسخ',
     'Your connection is weak': 'اتصال شما ضعیف است',
     '{name} is listening in': '{name} مخفیانه به تماس گوش می‌دهد',
-    'Too many wrong passwords. Try again in a few minutes.': 'رمز عبور چند بار اشتباه وارد شد. چند دقیقه دیگر دوباره امتحان کنید.',
     "{name}'s connection is weak": 'اتصال {name} ضعیف است',
     'Your battery is low ({n}%)': 'باتری شما کم است ({n}٪)',
     "{name}'s battery is low ({n}%)": 'باتری {name} کم است ({n}٪)',
@@ -287,6 +288,7 @@ const FA = {
     'this username is taken': 'این نام کاربری گرفته شده است.',
     'wrong password': 'رمز عبور نادرست است.',
     "you can't call yourself": 'نمی‌توانید با خودتان تماس بگیرید.',
+    'Too many calls. Try again in a minute.': 'تماس‌های زیادی گرفته‌اید. یک دقیقه دیگر دوباره امتحان کنید.',
     'no such call': 'این تماس وجود ندارد.',
     'wrong username or password': 'نام کاربری یا رمز عبور اشتباه است',
 };

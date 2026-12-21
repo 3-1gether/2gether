@@ -57,6 +57,14 @@ closed apps. With a server that has none, calls ring only while the calls page i
 The app sets up Firebase once per start: after switching to a server with another Firebase
 project, it rings from the app's next start on.
 
+Each server gets its own device ID (a hash of Android's ID and the server's address) and an FCM
+token no other server has had: before registering with another server, the app replaces its
+token (and once at its first start after an update from build 19 or older, which didn't note
+the server), and a sign-out tells only the server that has it. So a server can't use what it got to
+take the phone off its owner's account on another.
+A Ring louder push that comes late, for a call that's over on the phone (declined, answered,
+cancelled or missed), doesn't ring; any ringing stops once the server says the call is gone.
+
 On Android 14 or newer the app asks once, after sign-in, to allow full-screen notifications,
 which put incoming calls over the lock screen.
 
@@ -99,6 +107,8 @@ this one; if it's lost, Play support can register a new one.
 
 Builds from Android Studio keep `app.twogether`, so they sit beside the Play app on a phone, each
 signed in and ringing, and get no updates. Servers used to hand out an `app.twogether` APK;
-a phone moving to Play uninstalls it. Invite links open either. Play asks for a privacy
+a phone moving to Play uninstalls it. Invite links name the Play app (the server's redirect
+and the calls page's "Open in the 2gether app"), as any app can claim `twogether://` and their
+code signs in: builds from Android Studio don't open them. Play asks for a privacy
 policy, also linked in the app's Settings: each server has one at `/privacy.html`.
 

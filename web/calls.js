@@ -347,7 +347,8 @@ $('auth-form').onsubmit = async e => {
                 t('This invite link has expired or was already used. Sign in, or ask for a new link.');
             return;
         }
-        $('auth-error').textContent = err.status === 401 ? t('Wrong username or password.') : err.message;
+        // Also what an account waiting after wrong passwords gets: answered alike, it tells no one which names exist.
+        $('auth-error').textContent = err.status === 401 ? t('Wrong username or password. After five wrong tries, wait a few minutes.') : err.message;
     } finally {
         $('auth-submit').disabled = false;
     }
@@ -419,7 +420,9 @@ $('password-form').onsubmit = async e => {
         $('password-dialog').close();
         toast(t('Your password was changed.'));
     } catch(err) {
-        $('password-error').textContent = err.message;
+        // The server says only this, also while the account waits after wrong ones (as at sign-in).
+        $('password-error').textContent = err.message === t('wrong password') ?
+            t('Wrong password. After five wrong tries, wait a few minutes.') : err.message;
     }
 };
 
@@ -1421,6 +1424,9 @@ function appShown() {
 
 function dismissIncoming(id) {
     incoming.delete(id);
+    // Answered, declined or over: the app stops ringing for it, and for a Ring louder push that comes
+    // late (the server sends the phone that answered or declined no cancel).
+    native('incomingOver', id);
     if(current)
         showWaiting();
     if(shownIncoming !== id)
@@ -1505,15 +1511,18 @@ function readInvite() {
         $('auth-username').value = user;
     }
     (signin ? $('auth-submit') : $('auth-password')).focus();
-    // In a phone's browser, offer the app; the app opens the same page.
+    // In an Android phone's browser, offer the app, which opens the same page: the Play app only,
+    // as /invite/ does, since any app can claim twogether:// and a code signs in; without it, its
+    // Play page. Not on iPhones and iPads, which have no app.
     // shortcut: assumes the server is on https (the app always opens https), true but for local tests.
     let inApp = new URLSearchParams({u: user});
     if(code)
         inApp.set('code', code);
     if(signin)
         inApp.set('signin', signin);
-    $('open-app').href = `twogether://${location.host}${location.pathname}#${inApp}`;
-    $('open-app').hidden = !!window.TwogetherNative || !/Android|iPhone|iPad/i.test(navigator.userAgent);
+    let play = encodeURIComponent('https://play.google.com/store/apps/details?id=you.me.twogether');
+    $('open-app').href = `intent://${location.host}${location.pathname}?${inApp}#Intent;scheme=twogether;package=you.me.twogether;S.browser_fallback_url=${play};end`;
+    $('open-app').hidden = !!window.TwogetherNative || !/Android/i.test(navigator.userAgent);
     // A sign-in link waits for a tap on Sign in, in the app too: a link someone sends would
     // otherwise sign a signed-out app into their account unasked, and mail and chat apps' link
     // checkers open links in browsers, and would use it up (and stay signed in).
@@ -1789,9 +1798,16 @@ function joinCall() {
     conn.onjoined = (kind, group, perms, status, data, error, message) => {
         if(sc !== conn || current !== c)
             return;
-        if(kind === 'fail') {
+        if(kind === 'fail' && message === 'too many connections') {
+            // This account's connections from before a network change count until the server
+            // drops them (within a minute): try again, less often, while the call lasts.
+            closeConnection();
+            c.refusals = (c.refusals || 0) + 1;
+            c.retry = setTimeout(() => current === c && joinCall(), Math.min(1000 * 2 ** c.refusals, 5000));
+        } else if(kind === 'fail') {
             hangup(t("Couldn't join the call: {error}", {error: message || error}));
         } else if(kind === 'join') {
+            c.refusals = 0;
             publish(conn);
             publishScreen(conn);
             // A shared screen reaches voice calls too.

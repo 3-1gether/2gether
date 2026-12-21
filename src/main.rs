@@ -115,4 +115,9 @@ fn codecs(group: &str) -> Vec<String> {
 
 fn main() {
     galene::main(app());
+    // Stopped (SIGINT or SIGTERM): what the last requests changed goes to disk before the end,
+    // within Docker's 10 s before it kills.
+    if !calls::flush(std::time::Duration::from_secs(5)) {
+        log::warn!("Calls: the last changes may not all be on disk");
+    }
 }

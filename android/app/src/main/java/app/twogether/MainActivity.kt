@@ -251,8 +251,12 @@ class MainActivity : ComponentActivity() {
     /** A twogether:// link, or a call accepted from the notification (an https link); false if there
      *  was none or it was refused (onCreate then starts as usual). */
     private fun open(intent: Intent?): Boolean {
-        intent?.getStringExtra(Ringer.EXTRA_ID)?.let { Ringer.stop(this, it) } // accepted from the notification
-        intent?.getStringExtra(Missed.EXTRA_ID)?.let { Missed.cancel(this, it) } // called back or opened from it
+        // Only the app's own (notifications): this activity is exported, so any app could send one.
+        val own = intent?.getStringExtra(EXTRA_SECRET) == intentSecret(this)
+        if (own) {
+            intent?.getStringExtra(Ringer.EXTRA_ID)?.let { Ringer.finish(this, it) } // accepted from the notification
+            intent?.getStringExtra(Missed.EXTRA_ID)?.let { Missed.cancel(this, it) } // called back or opened from it
+        }
         // The link's text, which is what the WebView reads: another app's Uri, built in parts, can say otherwise.
         val link = intent?.data?.toString() ?: return false
         val url = when (link.substringBefore(':')) {
@@ -261,8 +265,7 @@ class MainActivity : ComponentActivity() {
                 if (inCall) return true
                 linkUrl(link) ?: return false
             }
-            // Only the app's own (notifications): this activity is exported, so any app could send one.
-            "http", "https" -> if (intent.getStringExtra(EXTRA_SECRET) == intentSecret(this)) link else return false
+            "http", "https" -> if (own) link else return false
             else -> return false
         }
         val server = linkServer(url) ?: return false // "family.example:443@evil.example" is evil.example
@@ -711,7 +714,8 @@ class MainActivity : ComponentActivity() {
         /** Returns once the server has dropped this device's token (or couldn't be reached). */
         @JavascriptInterface
         fun unregisterPush() {
-            if (fromServer()) Push.unregister(this@MainActivity)
+            // Only the page of the server the phone rings for: another server's (signing out a dead session of its own, say) mustn't end that.
+            if (fromServer(Push.account(this@MainActivity)?.server)) Push.unregister(this@MainActivity)
         }
 
         @JavascriptInterface
@@ -735,6 +739,13 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun stopRinging() {
             if (fromServer()) Ringer.stopHere(this@MainActivity)
+        }
+
+        /** The page shows incoming call [id] no more (answered or declined in it, or over): it rings
+         *  no more here, nor for a Ring louder push that comes late (Ringer.finish). */
+        @JavascriptInterface
+        fun incomingOver(id: String) {
+            if (fromServer()) Ringer.finish(this@MainActivity, id)
         }
 
         /** The call's audio routes, answered with the page's nativeAudio(). */

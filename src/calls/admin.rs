@@ -33,9 +33,20 @@ async fn check(headers: &HeaderMap) -> Result<Option<String>, Response> {
         if galene::web::origin_allowed(headers, true).is_none() {
             return Err(fail(err(StatusCode::FORBIDDEN, "origin not allowed")));
         }
-        return galene::api::check_admin(headers, &group, "")
+        // As a failed login (see verify): one answer, at one time, whatever failed.
+        let arrived = tokio::time::Instant::now();
+        let name = galene::web::basic_auth(headers).unwrap_or_default().0;
+        // Made here, in the request's task: it reads the sender, which in_turn's task can't.
+        let check = galene::api::check_admin(headers, &group, "");
+        if in_turn(arrived, &name, async { check.await.ok() })
             .await
-            .map(|_| None);
+            .is_some()
+        {
+            return Ok(None);
+        }
+        tokio::time::sleep_until(arrived + FAILED_CHECK).await;
+        let realm = [(header::WWW_AUTHENTICATE, "basic realm=\"/galene-api/\"")];
+        return Err((StatusCode::UNAUTHORIZED, realm, "Haha!").into_response()); // Galène's
     }
     let a = session_auth(&token).map_err(fail)?;
     let admin = config::store()
@@ -199,7 +210,7 @@ pub(super) async fn create(headers: HeaderMap, body: Bytes) -> AdminResult {
         return Err(fail(err(StatusCode::CONFLICT, "this name is taken")));
     }
     let (g, u) = (settings().group, n.username.clone());
-    blocking(move || config::store().update_user(&g, &u, false, "", &UserDescription::default()))
+    change_accounts(move |store| store.update_user(&g, &u, false, "", &UserDescription::default()))
         .await
         .map_err(fail)?
         .map_err(|e| match e {
@@ -207,13 +218,17 @@ pub(super) async fn create(headers: HeaderMap, body: Bytes) -> AdminResult {
             e => fail(internal(e)),
         })?;
     log::info!("Calls: an administrator added an account");
-    let mut st = lock();
-    st.forget(&n.username); // a deleted account's leftovers never reach a new one
-    if !name.is_empty() {
-        st.user(&n.username).name = name;
-        st.save_user(&n.username);
-    }
-    let i = new_invite(&mut st, &n.username);
+    let i = {
+        let mut st = lock();
+        st.forget(&n.username); // a deleted account's leftovers never reach a new one
+        if !name.is_empty() {
+            st.user(&n.username).name = name;
+            st.save_user(&n.username);
+        }
+        new_invite(&mut st, &n.username)
+    };
+    // On disk before the answer: after a crash, the account would find a deleted one's file.
+    blocking(store::written).await.map_err(fail)?;
     Ok(invite_reply(StatusCode::CREATED, &i))
 }
 
@@ -248,9 +263,19 @@ pub(super) async fn invite(
             "this account has a password",
         )));
     }
+    let i = {
+        let mut st = lock();
+        match st.invites.get(&user) {
+            Some(i) if i.expires > now() && !has_password => i.clone(),
+            _ => new_invite(&mut st, &user),
+        }
+    };
     if has_password {
+        // The new invite replaces a sign-in link on the disk before the password goes: after a
+        // crash, the link's code would choose the password.
+        blocking(store::written).await.map_err(fail)?;
         let (g, u) = (group.clone(), user.clone());
-        blocking(move || config::store().set_user_password(&g, &u, false, Password::default()))
+        change_accounts(move |store| store.set_user_password(&g, &u, false, Password::default()))
             .await
             .map_err(fail)?
             .map_err(|e| fail(internal(e)))?;
@@ -258,11 +283,6 @@ pub(super) async fn invite(
         super::out_of_calls(lock(), &user);
         log::info!("Calls: an administrator reset an account's password");
     }
-    let mut st = lock();
-    let i = match st.invites.get(&user) {
-        Some(i) if i.expires > now() && !has_password => i.clone(),
-        _ => new_invite(&mut st, &user),
-    };
     Ok(invite_reply(StatusCode::OK, &i))
 }
 
@@ -293,30 +313,42 @@ pub(super) async fn set_password(
         return Err(fail(err(StatusCode::NOT_FOUND, "no such user")));
     };
     let pw = hash_password(p.password).await.map_err(fail)?;
-    let (g, u, pp) = (group, user.clone(), pw.clone());
-    blocking(move || config::store().set_user_password(&g, &u, false, pp))
-        .await
-        .map_err(fail)?
-        .map_err(|e| match e {
-            ConfError::NotFound => fail(err(StatusCode::NOT_FOUND, "no such user")),
-            e => fail(internal(e)),
-        })?;
-    let mut st = lock();
-    // Only the sessions that were valid: not those a change elsewhere (galenectl, the file) ended.
-    let new = fingerprint(&pw);
-    for s in st
-        .sessions
-        .values_mut()
-        .filter(|s| s.username == user && s.password == old)
+    // The invite or link goes first, and from the disk: after a crash, an invite's code would sign
+    // in with the password set.
     {
-        s.password = new.clone();
+        let mut st = lock();
+        if st.invites.remove(&user).is_some() {
+            st.save_invites();
+        }
     }
-    st.save_sessions();
-    if st.invites.remove(&user).is_some() {
-        st.save_invites();
-    }
-    log::info!("Calls: an administrator set an account's password");
-    Ok(StatusCode::NO_CONTENT.into_response())
+    // Whole: a request dropped while it waits would leave the invite gone and no password, or the
+    // password set and the phones signed out.
+    whole(async move {
+        blocking(store::written).await.map_err(fail)?;
+        let (g, u, pp) = (group, user.clone(), pw.clone());
+        change_accounts(move |store| store.set_user_password(&g, &u, false, pp))
+            .await
+            .map_err(fail)?
+            .map_err(|e| match e {
+                ConfError::NotFound => fail(err(StatusCode::NOT_FOUND, "no such user")),
+                e => fail(internal(e)),
+            })?;
+        let mut st = lock();
+        // Only the sessions that were valid: not those a change elsewhere (galenectl, the file) ended.
+        let new = fingerprint(&pw);
+        for s in st
+            .sessions
+            .values_mut()
+            .filter(|s| s.username == user && s.password == old)
+        {
+            s.password = new.clone();
+        }
+        st.save_sessions();
+        log::info!("Calls: an administrator set an account's password");
+        Ok(StatusCode::NO_CONTENT.into_response())
+    })
+    .await
+    .map_err(fail)?
 }
 
 const SIGN_IN_HOURS: i64 = 24;
@@ -341,9 +373,13 @@ pub(super) async fn sign_in_link(
         code: random(16),
         expires: now() + time::Duration::hours(SIGN_IN_HOURS),
     };
-    let mut st = lock();
-    st.invites.insert(user.clone(), i.clone());
-    st.save_invites();
+    {
+        let mut st = lock();
+        st.invites.insert(user.clone(), i.clone());
+        st.save_invites();
+    }
+    // The earlier link gone from the disk before the answer: after a crash it would work again.
+    blocking(store::written).await.map_err(fail)?;
     log::info!("Calls: an administrator made a sign-in link for an account");
     Ok(invite_reply(StatusCode::OK, &i))
 }
@@ -414,7 +450,7 @@ pub(super) async fn set_avatar(
     body: Bytes,
 ) -> AdminResult {
     existing(&headers, &user).await?;
-    store_avatar(&user, &body).map_err(fail)
+    store_avatar(&user, body).await.map_err(fail)
 }
 
 pub(super) async fn del_avatar(headers: HeaderMap, UrlPath(user): UrlPath<String>) -> AdminResult {
@@ -458,8 +494,7 @@ pub(super) async fn set_role(
         )));
     }
     let (g, u) = (settings().group, user.clone());
-    blocking(move || {
-        let store = config::store();
+    change_accounts(move |store| {
         let desc = store.get_description(&g)?;
         let old = desc
             .users
@@ -518,8 +553,7 @@ pub(super) async fn delete_account(
         )));
     }
     let (g, u) = (settings().group, user.clone());
-    blocking(move || {
-        let store = config::store();
+    change_accounts(move |store| {
         let etag = store.get_user_tag(&g, &u, false)?;
         store.delete_user(&g, &u, false, &etag)
     })
@@ -534,12 +568,16 @@ pub(super) async fn delete_account(
         e => fail(internal(e)),
     })?;
     super::out_of_calls(lock(), &user);
-    let mut st = lock();
-    st.revoke(|_, s| s.username == user);
-    if st.invites.remove(&user).is_some() {
-        st.save_invites();
+    {
+        let mut st = lock();
+        st.revoke(|_, s| s.username == user);
+        if st.invites.remove(&user).is_some() {
+            st.save_invites();
+        }
+        st.forget(&user);
     }
-    st.forget(&user);
+    // Its data gone from the disk before the answer (see `create`).
+    blocking(store::written).await.map_err(fail)?;
     log::info!("Calls: an administrator deleted an account");
     Ok(StatusCode::NO_CONTENT.into_response())
 }

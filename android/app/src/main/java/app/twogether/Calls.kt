@@ -7,6 +7,7 @@ import java.net.HttpURLConnection
 import java.net.URI
 import java.net.URL
 import java.net.URLEncoder
+import java.security.MessageDigest
 
 // The one-to-one calls protocol (docs/calls-api.md) without Android types, so unit tests run it.
 
@@ -122,6 +123,40 @@ fun linkServer(url: String): String? {
 /** A push counts only from [server]'s own Firebase project, as a server used earlier can name this one: [sender] must be the saved [senderId], fetched from [of] (null: saved by an older version). */
 fun ownPush(sender: String?, senderId: String?, of: String?, server: String): Boolean =
     sender != null && sender == senderId && (of == null || sameOrigin(of, server))
+
+/**
+ * The device ID [server] (as saved) gets: the hex SHA-256 of [androidId] and the server, the same
+ * after a reinstall, so the server keeps one entry per phone. Each server its own: a server drops a
+ * device ID's entries from every account, so one that knew another's could take the phone off it.
+ * "" without an ANDROID_ID: the server goes by the token alone.
+ */
+fun deviceId(androidId: String, server: String): String = if (androidId.isEmpty()) "" else
+    MessageDigest.getInstance("SHA-256").digest("$androidId\n$server".toByteArray()).joinToString("") { "%02x".format(it) }
+
+/**
+ * Whether the FCM token must be replaced before [server] gets it: one given to another server
+ * ([tokenServer]; null: none noted, as by build 19 and older) or under another Firebase project
+ * ([tokenProject]; each has its own token, which an earlier server may have) may be another's.
+ */
+fun needsNewToken(tokenServer: String?, tokenProject: String?, server: String, project: String?) =
+    !sameOrigin(tokenServer, server) || tokenProject != project
+
+/** How long, and how many, calls this phone finished are remembered ([finishedCalls]). */
+private const val FINISHED_MS = 10 * 60 * 1000L
+private const val MAX_FINISHED = 16
+
+/** [saved]'s calls ("id@ms", separated by spaces) finished at most FINISHED_MS before [now]; a clock set back drops them. */
+private fun finished(saved: String?, now: Long): List<Pair<String, Long>> = saved.orEmpty().split(' ').mapNotNull {
+    val at = it.substringAfter('@', "").toLongOrNull() ?: return@mapNotNull null
+    (it.substringBefore('@') to at).takeIf { now - at in 0 until FINISHED_MS }
+}
+
+/** The calls this phone finished, to save: [saved]'s with [id] (only a call ID) finished at [now], the latest MAX_FINISHED. */
+fun finishedCalls(saved: String?, now: Long, id: String): String =
+    (finished(saved, now).filter { it.first != id } + listOfNotNull((id to now).takeIf { CALL_ID.matches(id) }))
+        .takeLast(MAX_FINISHED).joinToString(" ") { "${it.first}@${it.second}" }
+
+fun isFinished(saved: String?, now: Long, id: String) = finished(saved, now).any { it.first == id }
 
 /**
  * How the switch-server question names [server] ("host" or "host:port"); null for an address it

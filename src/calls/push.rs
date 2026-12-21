@@ -4,8 +4,9 @@
 //! Messages go through one worker thread: sending never blocks the async runtime or a
 //! call, and the messages about one call keep their order (`incoming` before `cancelled`).
 
+use std::collections::VecDeque;
 use std::path::PathBuf;
-use std::sync::{Mutex, OnceLock, RwLock, mpsc};
+use std::sync::{Condvar, Mutex, Once, RwLock};
 use std::time::{Duration, Instant, SystemTime};
 
 use base64::Engine;
@@ -230,7 +231,15 @@ pub struct Target {
 struct Job {
     targets: Vec<Target>,
     data: Value,
-    ttl: Option<String>,
+    /// When its ttl is over, counted from when it was queued.
+    deadline: Option<Instant>,
+}
+
+/// What is left of a push's time to live, in whole seconds rounded up; None once it's over: a push
+/// that waited that long in the queue is about a call that has stopped ringing.
+pub fn ttl_left(deadline: Instant) -> Option<u64> {
+    let left = deadline.checked_duration_since(Instant::now())?;
+    (!left.is_zero()).then(|| left.as_secs_f64().ceil() as u64)
 }
 
 /// Why FCM will never deliver to a token again, from its error reply: the app was
@@ -248,36 +257,71 @@ fn dead_token(reply: &Value) -> Option<String> {
         .map(str::to_owned)
 }
 
-/// Queues a data message (all values strings) to the given devices: FCM, or APNs for iOS.
-pub fn send(targets: Vec<Target>, data: Value, ttl: Option<String>) {
-    static TX: OnceLock<Mutex<mpsc::Sender<Job>>> = OnceLock::new();
-    let (ios, targets): (Vec<Target>, Vec<Target>) = targets
+/// The FCM messages waiting to go, in order: one thread sends them all ([`send`]).
+static QUEUE: Mutex<VecDeque<Job>> = Mutex::new(VecDeque::new());
+static QUEUED: Condvar = Condvar::new();
+
+/// Queues a data message (all values strings) to the given devices: FCM, or APNs for iOS. With a
+/// `ttl`, it goes only within that time from now: one thread sends them all, so one may wait.
+/// A device whose `incoming` push for a call is still waiting when the call's `cancelled` one
+/// comes gets neither: one account's burst of calls would hold up everyone's ringing.
+pub fn send(targets: Vec<Target>, data: Value, ttl: Option<Duration>) {
+    static WORKER: Once = Once::new();
+    let deadline = ttl.map(|t| Instant::now() + t);
+    let (ios, mut targets): (Vec<Target>, Vec<Target>) = targets
         .into_iter()
         .partition(|t| t.platform.starts_with("ios"));
-    super::apns::send(
-        ios,
-        data.clone(),
-        ttl.as_deref()
-            .and_then(|t| t.trim_end_matches('s').parse().ok()),
-    );
+    super::apns::send(ios, data.clone(), deadline);
     if targets.is_empty() || key_path().is_none() {
         return;
     }
-    let tx = TX.get_or_init(|| {
-        let (tx, rx) = mpsc::channel::<Job>();
-        std::thread::spawn(move || {
+    WORKER.call_once(|| {
+        std::thread::spawn(|| {
             let agent: ureq::Agent = ureq::Agent::config_builder()
                 .http_status_as_error(false)
                 .timeout_global(Some(Duration::from_secs(15)))
                 .build()
                 .into();
-            for job in rx {
-                deliver(&agent, job);
+            loop {
+                let job = QUEUED
+                    .wait_while(QUEUE.lock().unwrap(), |q| q.is_empty())
+                    .unwrap()
+                    .pop_front();
+                if let Some(job) = job {
+                    deliver(&agent, job);
+                }
             }
         });
-        Mutex::new(tx)
     });
-    let _ = tx.lock().unwrap().send(Job { targets, data, ttl });
+    let mut q = QUEUE.lock().unwrap();
+    if data["type"] == "cancelled" {
+        targets.retain(|t| !unsent(&mut q, &data["id"], &t.token));
+        if targets.is_empty() {
+            return;
+        }
+    }
+    q.push_back(Job {
+        targets,
+        data,
+        deadline,
+    });
+    QUEUED.notify_one();
+}
+
+/// Takes `token` out of the `incoming` pushes for call `id` still in the queue: whether the
+/// first was one of them (a loud one comes after it), so that the device hasn't heard of the call.
+fn unsent(q: &mut VecDeque<Job>, id: &Value, token: &str) -> bool {
+    let mut first = false;
+    for job in q
+        .iter_mut()
+        .filter(|j| j.data["type"] == "incoming" && j.data["id"] == *id)
+    {
+        let n = job.targets.len();
+        job.targets.retain(|t| t.token != token);
+        first |= job.targets.len() < n && job.data["loud"].is_null();
+    }
+    q.retain(|j| !j.targets.is_empty());
+    first
 }
 
 fn deliver(agent: &ureq::Agent, job: Job) {
@@ -300,8 +344,11 @@ fn deliver(agent: &ureq::Agent, job: Job) {
     } in job.targets
     {
         let mut android = json!({"priority": "high"});
-        if let Some(ttl) = &job.ttl {
-            android["ttl"] = json!(ttl);
+        if let Some(deadline) = job.deadline {
+            let Some(ttl) = ttl_left(deadline) else {
+                continue;
+            };
+            android["ttl"] = json!(format!("{ttl}s"));
         }
         let mut data = job.data.clone();
         data["server"] = json!(server);
@@ -340,6 +387,17 @@ fn deliver(agent: &ureq::Agent, job: Job) {
 #[cfg(test)]
 mod tests {
     use serde_json::json;
+    use std::time::{Duration, Instant};
+
+    #[test]
+    fn what_is_left_of_a_queued_push() {
+        let now = Instant::now();
+        let ttl = |ms| super::ttl_left(now + Duration::from_millis(ms));
+        assert_eq!(ttl(45_000), Some(45), "sent at once: all of it");
+        assert_eq!(ttl(30_500), Some(31), "rounded up");
+        assert_eq!(ttl(200), Some(1));
+        assert_eq!(super::ttl_left(now), None, "over: not sent");
+    }
 
     #[test]
     fn dead_tokens() {

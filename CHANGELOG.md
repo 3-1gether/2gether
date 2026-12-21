@@ -5,6 +5,33 @@ and on the server (the calls app and back office come from the server, so a serv
 every phone without a new app). The iOS app is source only, not built or released yet; it carries
 the same version.
 
+## 1.9.8 (2026-12-21)
+
+Security, after a third review. Most of it is on the server (galene 0.2.2), so it reaches every
+phone without a new app.
+
+- The server no longer stalls while it writes to disk. A slow disk used to hold up every sign-in,
+  call and push for everyone.
+- Wrong passwords: after five wrong tries an account waits a few minutes, and the app says so
+  ("Wrong username or password. After five wrong tries, wait a few minutes."). A waiting account
+  answers exactly like a wrong password, so nothing tells which usernames exist. The wait is the
+  guesser's own, also for the back office's sign-in.
+- One person's calls can't use up the server: each account has at most four connections to calls
+  at once (a call that finds none free keeps trying while it lasts), and a call can't fill the
+  server's memory with data, long messages or chat.
+- Calls: one account can start 20 calls at once, then one every 6 seconds, so someone calling and
+  cancelling in a loop no longer delays everyone's incoming-call alerts. "Ring louder" works once
+  per call.
+- The relay that carries calls through strict networks gives each person a login of their own,
+  valid a day, and holds each person to 128 relays: no one can take it over or flood it.
+- An account keeps at most 32 sign-ins; a new one signs out the oldest.
+- Another account can no longer take over your phone's notifications.
+- An invite link's "Open in the app" button opens only the 2gether app from Google Play, and is
+  hidden on iPhone and iPad.
+- An invite or sign-in link can't be used twice, even across a server crash.
+- Android: a declined call stops ringing on the phone at once, and an old ring can't come back
+  after the call ended. Updated phones get a fresh notification token at first start.
+
 ## 1.9.7 (2026-12-20)
 
 Security and reliability, after a second review of everything.

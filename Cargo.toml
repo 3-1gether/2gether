@@ -9,8 +9,8 @@ axum = { version = "0.8", features = ["ws"] }
 base64 = "0.23"
 bytes = "1"
 # Without Galène's own pages, WHIP, admin API and recording: 2gether uses none of them.
-galene = { version = "0.2.1", default-features = false }
-galene-config = "0.2.1"
+galene = { version = "0.2.2", default-features = false }
+galene-config = "0.2.2"
 # APNs (iOS VoIP pushes): HTTP/2 over TLS, ES256 provider tokens; all already in the tree
 h2 = "0.4"
 http = "1"
@@ -32,7 +32,7 @@ url = "2"
 webpki-roots = "1"
 
 [dev-dependencies]
-galene = { version = "0.2.1", default-features = false, features = ["test-support"] }
+galene = { version = "0.2.2", default-features = false, features = ["test-support"] }
 tempfile = "3"
 tower = { version = "0.5", features = ["util"] }
 

@@ -144,12 +144,12 @@ fn unix_now() -> u64 {
 struct Job {
     targets: Vec<Target>,
     data: Value,
-    /// Seconds Apple keeps trying; none: now or never.
-    ttl: Option<u64>,
+    /// Until when Apple keeps trying (as push.rs: from when it was queued); none: now or never.
+    deadline: Option<Instant>,
 }
 
 /// Queues a VoIP push (the FCM data, as JSON) to the given iOS devices.
-pub fn send(targets: Vec<Target>, data: Value, ttl: Option<u64>) {
+pub fn send(targets: Vec<Target>, data: Value, deadline: Option<Instant>) {
     static TX: OnceLock<Mutex<mpsc::Sender<Job>>> = OnceLock::new();
     if targets.is_empty() || super::settings().apns.is_none() {
         return;
@@ -182,7 +182,11 @@ pub fn send(targets: Vec<Target>, data: Value, ttl: Option<u64>) {
         });
         Mutex::new(tx)
     });
-    let _ = tx.lock().unwrap().send(Job { targets, data, ttl });
+    let _ = tx.lock().unwrap().send(Job {
+        targets,
+        data,
+        deadline,
+    });
 }
 
 /// Sends `job`. Returns the devices Apple will never deliver to again (user, token), and
@@ -193,7 +197,6 @@ async fn deliver(
     topic: &str,
     over: Option<&str>,
 ) -> (Vec<(String, String)>, bool) {
-    let expiration = job.ttl.map_or(0, |s| unix_now() + s);
     let mut conns: Vec<(String, h2::client::SendRequest<Bytes>)> = Vec::new();
     let (mut dead, mut refused) = (Vec::new(), false);
     for Target {
@@ -203,6 +206,11 @@ async fn deliver(
         platform,
     } in job.targets
     {
+        let expiration = match job.deadline.map(super::push::ttl_left) {
+            None => 0,
+            Some(Some(left)) => unix_now() + left,
+            Some(None) => continue, // over while it waited
+        };
         let base = endpoint(&platform, over);
         let conn = match conns.iter().find(|(b, _)| *b == base) {
             Some((_, c)) => c.clone(),
@@ -408,13 +416,16 @@ mod tests {
             let job = Job {
                 targets: vec![target("bob", "ab12", "ios"), target("bob", "gone", "ios-sandbox")],
                 data: json!({"type": "incoming", "id": "c1", "caller": "alice", "video": "1"}),
-                ttl: Some(45),
+                deadline: Some(Instant::now() + Duration::from_secs(45)),
             };
             let (dead, refused) = deliver(job, "the-jwt", "app.twogether.voip", Some(&base)).await;
             assert_eq!(dead, [("bob".to_owned(), "gone".to_owned())]);
             assert!(!refused);
+            // One that waited past its time isn't sent (nor is a connection made for it).
+            let job = Job { targets: vec![target("bob", "ab12", "ios")], data: json!({"type": "incoming", "id": "c0"}), deadline: Some(Instant::now()) };
+            assert_eq!(deliver(job, "the-jwt", "app.twogether.voip", Some(&base)).await, (vec![], false));
             // Every push type says which server it's from.
-            let job = Job { targets: vec![target("bob", "ab12", "ios")], data: json!({"type": "cancelled", "id": "c1"}), ttl: None };
+            let job = Job { targets: vec![target("bob", "ab12", "ios")], data: json!({"type": "cancelled", "id": "c1"}), deadline: None };
             deliver(job, "the-jwt", "app.twogether.voip", Some(&base)).await;
 
             let seen = apple.await.unwrap();

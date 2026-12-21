@@ -13,5 +13,6 @@ class TwogetherApp : Application() {
         // Before a push can ring: the process died ringing louder, and the alarm volume stayed at its highest.
         Ringer.restoreAlarmVolume(this)
         Push.startFirebase(this)
+        Push.renewOldToken(this)
     }
 }

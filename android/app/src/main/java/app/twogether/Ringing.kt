@@ -29,6 +29,7 @@ import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
 import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.IconCompat
+import com.google.android.gms.tasks.Tasks
 import com.google.firebase.FirebaseApp
 import com.google.firebase.FirebaseOptions
 import com.google.firebase.messaging.FirebaseMessaging
@@ -48,7 +49,13 @@ import kotlin.concurrent.thread
 object Push {
     private const val KEY_SERVER = "calls.server"
     private const val KEY_SESSION = "calls.session"
+    /** The token last given to [KEY_TOKEN_SERVER]. */
     private const val KEY_TOKEN = "calls.token"
+    /** The server that has (or may have) the current FCM token: another gets a new one ([sendToken]),
+     *  and never this one ([unregister]). */
+    private const val KEY_TOKEN_SERVER = "calls.token-server"
+    /** The Firebase project (sender ID) of [KEY_TOKEN_SERVER]'s token: each project has its own token. */
+    private const val KEY_TOKEN_PROJECT = "calls.token-project"
     private const val KEY_FIREBASE = "calls.firebase"
     /** The server [KEY_FIREBASE] was fetched from; absent while it's one an older version saved. */
     private const val KEY_FIREBASE_SERVER = "calls.firebase-server"
@@ -96,13 +103,27 @@ object Push {
                     .putString(KEY_FIREBASE_SERVER, server).apply()
             }
             startFirebase(app)
-            val ids = prefs(app).getString(KEY_FIREBASE, null) ?: return@thread
             // shortcut: another server's project only takes over at the next start (Firebase is set
             // up once per process); restart the process here if switching servers must ring at once.
-            if (!available(app) || FirebaseApp.getInstance().options.applicationId != appId(app, JSONObject(ids))) return@thread
+            if (!projectSetUp(app)) return@thread
             ready()
-            FirebaseMessaging.getInstance().token.addOnSuccessListener { token -> thread { sendToken(app, token) } }
+            sendToken(app)
         }
+    }
+
+    /** At every start (TwogetherApp): an install updated from build 19 or older, signed in but with no
+     *  [KEY_TOKEN_SERVER], may have given its token to another server: a new one at once ([sendToken]),
+     *  not when the calls page next opens, which may be never for a phone that only takes calls. */
+    fun renewOldToken(context: Context) {
+        if (account(context) == null || prefs(context).contains(KEY_TOKEN_SERVER)) return
+        val app = context.applicationContext
+        thread { runCatching { sendToken(app) } } // an error must not crash every start
+    }
+
+    /** Whether Firebase is set up with the project saved last (not an earlier server's, until the next start). */
+    private fun projectSetUp(context: Context): Boolean {
+        val ids = prefs(context).getString(KEY_FIREBASE, null) ?: return false
+        return available(context) && FirebaseApp.getInstance().options.applicationId == appId(context, JSONObject(ids))
     }
 
     /** Whether a push's [sender] (RemoteMessage.from: its Firebase project's number) is the project saved for [server] ([ownPush]). */
@@ -112,15 +133,28 @@ object Push {
         return ownPush(sender, senderId, prefs.getString(KEY_FIREBASE_SERVER, null), server)
     }
 
-    /** Blocking. Also called when FCM rotates the token. */
-    fun sendToken(context: Context, token: String) {
+    /** Blocking: gives the signed-in server this phone's FCM token. Also called when FCM rotates the token. */
+    @Synchronized
+    fun sendToken(context: Context) {
         val account = account(context) ?: return
-        if (account.addPushToken(token, appVersion(context), deviceId(context)) in 200..299) prefs(context).edit().putString(KEY_TOKEN, token).apply()
+        if (!projectSetUp(context)) return
+        val prefs = prefs(context)
+        val messaging = FirebaseMessaging.getInstance()
+        val project = FirebaseApp.getInstance().options.gcmSenderId
+        // A token no other server had: a server registering this phone's token on another server
+        // takes the phone off its owner's account there, and has it ring for its own calls.
+        if (needsNewToken(prefs.getString(KEY_TOKEN_SERVER, null), prefs.getString(KEY_TOKEN_PROJECT, null), account.server, project)) {
+            if (runCatching { Tasks.await(messaging.deleteToken()) }.isFailure) return
+            prefs.edit().putString(KEY_TOKEN_SERVER, account.server).putString(KEY_TOKEN_PROJECT, project).remove(KEY_TOKEN).apply()
+        }
+        val token = runCatching { Tasks.await(messaging.token) }.getOrNull() ?: return
+        if (account.addPushToken(token, appVersion(context), deviceId(context, account.server)) in 200..299) prefs.edit().putString(KEY_TOKEN, token).apply()
     }
 
-    /** The same after a reinstall (ANDROID_ID is per signing key, user and phone), so the server keeps one entry per phone. */
-    @SuppressLint("HardwareIds") // only sent to the signed-in server, to replace this phone's older entry
-    fun deviceId(context: Context): String = Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID).orEmpty()
+    /** This phone's ID for [server]: ANDROID_ID (per signing key, user and phone: the same after a reinstall) hashed with it. */
+    @SuppressLint("HardwareIds") // only hashed: no server gets it, nor another server's ID
+    private fun deviceId(context: Context, server: String): String =
+        deviceId(Settings.Secure.getString(context.contentResolver, Settings.Secure.ANDROID_ID).orEmpty(), server)
 
     /** "1.1 (2)": the version name and code, as the back office shows them. */
     fun appVersion(context: Context): String {
@@ -130,14 +164,19 @@ object Push {
 
     /** Blocking, so the server forgets the token before the page signs the session out. */
     fun unregister(context: Context) {
-        val token = prefs(context).getString(KEY_TOKEN, null)
-        if (token != null) account(context)?.removePushToken(token)
-        prefs(context).edit().remove(KEY_SERVER).remove(KEY_SESSION).remove(KEY_TOKEN).apply()
+        val prefs = prefs(context)
+        val account = account(context)
+        // Only the server the token was given to, not one register() named since: the token and
+        // its server read at once, as sendToken may be replacing both.
+        val saved = prefs.all
+        val token = (saved[KEY_TOKEN] as? String)?.takeIf { sameOrigin(saved[KEY_TOKEN_SERVER] as? String, account?.server) }
+        if (token != null) account?.removePushToken(token)
+        prefs.edit().remove(KEY_SERVER).remove(KEY_SESSION).remove(KEY_TOKEN).apply()
     }
 }
 
 class CallMessagingService : FirebaseMessagingService() {
-    override fun onNewToken(token: String) = Push.sendToken(this, token)
+    override fun onNewToken(token: String) = Push.sendToken(this)
 
     override fun onMessageReceived(message: RemoteMessage) {
         when (val push = parsePush(message.data)) {
@@ -145,17 +184,24 @@ class CallMessagingService : FirebaseMessagingService() {
                 val account = Push.account(this) ?: return
                 if (!sameOrigin(push.server, account.server)) return
                 if (!Push.sentBy(this, message.from, account.server)) return // push.server is only what the sender wrote
+                // Ring louder can come late (queued on the server), for a call over here. A plain
+                // push still rings: adding someone to a call again rings them with its ID.
+                if (push.loud && Ringer.finished(this, push.id)) return
                 if (MainActivity.callActive) return // the call's page shows it: call waiting
-                if (isCallsPage(MainActivity.resumedUrl, account.server)) {
+                val report = if (isCallsPage(MainActivity.resumedUrl, account.server)) {
                     // The page shows the call and the app rings for it (Ringer.ringHere): louder, if asked.
-                    if (push.loud) account.ringer(push.id, Ringer.ringHere(this, push.id, true))
-                    return
+                    if (!push.loud) return
+                    Ringer.ringHere(this, push.id, true)
+                } else {
+                    val picture = Avatars.get(this, account, push.from, push.avatar)
+                    if (push.loud && Ringer.finished(this, push.id)) return // declined or answered while it came (up to 2 s)
+                    Ringer.ring(this, push, account.server, picture) ?: return
                 }
-                val report = Ringer.ring(this, push, account.server, Avatars.get(this, account, push.from, push.avatar)) ?: return
-                account.ringer(push.id, report) // the caller sees whether it's heard
+                // The caller sees whether it's heard; 404: the call is over, and this push came late.
+                if (account.ringer(push.id, report) == 404) Ringer.finish(this, push.id)
             }
             is Cancelled -> {
-                Ringer.stop(this, push.id)
+                Ringer.finish(this, push.id)
                 val call = push.missed ?: return
                 val account = Push.account(this) ?: return
                 if (!sameOrigin(call.server, account.server)) return
@@ -214,6 +260,8 @@ object Ringer {
     private const val LOUD_CHANNEL = "ringing-louder"
     private const val OLD_LOUD_CHANNEL = "ringing-loud"
     private const val KEY_ALARM_VOLUME = "ringer.alarm-volume"
+    /** The calls over on this phone ([finishedCalls]). */
+    private const val KEY_FINISHED = "ringer.finished"
     private const val NOTIFICATION_ID = 2
     private const val RING_MS = 45_000L
     /** The louder ring playing, and its call. */
@@ -387,6 +435,22 @@ object Ringer {
         restoreAlarmVolume(context)
     }
 
+    /** [id] is over on this phone (declined, answered, cancelled, missed, or gone from the server): it
+     *  stops ringing, and Ring louder for it, which can come late, rings no more ([finished]). */
+    fun finish(context: Context, id: String) {
+        val prefs = context.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE)
+        synchronized(this) {
+            prefs.edit().putString(KEY_FINISHED, finishedCalls(prefs.getString(KEY_FINISHED, null), System.currentTimeMillis(), id)).apply()
+            if (here?.first == id) stopHere(context)
+        }
+        stop(context, id)
+    }
+
+    /** Whether [id] is over on this phone ([finish]). */
+    fun finished(context: Context, id: String) = isFinished(
+        context.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE).getString(KEY_FINISHED, null), System.currentTimeMillis(), id,
+    )
+
     /** The alarm volume as it was before a louder ring, unless one is ringing; also at the app's start, for a process that died ringing. */
     fun restoreAlarmVolume(context: Context) {
         if (loud != null) return // another call's: it gives the volume back when it stops
@@ -463,7 +527,7 @@ object Missed {
 class DeclineReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val id = intent.getStringExtra(Ringer.EXTRA_ID) ?: return
-        Ringer.stop(context, id)
+        Ringer.finish(context, id)
         val account = Push.account(context) ?: return
         val done = goAsync()
         thread {

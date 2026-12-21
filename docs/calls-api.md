@@ -50,7 +50,14 @@ feature; nothing here changes Galène's protocol, files or API, so Galène clien
   again whenever the file changes.
 - **A call** is the auto-subgroup `calls-rooms/<id>` (`id`: 22 random base64url characters) of
   the rooms group, `<accounts group>-rooms` (`groups/calls-rooms.json`, created at startup if
-  missing with `{"auto-subgroups": true}`). The rooms group has no users, so nobody gets in with
+  missing with `{"auto-subgroups": true, "max-clients-per-user": 4}`). `max-clients-per-user`
+  holds each person to 4 Galène connections in all their calls together (a call's pass works on
+  any number of connections, each with its own ports): a fifth join is refused with `joined`
+  `fail` "too many connections" until one closes, and a connection that dropped without closing
+  holds its place until Galène gives it up (after 45 to 55 s of silence). At startup the server
+  adds the field to a file that lacks it, the rest of the file as it was, but only with a galene
+  that reads it: galene 0.2.1 refuses a group file with a field it doesn't know, so with it
+  the server takes the field out instead (a server rolled back from a newer galene). The rooms group has no users, so nobody gets in with
   a password, and only a call's subgroup can be joined at all (the accounts group and the rooms
   group answer as groups that don't exist): each participant joins with a Galène stateful token the server issues for that
   subgroup, their username and permissions `present`, `message`; it expires 12 hours after
@@ -71,7 +78,8 @@ feature; nothing here changes Galène's protocol, files or API, so Galène clien
   (`POST password`, which keeps the session that made the change), a reset by the admin
   (`POST admin/invites` with `reset`) or deleting the account revokes that user's sessions; a
   password the admin sets (`PUT admin/passwords`) keeps them. A revoked session's push tokens
-  are dropped and its event sockets closed.
+  are dropped and its event sockets closed. An account keeps its 32 newest sessions: a 33rd
+  login revokes the oldest.
 - **Username and name**: the *username* is the account's fixed identity: it signs in, and
   contacts are added and calls placed by it. The *name* is what others see, set by the user
   (`PUT name`) and empty until then, when clients show the username instead. Nobody passes for
@@ -89,8 +97,8 @@ feature; nothing here changes Galène's protocol, files or API, so Galène clien
   clients fetch `avatars/<username>?v=<version>` and cache it for good.
 - **Name**, **contacts** (per user, by exact username), **call history** (last 200 calls per user) and
   **push tokens** (each with the session and the server URL it was registered with, the app's
-  version, its device ID and when it last registered; a token or device belongs to the last
-  account that registered it, a device keeps only its latest token, and an account the 8
+  version, its device ID and when it last registered; a token belongs to the last account that
+  registered it, a device keeps only its latest token in an account, and an account the 8
   tokens that registered last)
   are stored in `data/var/calls/<username>.json`.
 - **Past calls** for the back office (the last 1000, with each person's connection quality) are
@@ -98,19 +106,47 @@ feature; nothing here changes Galène's protocol, files or API, so Galène clien
 - **A file of `data/var` that can't be read** (cut short by a power cut, say) starts again empty,
   and the server first renames it `<name>.unreadable-<unix seconds>` and logs its directory, so it
   can be repaired and put back by hand (with the server stopped). Files are written whole and
-  flushed to disk under another name, then renamed.
+  flushed to disk under another name, then renamed, by one thread in the background a moment
+  after a change (changes made meanwhile go in one write; most requests don't wait for it).
+  Stopped with SIGINT or SIGTERM, the server writes what is left, for at most 5 s, before it
+  exits; what a crash cut short (`<name>.<n>.tmp`, and `<name>.tmp` from servers until 1.9.7)
+  is removed at the next start, as it can hold a deleted account's data. A picture is on disk
+  before its upload is answered, and an account the back office deletes or makes before that is
+  (a crash then can't give a new account a deleted one's data). An invite or sign-in link that
+  is used, or that a password set in the back office ends, is gone from the disk before the
+  password is set or the session's token is given: after a crash it would sign in without the
+  password. So is a link that a reset (`POST admin/invites` with `reset`) or a new sign-in link
+  replaces, before the password goes or the new link is given. Those requests, but for the
+  picture, which its request writes, wait for the thread's next write rather than a turn of
+  their own at the disk, which a busy disk could put off for ever; one dropped meanwhile (its
+  client gave up) still finishes what it started: the password chosen with an invite, or set in
+  the back office, is set, and a used sign-in link's session is made (its token, though, is
+  lost with the answer).
+  Accounts (the calls group's file) change through a group store of the server's own: Galène's,
+  which every request and join reads them through, keeps its lock while it flushes the file.
 
 ## HTTP API
 
 Base path `/calls-api/v1/`. JSON bodies, `Authorization: Bearer <session>` unless noted.
 Errors: `{"error": "<message>"}` with 400 (bad input), 401 (no/expired session or bad
-login), 403 (registration closed, or accounts not writable), 404 (no such user/call), 409 (username or name taken, call state).
-Failed logins are delayed 200 ms, as Galène does for passwords. After five wrong passwords for a
-username from one sender, that sender gets 429 for it for a while (30 seconds, doubling up to 15
-minutes), whether the username exists or not, and even with the right password; other senders
-aren't affected until fifty wrong ones from all of them together. The sender is the peer, or
-behind a reverse proxy on the same host the last address in `X-Forwarded-For`; it is only
-compared in memory, never stored or logged.
+login), 403 (registration closed, or accounts not writable), 404 (no such user/call), 409 (username or name taken, call state), 429 (too many calls, `POST calls`; never for a password).
+A failed login is answered 401 `wrong username or password`, 300 ms after it arrived (Galène too
+delays wrong passwords), whatever failed: bcrypt, which only an account with a password needs,
+is done by then. Password checks take turns, at most half the server's cores at once, so that
+many at once neither slow calls nor come back later for an account than for a made-up name; and
+one username has at most two checks at once (waiting or running), so that one account's logins,
+which its right password doesn't limit, can't take everyone's turns. A check beyond those, or
+whose turn hasn't come in 150 ms, isn't done, and fails as a wrong password. One started is
+waited for, so on a very busy server the right password gets in late rather than not at all,
+and a wrong one is answered late too. After five wrong passwords for an account from one
+sender, its password isn't checked for that sender for a while (30 seconds, doubling up to 15
+minutes), and even the right one gets that same answer; other senders aren't affected until
+fifty wrong ones from all of them together. Usernames that aren't accounts are never counted,
+and a waiting account answers as they do, so no answer tells which usernames are accounts
+(until 1.9.7 a waiting username got 429, which could tell them from made-up names). The back
+office's Basic credentials are checked the same way. The sender is the peer, or behind a
+reverse proxy on the same host the last address in `X-Forwarded-For`; it is only compared in
+memory, never stored or logged.
 
 | Method and path | Body → response |
 |---|---|
@@ -130,16 +166,16 @@ compared in memory, never stored or logged.
 | `GET contacts` | → `[{"username", "name", "avatar", "online": bool, "seen", "joined": bool}]`; `seen`: when they were last online (their last event socket closed), ms since the epoch, 0 if never; `joined` false until they make their account (choose a password): the app lists them last, grey, without call buttons |
 | `PUT contacts/<username>` | → 204; 404 if no such account, 400 yourself. Added at the end; sends a `contacts` event to the user's sockets. |
 | `DELETE contacts/<username>` | → 204. Sends a `contacts` event if it was one. |
-| `POST calls` | `{"to", "video": bool}` → 201 `{"id", "group", "token"}`; rings the callee. 409 `busy` if a call rings for the callee or they ring someone (Busy and call waiting, above; the caller's history gets a `busy` entry). |
+| `POST calls` | `{"to", "video": bool}` → 201 `{"id", "group", "token"}`; rings the callee. 409 `busy` if a call rings for the callee or they ring someone (Busy and call waiting, above; the caller's history gets a `busy` entry). 429 after 20 at once from the account, then more than one every 6 s, busy ones included: pushes go out one at a time for everyone, and each call's pass is revoked with a flushed write that joins wait for. |
 | `POST calls/<id>/accept` | → `{"id", "group", "token"}` (the callee, or someone added while it rings for them); first leaves any other call they're in, as `end` would |
 | `POST calls/<id>/decline` | → 204 (the same) |
 | `POST calls/<id>/cancel` | → 204 (caller, before answer) |
 | `POST calls/<id>/add` | `{"to"}` → 204: someone in the answered call adds another account; it rings for them as a call from the adder (`incoming` with `with`), for 45 s. 409 `already in the call`, `busy` (as for `POST calls`), `the call is full` (6 people, those ringing included) or `you are not in the call`; 404 no such user. |
 | `POST calls/<id>/ringer` | `{"ringer": "blocked"\|"silent"\|"vibrate"\|"sound"\|"open"\|"loud", "volume"?: 0–100, "dnd"?: bool}` → 204 (the callee, while it rings; 400 for another `ringer`): how this device rings (see Ring status). |
-| `POST calls/<id>/louder` | → 204 (the caller, while it rings): the callee's Android devices ring again at full volume, even on silent or vibrate (see Ring status). 403 unless the caller is in the callee's contacts. |
+| `POST calls/<id>/louder` | → 204 (the caller, while it rings): the callee's Android devices ring again at full volume, even on silent or vibrate (see Ring status). 403 unless the caller is in the callee's contacts. Once a call: asked again, 204 and nothing is sent. |
 | `POST calls/<id>/end` | → 204 (anyone in it, after answer). Two people: the call ends for both. A group call (anyone was added): they leave, and it goes on while two people are in it, or one with someone ringing; otherwise it ends. |
 | `GET calls` | → history, newest first: `[{"id", "peer", "name", "avatar" (the peer's current ones), "direction": "in"\|"out", "video", "started", "answered", "ended", "status": "ringing"\|"active"\|"completed"\|"missed"\|"declined"\|"cancelled"\|"busy", "with"?}]` (times RFC 3339, `null` until set). In a group call `peer` is whom you called or who added you, and `with` the others who were in it, `[{"username", "name"}]`. |
-| `POST push` | `{"token": "<FCM registration token>", "platform": "android", "version"?: "1.3 (4)", "device"?: "<ANDROID_ID>"}`, or the iOS app's VoIP push token (hex) with `"platform": "ios"` (`"ios-sandbox"` when run from Xcode) → 204; another platform, a token that is empty, over 4096 bytes or with anything but visible ASCII characters, an iOS token that isn't hex, a `version` over 32 characters or with control characters, or a `device` over 64 characters or with anything but letters, digits and `-` → 400. The apps register on every start, which keeps the version and registration time up to date. An account keeps 8 tokens: a ninth drops the one that registered longest ago (pushes go out one after the other, so a pile of dead tokens would delay everyone's ringing). `device` (Android 1.8+) stays the same after a reinstall: the device's older entries, under any account, are dropped. An Android app with a `version` also drops the account's Android entries without one: Android 1.0 left them behind when it was reinstalled. |
+| `POST push` | `{"token": "<FCM registration token>", "platform": "android", "version"?: "1.3 (4)", "device"?: "<device ID>"}`, or the iOS app's VoIP push token (hex) with `"platform": "ios"` (`"ios-sandbox"` when run from Xcode) → 204; another platform, a token that is empty, over 4096 bytes or with anything but visible ASCII characters, an iOS token that isn't hex, a `version` over 32 characters or with control characters, or a `device` over 64 characters or with anything but letters, digits and `-` → 400. The apps register on every start, which keeps the version and registration time up to date. An account keeps 8 tokens: a ninth drops the one that registered longest ago (pushes go out one after the other, so a pile of dead tokens would delay everyone's ringing). `device` (Android 1.8+) stays the same after a reinstall: the device's older entries in the same account are dropped, not another account's (a device ID is only what the app says; the same token, though, moves from any account). The Android app sends the lowercase hex SHA-256 of Android's `ANDROID_ID`, `\n` and the server as `registerPush` got it (`location.origin`): 64 characters, different for each server, so one server can't learn the ID another knows the phone by (until 1.9.7, `ANDROID_ID` itself). An Android app with a `version` also drops the account's Android entries without one: Android 1.0 left them behind when it was reinstalled. |
 | `DELETE push/<token>` | → 204 |
 
 ### Back office
@@ -148,8 +184,8 @@ The back office (`/admin/`, English only) is for browsers: in the Android app it
 so. It signs in with `POST login` like the calls app, and these requests take that session
 from an administrator (403 `this account is not an administrator` otherwise), or the admin
 API's credentials (HTTP Basic: a global admin, or a calls account with the `admin` permission;
-401 otherwise; 403 from another site's page, since a browser sends Basic credentials it has
-cached with any site's requests). An administrator can't remove their own role or delete their own account (409).
+401 otherwise, 300 ms after the request arrived, as a failed login is; 403 from another site's
+page, since a browser sends Basic credentials it has cached with any site's requests). An administrator can't remove their own role or delete their own account (409).
 
 | Request | |
 |---|---|
@@ -171,7 +207,8 @@ cached with any site's requests). An administrator can't remove their own role o
 
 A call rings for 45 s, then becomes `missed`. An answered call ends on `end`, or when both
 participants have left its group (with a 30 s grace period for reconnecting); anyone still in
-the group is then kicked out. For tests, `TWOGETHER_RING_TIMEOUT_SECS` and `TWOGETHER_CALL_GRACE_SECS`
+the group is then kicked out, and its chat goes (Galène keeps an empty group's chat for hours;
+someone leaving a group call that goes on leaves it to the others). For tests, `TWOGETHER_RING_TIMEOUT_SECS` and `TWOGETHER_CALL_GRACE_SECS`
 override these, `TWOGETHER_FCM_URL` / `TWOGETHER_FCM_TOKEN_URL` the FCM and OAuth endpoints,
 and `TWOGETHER_APNS_URL` Apple's (`http://` for HTTP/2 without TLS).
 
@@ -234,12 +271,15 @@ the call on screen (`open`). `ringer` is, from the least to the most likely to b
 On silent, on vibrate, quiet (under 30 %) or with Do Not Disturb, the web app offers the caller
 **Ring louder** (`POST calls/<id>/louder`), for someone in the callee's contacts; once asked,
 the button makes way for "Asked Bob's phone to ring louder" until the phone reports `loud`. The
-server sends the callee's Android devices the `incoming` push again with `"loud": "1"`, and the
+server sends the callee's Android devices the `incoming` push again with `"loud": "1"` (once a
+call: each would ring them all again), and the
 app plays the phone's ringtone itself on the alarm stream at full alarm volume, which plays on
 silent and vibrate and through Do Not Disturb unless that silences alarms too; its notification
 moves to a silent "ringing-louder" channel (1.6+; before, the channel's own alarm sound, which
 some phones kept quiet on silent). The alarm volume goes back when the ringing stops. It then
-reports `loud`.
+reports `loud`. A Ring louder push that comes late, for a call that is over on the phone
+(declined, answered, cancelled or missed there), doesn't ring; and when `POST calls/<id>/ringer`
+answers 404 (the call is gone), the app stops ringing.
 
 ### Seeing and drawing on a shared screen
 
@@ -263,7 +303,15 @@ Galène user messages in the call's group (the web app; no server state):
 Sent with the FCM HTTP v1 API (OAuth 2 token from the service-account key, RS256 JWT), to
 tokens of the server's own Firebase project (the Android app sets up Firebase with the IDs in
 `GET config`).
-Data-only messages, `android.priority = "high"`; incoming calls use `ttl = "45s"`.
+Data-only messages, `android.priority = "high"`; `incoming` pushes have a `ttl`: what is left
+of the ring when the push goes out, in whole seconds rounded up (`"45s"` when it goes at once).
+Pushes go out one at a time; one still waiting when its ring is over isn't sent. A device whose
+`incoming` push still waits when the call stops ringing for it (cancelled, declined or
+answered meanwhile) gets neither that push nor the `cancelled` one: one account's burst of
+calls would otherwise hold up everyone's ringing. That `cancelled` push may be a missed call's
+(as it is when the caller gives up), so the phone then shows no missed call; the call is in the
+history. A Ring louder push still waiting then goes too, but the `cancelled` push follows a
+first one that went.
 All values are strings:
 
 ```json
@@ -291,8 +339,8 @@ Declined or answered on another device: no `missed`. Tokens that FCM reports as
 
 iOS tokens get the same data as an Apple VoIP push (PushKit): HTTP/2 `POST /3/device/<token>` to
 `api.push.apple.com` (`api.sandbox.push.apple.com` for `ios-sandbox`), `apns-push-type: voip`,
-`apns-topic` from the settings, `apns-priority: 10`, `apns-expiration` 45 s ahead for `incoming`
-(0, now or never, for `cancelled`), authorised with an ES256 provider token (`kid` the key id,
+`apns-topic` from the settings, `apns-priority: 10`, `apns-expiration` the end of the ring for
+`incoming` (as the `ttl` above; 0, now or never, for `cancelled`), authorised with an ES256 provider token (`kid` the key id,
 `iss` the team id, renewed every 40 minutes). The body is the data object itself. Tokens Apple
 answers with 410, `BadDeviceToken` or `DeviceTokenNotForTopic` are dropped.
 
@@ -343,9 +391,10 @@ answered call; see Model).
 
 `/invite/<username>` is the link to send: chat apps make https links tappable (not
 `twogether://` ones). It redirects (302) an Android browser to
-`intent://<host>/calls/?u=<username>#Intent;scheme=twogether;S.browser_fallback_url=<the web page>;end`,
-which opens the app (no package: the Play app and older or development builds have different ones), or the
-web page if neither is installed; anything else, including in-app
+`intent://<host>/calls/?u=<username>#Intent;scheme=twogether;package=you.me.twogether;S.browser_fallback_url=<the web page>;end`,
+which opens the Google Play app and no other (any app can claim `twogether://`, and the link may
+carry an invite or sign-in code; builds from Android Studio, `app.twogether`, get the web page),
+or the web page if it isn't installed; anything else, including in-app
 web views and plain-http servers, goes to `/calls/#u=<username>`. The page also takes `?u=`.
 
 An account made without a password (the back office makes them that way) can't
@@ -362,10 +411,13 @@ browsers and would use it up. A device that is already signed in ignores it and 
 
 `/calls/#u=<username>` fills in the username on the sign-in form (unless someone is signed in
 on that device) and is then removed from the address; being a fragment, it never reaches the
-server or its logs. In a phone's browser the form also offers "Open in the 2gether app",
-`twogether://<host>/calls/#u=<username>`, which the Android app opens as
-`https://<host>/calls/#u=<username>`, asking first if that is not the server it uses. The
-back office gives an account's invite link. Links never carry a password.
+server or its logs. In an Android phone's browser the form also offers "Open in the 2gether
+app", `intent://<host>/calls/?u=<username>#Intent;scheme=twogether;package=you.me.twogether;S.browser_fallback_url=<the app's Play page>;end`
+(with the invite's `&code=` or the link's `&signin=`), which opens the Google Play app and no
+other, as the redirect above does, or its Play page if it isn't installed; not on iPhones and
+iPads, which have no app (until 1.9.7, `twogether://<host>/calls/#u=<username>`, there too).
+The app opens it as `https://<host>/calls/?u=<username>`, asking first if that is not the
+server it uses. The back office gives an account's invite link. Links never carry a password.
 
 ## App bridge (Android, iOS)
 
@@ -381,9 +433,14 @@ message to the app (`webkit.messageHandlers.twogether`) and returns at once, so 
   Firebase with the server's IDs from `GET config` (Android; saved for later starts, also those
   a push starts; a different project takes over at the next start, and a server that can't be
   reached keeps the IDs saved last), gets its FCM token, and calls `POST push` itself; it
-  repeats this when FCM rotates the token.
+  repeats this when FCM rotates the token. Before it gives its token to a server other than the
+  one that had it last (and once after an update from 1.9.7 or older), the Android app deletes
+  its FCM token and gets a new one: a server given the phone's token could register it with an
+  account of its own on another server, where a token goes to the account that registered it last.
 - `TwogetherNative.unregisterPush()`: on sign-out, before `POST logout`; it returns once the app's
-  `DELETE push` is done.
+  `DELETE push` is done. On Android it acts only on the page of the server the phone rings for,
+  and sends `DELETE push` only to the server that was given that token, else nothing (`POST
+  logout` still drops the session's tokens).
 - `TwogetherNative.signedOut()`: after the user signs out (the Sign out button, once `POST logout`
   is done; not when a session expires). The app shows its server picker, which otherwise appears
   only on first start: back from the first page leaves the app, and an unreachable server gets a

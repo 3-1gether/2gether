@@ -153,8 +153,9 @@ class CallsTest {
 
     @Test
     fun readsLinksAsTheWebViewWill() {
-        // An invite survives.
+        // An invite survives: in the fragment, or the query of the intent: URLs of the calls page and the server's /invite/.
         assertEquals("https://family.example/calls/#u=alice&code=abc", linkUrl("twogether://family.example/calls/#u=alice&code=abc"))
+        assertEquals("https://family.example/calls/?u=alice&signin=abc", linkUrl("twogether://family.example/calls/?u=alice&signin=abc"))
         assertEquals("https://family.example:8443/calls/?x=1", linkUrl("twogether://family.example:8443/calls/?x=1"))
         // What a Uri built in parts calls its path (and no fragment) calls or answers in the WebView.
         assertEquals("https://family.example/calls/", linkUrl("twogether://family.example/calls/#call=eve&video=1"))
@@ -202,6 +203,49 @@ class CallsTest {
         // No project saved: nothing is this server's.
         assertFalse(ownPush("123456789012", null, null, server))
         assertFalse(ownPush(null, null, null, server))
+    }
+
+    @Test
+    fun givesEachServerItsOwnDeviceId() {
+        // The hex SHA-256 of ANDROID_ID, "\n" and the server: 64 letters and digits, as servers take.
+        assertEquals("39430d56d2983592d6078823f148423ad6bc20904dcaff43a90e1b79128885f2", deviceId("0123456789abcdef", "https://family.example"))
+        // Another server's tells it nothing about this one's.
+        assertEquals("2b9917418bdee7fc482586f8eed2bbaf1a2824b6a7a852f9fa6550d9574601e0", deviceId("0123456789abcdef", "https://calls.example"))
+        // None for a phone without one, rather than one shared by all of them.
+        assertEquals("", deviceId("", "https://family.example"))
+    }
+
+    @Test
+    fun replacesTheTokenForAnotherServerOrProject() {
+        val server = "https://family.example/"
+        assertFalse(needsNewToken(server, "111", "https://family.example", "111")) // the same, as the page names it
+        assertTrue(needsNewToken(null, null, server, "111")) // build 19 and older noted no server
+        assertTrue(needsNewToken("https://calls.example/", "111", server, "111"))
+        // Back under another project: its token may be the one an earlier server got.
+        assertTrue(needsNewToken(server, "222", server, "111"))
+        assertTrue(needsNewToken(server, null, server, "111"))
+    }
+
+    @Test
+    fun remembersFinishedCallsForTenMinutes() {
+        val t = 1_800_000_000_000L
+        var saved = finishedCalls(null, t, "id1")
+        assertTrue(isFinished(saved, t + 1000, "id1"))
+        assertFalse(isFinished(saved, t + 1000, "id2"))
+        assertTrue(isFinished(saved, t + 10 * 60_000 - 1, "id1"))
+        assertFalse(isFinished(saved, t + 10 * 60_000, "id1"))
+        assertFalse("a clock set back", isFinished(saved, t - 1, "id1"))
+        // The latest 16; one finished again counts from then.
+        for (i in 2..17) saved = finishedCalls(saved, t + i, "id$i")
+        assertFalse(isFinished(saved, t + 20, "id1"))
+        assertTrue(isFinished(saved, t + 20, "id2"))
+        saved = finishedCalls(saved, t + 5 * 60_000, "id2")
+        assertTrue(isFinished(saved, t + 12 * 60_000, "id2"))
+        assertFalse(isFinished(saved, t + 12 * 60_000, "id4"))
+        // Only call IDs, saved "id@ms" separated by spaces: anything else is dropped.
+        assertEquals("", finishedCalls("junk @ a@b id9@x", t, "a b@1"))
+        assertEquals("id1@$t", finishedCalls("", t, "id1"))
+        assertFalse(isFinished(finishedCalls(null, t, ""), t, ""))
     }
 
     @Test

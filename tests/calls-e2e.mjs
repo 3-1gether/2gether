@@ -131,6 +131,7 @@ async function tab(name, { bridge = false } = {}) {
         // The app rings at the phone's ring volume and says how (1.8+).
         ring: (id) => { bridgeCalls.push(['ring', id]); return JSON.stringify({ ringer: 'sound', volume: 70, dnd: false }); },
         stopRinging: () => bridgeCalls.push(['stopRinging']),
+        incomingOver: (id) => bridgeCalls.push(['incomingOver', id]),
       };`,
     });
   const ev = async (expression, userGesture = false) => {
@@ -221,6 +222,23 @@ async function history(t) {
   return t.ev(`(async () => (await api('GET', 'calls')))()`);
 }
 
+// A Galène connection of the test's own, joining a call's group with someone's pass: its socket,
+// and whether it got in (else the server's reason).
+async function galeneJoin(group, username, token) {
+  const ws = new WebSocket(`${BASE.replace(/^http/, 'ws')}/ws`);
+  const got = [];
+  ws.onmessage = (e) => { const m = JSON.parse(e.data); if (m.type === 'ping') ws.send('{"type":"pong"}'); else got.push(m); };
+  await new Promise((resolve, reject) => { ws.onopen = resolve; ws.onerror = () => reject(new Error('galene socket')); });
+  ws.send(JSON.stringify({ type: 'handshake', version: ['2'], id: `e2e-${Math.random().toString(36).slice(2)}` }));
+  ws.send(JSON.stringify({ type: 'join', kind: 'join', group, username, token }));
+  for (const end = Date.now() + 5000; Date.now() < end; await sleep(20)) {
+    const m = got.find((m) => m.type === 'joined');
+    if (m) return { ws, joined: m.kind === 'join', why: m.value };
+  }
+  ws.close();
+  throw new Error('no answer to a join');
+}
+
 async function mediaFlows(t, kinds) {
   let first;
   await t.waitFor(`(async () => {
@@ -270,7 +288,8 @@ try {
     await alice.fill('#auth-username', ALICE);
     await alice.fill('#auth-password', PASSWORD);
     await alice.click('#auth-submit');
-    await alice.waitFor(`${text('#auth-error')}.includes('Wrong username or password')`, 'refused');
+    // The same for an account that waits after wrong passwords: the server answers both alike.
+    await alice.waitFor(`${text('#auth-error')} === 'Wrong username or password. After five wrong tries, wait a few minutes.'`, 'refused');
   });
 
   await step('registration on: two people sign up', async () => {
@@ -310,20 +329,26 @@ try {
     await carol.waitFor(`document.getElementById('auth-username').value === ${JSON.stringify(BOB)} && location.hash === ''`, 'second invite');
     const ua = await carol.ev('navigator.userAgent');
     await carol.page.call('Emulation.setUserAgentOverride', { userAgent: 'Mozilla/5.0 (Linux; Android 15; Pixel 9) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/140.0 Mobile Safari/537.36' });
+    // Only the Play app may open it, as any app can claim twogether:// (and a code signs in); without it, its Play page.
+    const appLink = (codes) => `intent://${new URL(BASE).host}/calls/?u=${encodeURIComponent(CAROL)}${codes}#Intent;scheme=twogether;package=you.me.twogether;S.browser_fallback_url=${encodeURIComponent('https://play.google.com/store/apps/details?id=you.me.twogether')};end`;
+    const href = () => carol.ev(`document.getElementById('open-app').getAttribute('href')`);
     await carol.goto(`${APP}#u=${encodeURIComponent(CAROL)}`);
     await carol.waitFor(visible('#open-app'), 'app offered on Android');
-    const href = await carol.ev(`document.getElementById('open-app').getAttribute('href')`);
-    const want = `twogether://${new URL(BASE).host}/calls/#u=${encodeURIComponent(CAROL)}`;
-    if (href !== want) throw new Error(`app link ${href}, wanted ${want}`);
+    if (await href() !== appLink('')) throw new Error(`app link ${await href()}, wanted ${appLink('')}`);
+    await carol.goto(`${APP}#u=${encodeURIComponent(CAROL)}&code=nope`);
+    await carol.waitFor(`${visible('#open-app')} && ${text('#auth-title')} === 'Choose your password'`, 'invite on a phone');
+    if (await href() !== appLink('&code=nope')) throw new Error(`app link ${await href()}, wanted ${appLink('&code=nope')}`);
     // A sign-in link in a phone's browser: no password, the app offered, the link not used yet.
     await carol.goto(`${APP}#u=${encodeURIComponent(CAROL)}&signin=nope`);
     await carol.waitFor(`${visible('#open-app')} && !${visible('#auth-password')} && document.activeElement.id === 'auth-submit'`, 'sign-in link on a phone');
-    if (!(await carol.ev(`document.getElementById('open-app').getAttribute('href')`)).endsWith('&signin=nope')) throw new Error('app link without the sign-in code');
+    if (await href() !== appLink('&signin=nope')) throw new Error(`app link ${await href()}, wanted ${appLink('&signin=nope')}`);
     await sleep(500);
     if (await carol.ev(text('#auth-error'))) throw new Error('used in the browser');
+    // No app for iPhones and iPads, where any app could claim twogether://.
     await carol.page.call('Emulation.setUserAgentOverride', { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.1 Mobile/15E148 Safari/604.1' });
-    await carol.goto(`${APP}#u=${encodeURIComponent(CAROL)}`);
-    await carol.waitFor(visible('#open-app'), 'app offered on an iPhone');
+    await carol.goto(`${APP}#u=${encodeURIComponent(CAROL)}&signin=again`);
+    await carol.waitFor(`document.getElementById('open-app').getAttribute('href') === ${JSON.stringify(appLink('&signin=again'))}`, 'sign-in link on an iPhone');
+    if (await carol.ev(visible('#open-app'))) throw new Error('app offered on an iPhone');
     await carol.page.call('Emulation.setUserAgentOverride', { userAgent: ua });
     // On a computer too it waits for the tap (link checkers open links in browsers); a used or
     // expired one says so and asks for the password.
@@ -365,6 +390,13 @@ try {
     await alice.click('#confirm-ok');
     await alice.waitFor(visible('#auth-form') + ` && localStorage.getItem('twogether-calls-session') === null`, 'signed out');
     await signIn(alice, ALICE);
+    // A wrong current password: the server says only that, also while the account waits.
+    await alice.click('#password-button');
+    await alice.fill('#old-password', 'not her password');
+    await alice.fill('#new-password', 'a new password');
+    await alice.ev(`document.getElementById('password-form').requestSubmit(); true`, true);
+    await alice.waitFor(`${text('#password-error')} === 'Wrong password. After five wrong tries, wait a few minutes.'`, 'wrong current password');
+    await alice.click('#password-dialog .dialog-close');
     await alice.goto(APP);
     await alice.waitFor(visible('#home') + ` && ${text('#settings-username')} === ${JSON.stringify(ALICE)}`, 'still signed in after reload');
     // A device signed in before the rename keeps its session under the old key name.
@@ -431,6 +463,8 @@ try {
     await alice.waitFor(inCall, 'alice in call');
     await bob.waitFor(inCall, 'bob in call');
     if (!(await bob.ev(`bridgeCalls.map((c) => c[0])`)).includes('stopRinging')) throw new Error("the app's ringing wasn't stopped");
+    // Answered here: a Ring louder that comes late doesn't ring (the server tells this phone nothing more).
+    if (!(await bob.ev(`bridgeCalls.map((c) => c.join(':'))`)).includes(`incomingOver:${videoCallId}`)) throw new Error('the app was not told the call was answered');
     // The tone player is off during the call: on a phone it would take the volume keys.
     await alice.waitFor(`audioCtx.state === 'suspended'`, 'tone player suspended');
     const ra = await mediaFlows(alice, ['audio', 'video']);
@@ -553,6 +587,47 @@ try {
     await alice.page.call('Emulation.clearDeviceMetricsOverride');
   });
 
+  await step('a rejoin refused for too many connections is tried again, and the call goes on', async () => {
+    await alice.ev(`${contactButton(BOB, 'call-voice')}.click(); true`, true);
+    await bob.waitFor(ringingFrom(ALICE), 'bob rings');
+    await bob.click('#accept-voice');
+    for (const t of [alice, bob]) await t.waitFor(inCall, `${t.name} in call`);
+    // alice's places (max-clients-per-user, 4 an account): her page and three more connections.
+    const { group, token } = await alice.ev('({ group: current.group, token: current.token })');
+    const others = [];
+    let refused = null;
+    while (!refused && others.length < 4) {
+      const c = await galeneJoin(group, ALICE, token);
+      if (c.joined) others.push(c.ws); else { refused = c.why; c.ws.close(); }
+    }
+    try {
+      if (!refused) {
+        console.log('     skipped: this server has no limit per account (max-clients-per-user)');
+        return;
+      }
+      if (refused !== 'too many connections') throw new Error(`refused: ${refused}`);
+      // Her network changes: her connection goes, and an old one of hers (here a new one) holds its place.
+      const held = others.length;
+      await alice.ev(`sc.socket.close(); true`);
+      for (const end = Date.now() + 1800; others.length === held && Date.now() < end;) {
+        const c = await galeneJoin(group, ALICE, token);
+        if (c.joined) others.push(c.ws); else c.ws.close();
+      }
+      if (others.length === held) throw new Error('her place was not taken in time');
+      // Refused, she tries again, still in the call, with no message from the server.
+      await alice.waitFor(`current && current.refusals >= 2 && ${text('#call-status')} === 'Reconnecting…' && !${visible('#toast')}`, 'refused twice, still in the call', 15000);
+      // A place comes free: she's back, and they hear each other again.
+      others.shift().close();
+      await alice.waitFor(`current && current.refusals === 0 && !!sc && !!sc.group`, 'back in the call', 15000);
+      await mediaFlows(bob, ['audio']);
+      await mediaFlows(alice, ['audio']);
+    } finally {
+      for (const ws of others) ws.close();
+      await alice.click('#hangup');
+      for (const t of [alice, bob]) await t.waitFor(idle, `${t.name} idle`);
+    }
+  });
+
   await step('decline', async () => {
     await alice.ev(`${contactButton(BOB, 'call-voice')}.click(); true`, true);
     await bob.waitFor(ringingFrom(ALICE) + ` && ${text('#incoming-kind')} === 'Incoming voice call' && !${visible('#accept-video')}`, 'bob rings (voice: no video button)');
@@ -560,6 +635,8 @@ try {
     await bob.waitFor(idle, 'bob idle');
     await alice.waitFor(idle + ` && ${toast('declined')}`, 'alice told');
     if ((await history(alice))[0].status !== 'declined') throw new Error('history');
+    const id = (await history(alice))[0].id;
+    if (!(await bob.ev(`bridgeCalls.map((c) => c.join(':'))`)).includes(`incomingOver:${id}`)) throw new Error('the app was not told the call was declined');
   });
 
   await step('an incoming call closes an open dialog, so it can be answered', async () => {
