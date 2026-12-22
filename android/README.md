@@ -11,6 +11,8 @@ tab lacks on a phone:
   own Firebase project, see below): a full-screen call screen over the lock screen, or a call
   notification with Accept and Decline; it tells the caller how the phone rings (sound,
   vibrate, silent, Do Not Disturb), and a contact may make it ring louder;
+- says who is calling while the phone rings, if switched on in Settings (the phone's own
+  text-to-speech, with a voice that works offline);
 - shares the screen (view only); the others can point at things by drawing on it, shown over
   every app once the user allows "Display over other apps";
 - updates through Google Play only: when opened, at most hourly, it suggests a newer version

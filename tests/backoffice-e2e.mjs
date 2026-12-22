@@ -47,7 +47,7 @@ async function account(username, admin = false) {
 
 const profile = mkdtempSync(join(tmpdir(), 'twogether-office-'));
 const chrome = spawn(process.env.CHROMIUM || '/usr/bin/chromium', [
-  '--headless=new', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream',
+  '--mute-audio', '--headless=new', '--use-fake-device-for-media-stream', '--use-fake-ui-for-media-stream',
   '--autoplay-policy=no-user-gesture-required', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
   '--no-first-run', '--no-default-browser-check', '--disable-background-timer-throttling',
   '--disable-renderer-backgrounding', '--disable-backgrounding-occluded-windows', '--window-size=1280,800', 'about:blank',

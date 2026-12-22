@@ -50,6 +50,22 @@ class CallsTest {
     }
 
     @Test
+    fun saysTheCallerInALanguageTheVoiceReads() {
+        val both = { _: String -> true }
+        val english = { lang: String -> lang == "en" }
+        fun call(name: String, from: String = "mom") = Incoming("c1", from, false, "https://family.example/", name)
+        assertEquals("en" to "Mom", spokenCaller(call("Mom"), "en", both))
+        assertEquals("en" to "mom", spokenCaller(call(""), "en", both)) // no name: the username
+        assertEquals("fa" to "مامان", spokenCaller(call("مامان"), "en", both)) // a Persian name, whatever the app's language
+        assertEquals("fa" to "Mom", spokenCaller(call("Mom"), "fa", both))
+        // No Persian voice: English, with the username for a name it can't read.
+        assertEquals("en" to "Mom", spokenCaller(call("Mom"), "fa", english))
+        assertEquals("en" to "mom", spokenCaller(call("مامان"), "fa", english))
+        assertNull(spokenCaller(call("مامان", "مامان"), "fa", english))
+        assertNull(spokenCaller(call("Mom"), "en") { false })
+    }
+
+    @Test
     fun callBackLinks() {
         assertEquals("https://h:8443/calls/#call=alice&video=1", callUrl("https://h:8443/", "alice", true))
         assertEquals("https://h/calls/#call=a%20b%26c&video=0", callUrl("https://h", "a b&c", false))

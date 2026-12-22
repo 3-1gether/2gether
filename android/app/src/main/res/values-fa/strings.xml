@@ -21,6 +21,7 @@
     <string name="loud_ringing_channel">تماس‌های ورودی، با صدای بلندتر به درخواست تماس‌گیرنده</string>
     <string name="incoming_video">تماس تصویری ورودی</string>
     <string name="incoming_voice">تماس صوتی ورودی</string>
+    <string name="says_calling">%1$s تماس می‌گیرد.</string>
     <string name="accept">پاسخ</string>
     <string name="decline">رد کردن</string>
     <string name="full_screen_calls">برای نمایش تماس‌های ورودی روی صفحهٔ قفل، به 2gether اجازهٔ اعلان‌های تمام‌صفحه بدهید. بدون آن، تماس‌ها فقط به‌صورت اعلان زنگ می‌خورند.</string>

@@ -736,6 +736,21 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun ring(id: String): String = if (fromServer()) Ringer.ringHere(this@MainActivity, id, false) else ""
 
+        /** Says who calls, for the call [ring] rings for, if that's switched on: [name] as they chose it, or "", [from] their username. */
+        @JavascriptInterface
+        fun sayCaller(id: String, name: String, from: String) {
+            if (fromServer()) Ringer.sayHere(this@MainActivity, Incoming(id, from, false, "", name.trim()))
+        }
+
+        /** Settings, Say who is calling ([CallerVoice]). */
+        @JavascriptInterface
+        fun saysCaller() = CallerVoice.on(this@MainActivity)
+
+        @JavascriptInterface
+        fun setSayCaller(on: Boolean) {
+            if (fromServer()) CallerVoice.set(this@MainActivity, on)
+        }
+
         @JavascriptInterface
         fun stopRinging() {
             if (fromServer()) Ringer.stopHere(this@MainActivity)

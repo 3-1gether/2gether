@@ -8,9 +8,7 @@ feature; nothing here changes Galène's protocol, files or API, so Galène clien
 - **Accounts** are the users of one ordinary group, `calls` by default (`groups/calls.json`,
   created at startup if missing with `{"users": {}}`; it has no subgroups: at startup the server
   turns `auto-subgroups` off, since a subgroup takes its group's users, passwords and all).
-  Administrators
-  manage them in the back office (`/admin/`, below), or like any group's users (`galenectl`,
-  admin API). An administrator is an account with Galène's `admin` permission in the calls group.
+  Administrators manage them in the back office (`/admin/`, below). An administrator is an account with Galène's `admin` permission in the calls group.
   A new server needs no file edited by hand: at startup, without a `data/config.json` it writes
   `{"writableGroups": true}` (so the back office may add accounts), and while no administrator
   has a password it makes the account `admin` (an administrator without a password) and logs
@@ -448,6 +446,11 @@ message to the app (`webkit.messageHandlers.twogether`) and returns at once, so 
 - `TwogetherNative.callState(state, video)`: `"incall"` or `"idle"`, and whether the call is a
   video call, so the app can hold the screen on, use the proximity sensor for voice calls, and
   keep the foreground service up.
+- `TwogetherNative.sayCaller(id, name, from)` (Android, 1.9.9+): after `ring(id)`, for the call it
+  rings for: the phone's text-to-speech says who is calling, if the user switched that on; `name`
+  is `""` if the caller chose none. `saysCaller()` and `setSayCaller(on)` read and set the switch,
+  which the phone keeps: it also counts for calls that ring while the app is closed. Settings shows
+  the switch only if the app has these.
 - `TwogetherNative.setLanguage(lang)`: `"system"`, `"en"` or `"fa"`, the choice in Settings →
   Language (stored as `twogether-lang`; the web app follows the device's language until then,
   web/i18n.js), so the app's own screens and notifications follow it (Android 13 and later).

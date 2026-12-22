@@ -82,6 +82,17 @@
       <div id="server-row" class="settings-row" hidden><svg data-icon="server"></svg><span>Server</span><span class="row-value"><bdi id="server-value"></bdi></span></div>
     </div>
   </section>
+  <section class="settings-group" aria-labelledby="calls-title">
+    <h2 id="calls-title">Calls</h2>
+    <div class="settings-card">
+      <button id="check-button" class="settings-row" type="button" aria-haspopup="dialog"><svg data-icon="volume-2"></svg><span>Sound and camera check</span><svg data-icon="chevron-right" class="chevron"></svg></button>
+      <label id="say-row" class="settings-row" for="say-toggle" hidden>
+        <svg data-icon="bell-ring"></svg>
+        <span class="row-main"><span>Say who is calling</span><span id="say-hint" class="row-hint">Your phone reads the name aloud while it rings</span></span>
+        <input id="say-toggle" class="switch" type="checkbox" role="switch" aria-describedby="say-hint">
+      </label>
+    </div>
+  </section>
   <section class="settings-group" aria-labelledby="appearance-title">
     <h2 id="appearance-title">Appearance</h2>
     <div class="settings-card">
@@ -276,6 +287,23 @@
       <div class="choice"><input type="radio" name="lang" id="lang-en" value="en"><label for="lang-en" lang="en">English</label></div>
       <div class="choice"><input type="radio" name="lang" id="lang-fa" value="fa"><label for="lang-fa" lang="fa">فارسی</label></div>
     </fieldset>
+  </form>
+</dialog>
+
+<dialog id="check-dialog" class="dialog" aria-labelledby="check-title" aria-describedby="check-private">
+  <form method="dialog" class="dialog-form">
+    <button type="button" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg data-icon="x"></svg></button>
+    <h2 id="check-title">Sound and camera check</h2>
+    <p id="check-private" class="muted">Only you see and hear this.</p>
+    <video id="check-video" autoplay playsinline muted aria-label="Your camera" hidden></video>
+    <p id="check-camera-error" class="error" role="alert" hidden></p>
+    <div id="check-mic" class="check-mic" aria-hidden="true" hidden><svg data-icon="mic"></svg><div class="check-bar"><div id="check-level"></div></div></div>
+    <p id="check-mic-text" role="status"></p>
+    <p id="check-ring-text" role="status" hidden></p>
+    <div class="check-actions">
+      <button id="check-record" class="btn" type="button" disabled>Record and listen</button>
+      <button id="check-ring" class="btn" type="button">Play the ringtone</button>
+    </div>
   </form>
 </dialog>
 

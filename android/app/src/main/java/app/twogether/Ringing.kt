@@ -191,7 +191,7 @@ class CallMessagingService : FirebaseMessagingService() {
                 val report = if (isCallsPage(MainActivity.resumedUrl, account.server)) {
                     // The page shows the call and the app rings for it (Ringer.ringHere): louder, if asked.
                     if (!push.loud) return
-                    Ringer.ringHere(this, push.id, true)
+                    Ringer.ringHere(this, push.id, true).also { Ringer.sayHere(this, push) }
                 } else {
                     val picture = Avatars.get(this, account, push.from, push.avatar)
                     if (push.loud && Ringer.finished(this, push.id)) return // declined or answered while it came (up to 2 s)
@@ -263,7 +263,7 @@ object Ringer {
     /** The calls over on this phone ([finishedCalls]). */
     private const val KEY_FINISHED = "ringer.finished"
     private const val NOTIFICATION_ID = 2
-    private const val RING_MS = 45_000L
+    const val RING_MS = 45_000L
     /** The louder ring playing, and its call. */
     @Volatile private var loud: Pair<String, Ringtone>? = null
     /** The call the open app rings for ([ringHere]), and its ringtone (null: Do Not Disturb). */
@@ -333,6 +333,7 @@ object Ringer {
             .build()
         notification.flags = notification.flags or Notification.FLAG_INSISTENT // loop the ringtone
         manager.notify(call.id, NOTIFICATION_ID, notification) // a louder one replaces it, and its sound
+        CallerVoice.start(context, call)
         return report(false)
     }
 
@@ -369,11 +370,23 @@ object Ringer {
         return ringerReport(false, loud, audio.ringerMode, audio.getStreamVolume(stream), audio.getStreamMaxVolume(stream), manager.currentInterruptionFilter)
     }
 
+    /** Says who calls, for the call [ringHere] rings for ([CallerVoice]). */
+    @Synchronized
+    fun sayHere(context: Context, call: Incoming) {
+        if (here?.first == call.id) CallerVoice.start(context, call)
+    }
+
+    /** The app's own ringtones low while the caller's name is said ([CallerVoice]), then as they were. */
+    fun lower(on: Boolean) {
+        for (ring in listOfNotNull(here?.second, loud?.second)) ring.volume = if (on) 0.15f else 1f
+    }
+
     /** Stops [ringHere]'s ringing, louder too. */
     @Synchronized
     fun stopHere(context: Context) {
         val (id, ring) = here ?: return
         here = null
+        CallerVoice.stop(context, id)
         ring?.stop()
         vibrator(context).cancel()
         if (loud?.first == id) stop(context, id)
@@ -386,6 +399,7 @@ object Ringer {
     fun silenceLoud(context: Context): Boolean {
         val ring = synchronized(this) { loud?.also { loud = null } } ?: return false
         ring.second.stop()
+        CallerVoice.stop(context, ring.first)
         if (here?.first == ring.first) vibrator(context).cancel()
         restoreAlarmVolume(context)
         return true
@@ -425,6 +439,7 @@ object Ringer {
     /** Stops ringing for [id] and closes its incoming-call screen. */
     fun stop(context: Context, id: String) {
         context.getSystemService(NotificationManager::class.java).cancel(id, NOTIFICATION_ID)
+        CallerVoice.stop(context, id)
         synchronized(this) {
             if (loud?.first == id) {
                 loud?.second?.stop()

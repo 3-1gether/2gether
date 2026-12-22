@@ -22,8 +22,8 @@ android {
         minSdk = 29
         targetSdk = 36
         // Raise both for every release: phones and Play only take a higher versionCode.
-        versionCode = 20
-        versionName = "1.9.8"
+        versionCode = 21
+        versionName = "1.9.9"
     }
 
     signingConfigs {
@@ -44,6 +44,10 @@ android {
             initWith(getByName("release"))
             signingConfig = signingConfigs.findByName("upload")
         }
+    }
+    // Every phone gets both languages: a caller's Persian name is said in Persian on an English phone too (CallerVoice).
+    bundle {
+        language { enableSplit = false }
     }
     compileOptions {
         sourceCompatibility = JavaVersion.VERSION_17

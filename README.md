@@ -1,13 +1,15 @@
 # 2gether
 
-One-to-one video and voice calls. The server, `twogether` (the program and the Rust crate),
-is a videoconference server written in Rust that is a drop-in replacement for
-[Galène](https://galene.org): same WebSocket protocol, same `groups/*.json` and
-`data/` files, same command-line flags, HTTP routes, admin API and recordings. Galène's
-own web client (with `-static`), `galenectl`, and WHIP tools such as OBS work with it
-unchanged. Its own web UI is the calls app (`/calls/`, where `/` leads), the back office
-for administrators (`/admin/`) and the apps' privacy policy (`/privacy.html`); there are also
-Android and iOS apps in `android/` and `ios/`.
+Private video and voice calls with your own people, one-to-one or with up to six. The server,
+`twogether` (the program and the Rust crate), carries the calls with
+[galene](https://github.com/3-1gether/galene), a Rust port of the videoconference server
+[Galène](https://galene.org). Its web UI is the calls app (`/calls/`, where `/` leads), the back
+office for administrators (`/admin/`) and the apps' privacy policy (`/privacy.html`); there are
+also Android and iOS apps in `android/` and `ios/`.
+
+It is not a Galène server: it is built without Galène's meeting pages, admin API (`galenectl`),
+WHIP (OBS) and recording, which 2gether doesn't use. For those, run
+[galene](https://github.com/3-1gether/galene) itself.
 
 **Running a server for your family and friends:** [docs/server-setup.md](docs/server-setup.md)
 (Docker Compose, Raspberry Pi, Kubernetes; ports, HTTPS, the first administrator, ringing).
@@ -22,25 +24,16 @@ cargo build --release
 ./target/release/twogether                              # https on :8443 (data/cert.pem, else self-signed: browsers only)
 ```
 
-Then open `http://localhost:8443/`. A group is a file `groups/<name>.json`, exactly as for
-Galène (meetings in a group need Galène's web client, `-static <galene>/static`), e.g.
+Then open `http://localhost:8443/`. The first administrator is made as in
+[docs/server-setup.md](docs/server-setup.md); everyone else gets an account from the back office.
 
-```json
-{
-    "public": true,
-    "users": {"admin": {"password": "secret", "permissions": "op"}},
-    "wildcard-user": {"password": {"type": "wildcard"}, "permissions": "present"}
-}
-```
+Flags (Galène's): `-http`, `-insecure`, `-data`, `-groups`, `-static` (another directory for the
+web pages, such as `web/` while working on them), `-udp-range port` (one shared UDP port) or
+`-udp-range lo-hi` (a port per connection), `-turn` (built-in TURN server, `auto` by default, `""`
+to disable), `-relay-only`. `GALENE_DEBUG=1` logs every signalling message.
 
-Flags (Galène's): `-http`, `-insecure`, `-data`, `-groups`, `-recordings`, `-static`
-(serve another web client, e.g. Galène's `static/`), `-udp-range port` (one shared UDP
-port) or `-udp-range lo-hi` (a port per connection), `-turn` (built-in TURN server,
-`auto` by default, `""` to disable), `-relay-only`, `-mdns`. `GALENE_DEBUG=1` logs every
-signalling message.
-
-One-to-one video and voice calls (accounts, contacts, ringing, push to the Android and iOS apps) are
-at `/calls/`; see [docs/calls-api.md](docs/calls-api.md).
+The API of the calls (accounts, contacts, ringing, push to the Android and iOS apps) is in
+[docs/calls-api.md](docs/calls-api.md).
 
 ### Ringing closed apps
 
@@ -60,30 +53,19 @@ server needs its own push credentials, set up once:
      `{"fcm": "fcm-service-account.json"}`.
 - **iOS** (Apple Push Notifications): see [ios/README.md](ios/README.md), Server.
 
-The server re-reads these files when they change; no restart needed. The Android app is in
-[android/](android/README.md); a server can also offer it to its phones (docs/calls-api.md,
-Android app updates).
-
-`galenectl` manages groups, users and tokens through the admin API, as Galène's does:
-`cargo install galenectl`, then `galenectl -help`.
+The server re-reads these files when they change; no restart needed. The Android app comes from
+Google Play; its source is in [android/](android/README.md).
 
 ## Layout
 
-Galène itself is a separate library, [3-1gether/galene](https://github.com/3-1gether/galene), published on
-crates.io as `galene` (the server), `galene-config`, `galene-ice`, `galene-rtputil`, `galene-diskwriter` and
-`galenectl`; Galène's ported tests live and run there.
+The media server is a separate library, [3-1gether/galene](https://github.com/3-1gether/galene), on
+crates.io as `galene` and its parts; Galène's ported tests live and run there, and so does the list of
+[where it differs from Galène](https://github.com/3-1gether/galene/blob/main/docs/differences-from-galene.md).
 
 | Path | What |
 |---|---|
-| `src/` | The `twogether` binary: Galène plus one-to-one calls (`src/calls/`) and the built-in web UI (`web/`), through `galene::App` |
+| `src/` | The `twogether` binary: galene plus the calls (`src/calls/`) and the built-in web UI (`web/`), through `galene::App` |
 | `web/` | The web UI, built into the binary: the calls app and the back office (`web/admin/`) |
 | `android/` | The Android app (a WebView shell with call support) |
 | `ios/` | The iOS app, the same for iPhone (WKWebView, CallKit); source only, see `ios/README.md` |
 | `tests/` | Browser end-to-end tests (headless Chromium over CDP) |
-
-## Differences from Galène
-
-- A `requestStream` for a stream that was just replaced is ignored; Galène drops the
-  client, which happens with its own web client when a third person joins.
-- In single-port mode, network interfaces are read at startup.
-- JSON keys come out in a different order (same content).

@@ -67,6 +67,22 @@ fun ringerReport(blocked: Boolean, loud: Boolean, mode: Int, volume: Int, max: I
     return """{"ringer":"$ringer","volume":$percent,"dnd":${filter > 1}}"""
 }
 
+/** Letters of the Arabic script, as Persian names have: an English voice can't read them. */
+private fun arabicScript(s: String) = s.any { Character.UnicodeScript.of(it.code) == Character.UnicodeScript.ARABIC }
+
+/**
+ * Who a voice says is calling, and in which language ("en" or "fa"), for [CallerVoice]: in the app's
+ * language [ui], or Persian for a name in Persian. Without a Persian voice ([speaks]), in English,
+ * with the username if the name is in Persian; null if there's nothing a voice here can read.
+ */
+fun spokenCaller(call: Incoming, ui: String, speaks: (String) -> Boolean): Pair<String, String>? {
+    val who = call.name.ifEmpty { call.from }
+    val lang = if (arabicScript(who)) "fa" else ui
+    if (speaks(lang)) return lang to who
+    val readable = listOf(who, call.from).firstOrNull { !arabicScript(it) } ?: return null
+    return ("en" to readable).takeIf { speaks("en") }
+}
+
 /** Same scheme, host and port (default ports filled in); false if either isn't a URL. */
 fun sameOrigin(a: String?, b: String?): Boolean {
     val origin = origin(a)

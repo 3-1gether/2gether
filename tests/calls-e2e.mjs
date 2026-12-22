@@ -43,6 +43,7 @@ const setRegistration = (on) => writeFileSync(join(DATA_DIR, 'calls.json'), JSON
 
 const profile = mkdtempSync(join(tmpdir(), 'twogether-calls-'));
 const chrome = spawn(process.env.CHROMIUM || '/usr/bin/chromium', [
+  '--mute-audio', // the ringtones and beeps would play on this computer's speakers
   ...(process.env.HEADFUL ? [] : ['--headless=new']),
   '--use-fake-device-for-media-stream',
   '--use-fake-ui-for-media-stream',
@@ -130,6 +131,9 @@ async function tab(name, { bridge = false } = {}) {
         signedOut: () => bridgeCalls.push(['signedOut']),
         // The app rings at the phone's ring volume and says how (1.8+).
         ring: (id) => { bridgeCalls.push(['ring', id]); return JSON.stringify({ ringer: 'sound', volume: 70, dnd: false }); },
+        sayCaller: (id, name, from) => bridgeCalls.push(['sayCaller', id, name, from]),
+        saysCaller: () => localStorage.getItem('test-says') === 'true', // the app keeps it
+        setSayCaller: (on) => localStorage.setItem('test-says', on),
         stopRinging: () => bridgeCalls.push(['stopRinging']),
         incomingOver: (id) => bridgeCalls.push(['incomingOver', id]),
       };`,
@@ -512,8 +516,26 @@ try {
     const tap = `document.elementFromPoint(innerWidth / 2, innerHeight / 2).click(); true`;
     await bob.ev(tap, true);
     await bob.waitFor(`${chrome} === 'hidden,hidden'`, 'name and buttons hidden');
-    await bob.ev(tap, true);
+    // They sink away and spring back past their place, wobbling, then stand where they were.
+    const spring = await bob.ev(`(async () => {
+      const b = document.getElementById('hangup'), top = () => b.getBoundingClientRect().top, seen = [], scales = new Set();
+      const low = top();
+      document.elementFromPoint(innerWidth / 2, innerHeight / 2).click();
+      for (const end = performance.now() + 1100; performance.now() < end; await new Promise(requestAnimationFrame)) {
+        seen.push(top() + b.getBoundingClientRect().height / 2);
+        scales.add(getComputedStyle(b).scale);
+      }
+      return { low, end: top(), over: seen.at(-1) - Math.min(...seen), scales: scales.size, last: getComputedStyle(b).scale };
+    })()`, true);
+    if (!(spring.low > spring.end + 30 && spring.over > 2 && spring.over < 16 && spring.scales > 5 && spring.last === 'none')) throw new Error(`buttons' motion: ${JSON.stringify(spring)}`);
     await bob.waitFor(`${chrome} === 'visible,visible'`, 'name and buttons back');
+    // Someone who asked their device for less motion gets none.
+    await bob.page.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-reduced-motion', value: 'reduce' }] });
+    await bob.ev(tap, true);
+    if (await bob.ev(`getComputedStyle(document.getElementById('hangup')).translate`) !== 'none') throw new Error('motion despite prefers-reduced-motion');
+    await bob.ev(tap, true);
+    await bob.page.call('Emulation.setEmulatedMedia', { features: [] });
+    await bob.waitFor(`${chrome} === 'visible,visible'`, 'name and buttons back without motion');
     // The self view can be dragged; it settles in the nearest corner, above the buttons.
     const from = await bob.ev(`(() => { const r = document.getElementById('local-video').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
     const mouse = (type, [x, y]) => bob.page.call('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 });
@@ -1298,6 +1320,69 @@ try {
     // (the reload reset the recorded bridge calls)
     if (await bob.ev(themeCalls) !== 'system') throw new Error(`setTheme bridge: ${await bob.ev(themeCalls)}`);
     await bob.click('#settings-back');
+  });
+
+  await step('settings: the sound and camera check; a call ends it', async () => {
+    const live = `check.stream.getTracks().map((x) => x.kind + ':' + x.readyState).sort().join()`;
+    const ringText = text('#check-ring-text'), button = text('#check-ring');
+    await bob.click('#settings-button');
+    await bob.click('#check-button');
+    await bob.waitFor(`${visible('#check-dialog')} && check.stream && ${live} === 'audio:live,video:live' && document.getElementById('check-video').videoWidth > 0`, 'own picture');
+    await bob.waitFor(`${text('#check-mic-text')} === 'Your microphone works.'`, 'the microphone heard (the fake one beeps)');
+    await bob.shot('sound-check-phone');
+    // The phone's own ringtone, with your own name; it says how loud; Stop ends it.
+    await bob.ev(`bridgeCalls.length = 0; true`);
+    await bob.click('#check-ring');
+    await bob.waitFor(`${ringText} === 'Your phone rings at volume 70%.' && ${button} === 'Stop'`, 'rings');
+    const rang = await bob.ev(`JSON.stringify([bridgeCalls, me])`).then(JSON.parse);
+    if (rang[0][0].join() !== 'ring,check' || rang[0][1][0] !== 'sayCaller' || rang[0][1][3] !== rang[1]) throw new Error(`ringtone: ${JSON.stringify(rang)}`);
+    await bob.click('#check-ring');
+    await bob.waitFor(`${button} === 'Play the ringtone' && bridgeCalls.at(-1)[0] === 'stopRinging'`, 'stopped');
+    for (const [report, says] of [
+      ['{"ringer":"silent","volume":0,"dnd":false}', 'Your phone is on silent: calls make no sound.'],
+      ['{"ringer":"sound","volume":10,"dnd":false}', 'Your phone rings quietly (volume 10%). Turn the ring volume up.'],
+    ]) {
+      await bob.ev(`window.ringBefore ||= TwogetherNative.ring; TwogetherNative.ring = () => ${JSON.stringify(report)}; true`);
+      await bob.click('#check-ring');
+      await bob.waitFor(`${ringText} === ${JSON.stringify(says)}`, says);
+      await bob.click('#check-ring');
+    }
+    await bob.ev(`TwogetherNative.ring = ringBefore; true`);
+    // Recorded and played back.
+    await bob.click('#check-record');
+    await bob.waitFor(`${text('#check-record')} === 'Recording: say something…'`, 'recording');
+    await bob.waitFor(`${text('#check-record')} === 'Playing…'`, 'playing');
+    await bob.waitFor(`${text('#check-record')} === 'Record and listen' && !document.getElementById('check-record').disabled`, 'played');
+    // Closed: the camera and microphone are off.
+    await bob.ev(`window.checked = check.stream; document.querySelector('#check-dialog [data-close]').click(); true`);
+    const off = `checked.getTracks().every((x) => x.readyState === 'ended') && !check && !${visible('#check-dialog')}`;
+    await bob.waitFor(off, 'all off');
+    // A call while it rings for the check: the check ends, and the call's ringing goes on.
+    await bob.click('#check-button');
+    await bob.waitFor(`check && check.stream`, 'open again');
+    await bob.click('#check-ring');
+    await bob.ev(`window.checked = check.stream; bridgeCalls.length = 0; gotIncoming({id: 'made-up', from: 'mom', name: 'Mom', video: false}); true`);
+    await sleep(500);
+    const calls = await bob.ev(`bridgeCalls.map((c) => c.join(':')).join()`);
+    if (!await bob.ev(off) || !calls.endsWith('ring:made-up,sayCaller:made-up:Mom:mom')) throw new Error(`a call during the check: ${calls}`);
+    await bob.ev(`dismissIncoming('made-up'); true`);
+    // The switch the phone keeps.
+    await bob.waitFor(`${visible('#say-row')} && !document.getElementById('say-toggle').checked`, 'say who is calling, off');
+    await bob.click('#say-toggle');
+    if (await bob.ev(`localStorage.getItem('test-says')`) !== 'true') throw new Error('the app was not told');
+    await bob.shot('settings-calls-phone');
+    await bob.click('#settings-back');
+    // Without a camera or microphone it says which is missing; a browser plays the page's own tone.
+    await alice.click('#settings-button');
+    if (await alice.ev(visible('#say-row'))) throw new Error('say who is calling, in a browser');
+    await alice.ev(`window.gum = navigator.mediaDevices.getUserMedia; navigator.mediaDevices.getUserMedia = async (w) => { if (w.video) throw new Error('no camera'); return gum.call(navigator.mediaDevices, w); }; true`);
+    await alice.click('#check-button');
+    await alice.waitFor(`${text('#check-camera-error')} === "Couldn't use the camera: no camera" && ${visible('#check-mic')} && !${visible('#check-video')}`, 'no camera, but the microphone');
+    await alice.click('#check-ring');
+    await alice.waitFor(`${ringText} === 'This is how a call sounds here.' && !!toneGain`, 'the tone');
+    await alice.ev(`navigator.mediaDevices.getUserMedia = gum; document.querySelector('#check-dialog [data-close]').click(); true`);
+    await alice.waitFor(`!check && !toneGain`, 'closed and quiet');
+    await alice.click('#settings-back');
   });
 
   await step("language: the device's, or Persian or English as chosen (Persian right to left)", async () => {

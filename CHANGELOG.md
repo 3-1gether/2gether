@@ -5,6 +5,20 @@ and on the server (the calls app and back office come from the server, so a serv
 every phone without a new app). The iOS app is source only, not built or released yet; it carries
 the same version.
 
+## 1.9.9 (2026-12-22)
+
+- Settings has a **Sound and camera check**: see yourself, watch a bar move when the microphone
+  hears you, record a few seconds and listen to them, and play the ringtone. In the Android app
+  it's the phone's own ringtone, and it says if the phone is on silent or turned down. Nothing of
+  it leaves the phone. (On the server: no new app needed.)
+- Android: **Say who is calling**, a switch in Settings, off by default. While the phone rings, its
+  own voice says "Mom is calling" a few times, with the ringtone low meanwhile where Android allows
+  it. It stays quiet on silent, vibrate and Do Not Disturb, except after "Ring louder". A name in
+  Persian needs a Persian voice on the phone; without one it says the username. (Needs this version
+  of the app.)
+- In a call, a tap on the video now makes the buttons sink away softly, and spring back one after
+  the other with a little wobble, as your own picture does.
+
 ## 1.9.8 (2026-12-21)
 
 Security, after a third review. Most of it is on the server (galene 0.2.2), so it reaches every

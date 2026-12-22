@@ -28,7 +28,7 @@ const admin = (method, path, body) =>
 
 const profile = mkdtempSync(join(tmpdir(), 'twogether-calls-contacts-'));
 const chrome = spawn(process.env.CHROMIUM || '/usr/bin/chromium', [
-  '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
+  '--mute-audio', '--headless=new', '--remote-debugging-port=0', `--user-data-dir=${profile}`,
   '--no-first-run', '--no-default-browser-check', '--window-size=1280,800', 'about:blank',
 ], { stdio: ['ignore', 'ignore', 'pipe'] });
 const browserWs = await new Promise((resolve, reject) => {

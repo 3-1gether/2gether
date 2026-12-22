@@ -270,6 +270,7 @@ async function api(method, path, body) {
 let registering = false;
 
 function showScreen(name) {
+    stopCheck(); // also when the session ends: the camera and microphone never stay on behind
     $('auth').hidden = name !== 'auth';
     $('home').hidden = name !== 'home';
     $('settings').hidden = name !== 'settings';
@@ -531,6 +532,176 @@ window.addEventListener('popstate', () => {
         $('settings-button').focus();
     }
 });
+
+/* Sound and camera check: see yourself, hear yourself, hear the ringtone. Nothing leaves the device. */
+
+/** The check while its dialog is open: {stream, audio, timers…}. */
+let check = null;
+const RECORD_MS = 4000;
+const CHECK_RING_MS = 9000;
+
+/** The camera and the microphone, or the one there is: {stream, errors: {audio, video}}. */
+async function checkMedia() {
+    let errors = {}, tracks = [];
+    if(!navigator.mediaDevices)
+        return {stream: new MediaStream(), errors: {audio: new Error(t('Calls need a secure (https) connection to use the microphone.'))}};
+    try {
+        return {stream: await navigator.mediaDevices.getUserMedia({audio: true, video: {facingMode: 'user'}}), errors};
+    } catch(e) {
+        // One of them is missing or refused: ask for each, to say which.
+    }
+    for(let kind of ['audio', 'video']) {
+        try {
+            tracks.push(...(await navigator.mediaDevices.getUserMedia({[kind]: true})).getTracks());
+        } catch(e) {
+            errors[kind] = new Error(t(kind === 'audio' ? "Couldn't use the microphone: {error}" : "Couldn't use the camera: {error}", {error: e.message}));
+        }
+    }
+    return {stream: new MediaStream(tracks), errors};
+}
+
+$('check-button').onclick = async () => {
+    let c = check = {};
+    for(let id of ['check-video', 'check-camera-error', 'check-mic', 'check-ring-text'])
+        $(id).hidden = true;
+    $('check-mic-text').textContent = '';
+    $('check-record').disabled = true;
+    $('check-record').textContent = t('Record and listen');
+    $('check-ring').textContent = t('Play the ringtone');
+    $('check-dialog').showModal();
+    let {stream, errors} = await checkMedia();
+    if(check !== c) { // closed meanwhile
+        stopStream(stream);
+        return;
+    }
+    c.stream = stream;
+    $('check-video').hidden = !stream.getVideoTracks().length;
+    $('check-video').srcObject = stream;
+    $('check-camera-error').hidden = !errors.video;
+    $('check-camera-error').textContent = errors.video ? errors.video.message : '';
+    let voice = stream.getAudioTracks();
+    $('check-mic').hidden = !voice.length;
+    $('check-mic-text').textContent = errors.audio ? errors.audio.message : t('Say something: the bar moves when your microphone hears you.');
+    if(!voice.length)
+        return;
+    c.voice = new MediaStream(voice);
+    c.audio = new AudioContext();
+    c.audio.resume().catch(() => {});
+    $('check-record').disabled = typeof MediaRecorder !== 'function';
+    let hears = c.audio.createAnalyser(), wave = new Float32Array(hears.fftSize), heard = 0;
+    c.audio.createMediaStreamSource(c.voice).connect(hears);
+    c.meter = setInterval(() => {
+        hears.getFloatTimeDomainData(wave);
+        let level = Math.min(1, 5 * Math.sqrt(wave.reduce((sum, x) => sum + x * x, 0) / wave.length));
+        $('check-level').style.transform = `scaleX(${level.toFixed(2)})`;
+        if(level > .15 && ++heard === 5)
+            $('check-mic-text').textContent = t('Your microphone works.');
+    }, 60);
+};
+
+/** Turns everything of the check off, and closes it: also when a call comes or starts. */
+function stopCheck() {
+    let c = check;
+    if(!c)
+        return;
+    check = null;
+    clearInterval(c.meter);
+    clearTimeout(c.recordTimer);
+    if(c.recorder && c.recorder.state !== 'inactive')
+        c.recorder.stop();
+    stopCheckRing(c);
+    stopStream(c.stream);
+    c.audio?.close().catch(() => {});
+    $('check-video').srcObject = null;
+    $('check-dialog').close();
+}
+$('check-dialog').addEventListener('close', stopCheck);
+// Another app in front. Not while Android asks for the camera and microphone.
+document.addEventListener('visibilitychange', () => document.hidden && check?.stream && stopCheck());
+
+$('check-record').onclick = () => {
+    let c = check, button = $('check-record'), parts = [];
+    let done = () => {
+        if(check === c) {
+            button.disabled = false;
+            button.textContent = t('Record and listen');
+        }
+    };
+    let failed = e => {
+        console.warn(e);
+        if(check === c)
+            toast(t("Couldn't play your recording."));
+        done();
+    };
+    stopCheckRing(c); // it would be recorded too
+    try {
+        c.recorder = new MediaRecorder(c.voice);
+        c.recorder.ondataavailable = e => parts.push(e.data);
+        c.recorder.onstop = async () => {
+            if(check !== c)
+                return;
+            button.textContent = t('Playing…');
+            try {
+                let sound = c.audio.createBufferSource();
+                sound.buffer = await c.audio.decodeAudioData(await new Blob(parts).arrayBuffer());
+                sound.connect(c.audio.destination);
+                sound.onended = done;
+                sound.start();
+            } catch(e) {
+                failed(e);
+            }
+        };
+        c.recorder.start();
+    } catch(e) {
+        failed(e);
+        return;
+    }
+    button.disabled = true;
+    button.textContent = t('Recording: say something…');
+    c.recordTimer = setTimeout(() => c.recorder.stop(), RECORD_MS);
+};
+
+function stopCheckRing(c) {
+    if(!c.ringing)
+        return;
+    clearTimeout(c.ringing);
+    c.ringing = null;
+    stopTone();
+    $('check-ring').textContent = t('Play the ringtone');
+}
+
+$('check-ring').onclick = () => {
+    let c = check;
+    if(c.ringing) {
+        stopCheckRing(c);
+        return;
+    }
+    // As for a call: the phone's own ringtone in the Android app, with your name if it says names.
+    let r = ringPhone('check', {name: myName, from: me});
+    if(!r)
+        tone('ring');
+    c.ringing = setTimeout(() => stopCheckRing(c), CHECK_RING_MS);
+    $('check-ring').textContent = t('Stop');
+    let says = !r ? 'This is how a call sounds here.' :
+        r.dnd ? 'Do Not Disturb is on: calls may make no sound.' :
+        r.ringer === 'vibrate' ? 'Your phone is on vibrate: calls make no sound.' :
+        r.ringer === 'silent' ? 'Your phone is on silent: calls make no sound.' :
+        r.volume < 30 ? 'Your phone rings quietly (volume {n}%). Turn the ring volume up.' :
+        'Your phone rings at volume {n}%.';
+    $('check-ring-text').hidden = false;
+    $('check-ring-text').textContent = t(says, {n: digits(r ? r.volume : 0)});
+};
+
+/* Say who is calling (the Android app, 1.9.9+): kept by the phone, which rings without the page. */
+try {
+    if(typeof window.TwogetherNative?.setSayCaller === 'function') {
+        $('say-toggle').checked = window.TwogetherNative.saysCaller();
+        $('say-toggle').onchange = () => native('setSayCaller', $('say-toggle').checked);
+        $('say-row').hidden = false;
+    }
+} catch(e) {
+    console.warn('TwogetherNative.saysCaller:', e);
+}
 
 /* Theme and language: a row with the current choice; tapping it opens a menu of the options. */
 const THEMES = {system: 'System', light: 'Light', dark: 'Dark'};
@@ -1347,6 +1518,7 @@ function setCallerUsername(e, call) {
 }
 
 function showIncoming(call) {
+    stopCheck();
     // A modal dialog makes the rest of the page inert: Accept and Decline wouldn't react.
     for(let d of document.querySelectorAll('dialog[open]'))
         d.close('cancel');
@@ -1384,20 +1556,28 @@ function showIncoming(call) {
     incomingNotification = notify(t('{name} is calling', {name: label}), t(call.video ? 'Video call' : 'Voice call'), call.id);
 }
 
+/** Has the Android app ring the phone for a call, and say {name, from} if that's on (1.9.9+): how
+ *  it rings, or null without the app. */
+function ringPhone(id, {name, from}) {
+    try {
+        let n = window.TwogetherNative;
+        if(!n || typeof n.ring !== 'function')
+            return null;
+        let report = JSON.parse(n.ring(id));
+        native('sayCaller', id, name || '', from);
+        return report;
+    } catch(e) {
+        return null;
+    }
+}
+
 /**
  * Rings for a call shown here. The Android app (1.8+) rings the phone at its ring volume, as it does
  * from the background, and says how for the caller (Ring louder); elsewhere the page plays its tone,
  * at the media volume, and the caller learns it rings on an open page (if it's seen).
  */
 function ringHere(id, seen) {
-    let report = null;
-    try {
-        let n = window.TwogetherNative;
-        if(n && typeof n.ring === 'function')
-            report = JSON.parse(n.ring(id));
-    } catch(e) {
-        report = null;
-    }
+    let report = ringPhone(id, incoming.get(id));
     if(!report) {
         tone('ring');
         report = seen ? {ringer: 'open'} : null;
@@ -1614,6 +1794,7 @@ function setStatus(text) {
 }
 
 function showCall() {
+    stopCheck();
     let c = current;
     $('call-name').textContent = shown(c.name, c.peer);
     setCallPicture(shown(c.name, c.peer), c.peer, c.avatar);
@@ -2237,8 +2418,13 @@ function hangup(reason) {
 
 $('hangup').onclick = () => hangup();
 
-// Tapping the other side's video hides the name and buttons; tapping again brings them back.
-$('remote-video').onclick = $('grid').onclick = () => $('call').classList.toggle('bare');
+// Tapping the other side's video hides the name and buttons; tapping again brings them back, with
+// the self view's wobble.
+$('remote-video').onclick = $('grid').onclick = () => {
+    if(!$('call').classList.toggle('bare'))
+        for(let b of $('call').querySelectorAll('.call-controls .round, .call-top .round'))
+            wobble(b, 'wobble');
+};
 
 // Adding someone: a contact who isn't in the call; it rings for them.
 $('add-person').onclick = () => {
