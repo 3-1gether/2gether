@@ -1,5 +1,6 @@
 package app.twogether
 
+import android.media.AudioAttributes
 import java.net.InetAddress
 import java.net.ServerSocket
 import org.junit.Assert.assertEquals
@@ -63,6 +64,19 @@ class CallsTest {
         assertEquals("en" to "mom", spokenCaller(call("مامان"), "fa", english))
         assertNull(spokenCaller(call("مامان", "مامان"), "fa", english))
         assertNull(spokenCaller(call("Mom"), "en") { false })
+    }
+
+    @Test
+    fun volumeKeysSetTheVolumeTheCallIsHeardAt() {
+        val call = AudioAttributes.USAGE_VOICE_COMMUNICATION
+        val media = AudioAttributes.USAGE_MEDIA
+        assertTrue(heardAsCall(listOf(call), true))
+        assertTrue(heardAsCall(listOf(media, call), true)) // another app's music, or a tone
+        assertFalse(heardAsCall(listOf(media), true)) // the WebView played the call as media
+        assertFalse(heardAsCall(listOf(media), false))
+        assertTrue(heardAsCall(emptyList(), true)) // nobody has answered yet
+        assertFalse(heardAsCall(emptyList(), false))
+        assertTrue(heardAsCall(listOf(AudioAttributes.USAGE_ASSISTANCE_SONIFICATION), true)) // a key's click
     }
 
     @Test

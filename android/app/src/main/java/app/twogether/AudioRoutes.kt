@@ -12,8 +12,8 @@ import java.util.concurrent.Executor
 
 /**
  * Where a call's sound goes (docs/calls-api.md, App bridge): the earpiece, the speaker, wired
- * headphones or a Bluetooth headset. The WebView plays the call as media, which in a call
- * (communication mode, turned on by the WebView) follows the communication device.
+ * headphones or a Bluetooth headset. In a call (communication mode, turned on by the WebView)
+ * its sound follows the communication device, whether the WebView plays it as a call or as media.
  * [changed] gets the page's state: {"routes": [{"id", "type", "name"}], "current": id}.
  */
 class AudioRoutes(private val audio: AudioManager, private val changed: (String) -> Unit) {

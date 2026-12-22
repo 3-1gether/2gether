@@ -134,6 +134,8 @@ async function tab(name, { bridge = false } = {}) {
         sayCaller: (id, name, from) => bridgeCalls.push(['sayCaller', id, name, from]),
         saysCaller: () => localStorage.getItem('test-says') === 'true', // the app keeps it
         setSayCaller: (on) => localStorage.setItem('test-says', on),
+        ringFlash: () => localStorage.getItem('test-flash') || 'off',
+        setRingFlash: (on) => localStorage.setItem('test-flash', on ? 'on' : 'off'),
         stopRinging: () => bridgeCalls.push(['stopRinging']),
         incomingOver: (id) => bridgeCalls.push(['incomingOver', id]),
       };`,
@@ -511,6 +513,11 @@ try {
     if (!(layout.l[2] < layout.w * 0.4 && layout.l[0] > layout.w / 2 && layout.l[1] < 100)) throw new Error(`self view not in the corner: ${JSON.stringify(layout)}`);
     if (layout.hang[0] > layout.h || layout.sw > layout.w) throw new Error(`controls off screen: ${JSON.stringify(layout)}`);
     await bob.shot('in-call-phone');
+    // One player, so the volume keys set the call's volume: no microphone in the self view (Chromium
+    // plays it, silent), and in the app no sound made ready before the microphone was on.
+    for (const t of [alice, bob])
+      if (await t.ev(`document.getElementById('local-video').srcObject.getTracks().map((x) => x.kind).join()`) !== 'video') throw new Error(`${t.name}: the self view has sound`);
+    if (await bob.ev(`audioCtx !== null`)) throw new Error('the app made a sound ready');
     // A tap on the video hides the name and buttons; another brings them back.
     const chrome = `['.call-info', '.call-controls'].map((s) => getComputedStyle(document.querySelector(s)).visibility).join()`;
     const tap = `document.elementFromPoint(innerWidth / 2, innerHeight / 2).click(); true`;
@@ -599,6 +606,21 @@ try {
     // One fake camera: it says so and keeps sending video.
     await alice.waitFor(`${toast('no other camera')} || current.facing === 'environment'`, 'camera switched or explained');
     await alice.waitFor(`localStream.getVideoTracks()[0].readyState === 'live'`, 'a live camera');
+    // The flashlight: only with the back camera, if it has one; off when the camera is turned off.
+    if (await alice.ev(visible('#torch'))) throw new Error('a flashlight without one');
+    await alice.ev(`(() => { const v = localStream.getVideoTracks()[0]; window.torches = []; v.getCapabilities = () => ({ torch: true }); v.applyConstraints = async (c) => { torches.push(c.advanced[0].torch); }; updateControls(); return true; })()`);
+    if (await alice.ev(`current.facing !== 'environment' && ${visible('#torch')}`)) throw new Error('a flashlight with the front camera');
+    await alice.ev(`window.facingWas = current.facing; current.facing = 'environment'; updateControls(); true`);
+    await alice.waitFor(visible('#torch'), 'flashlight offered');
+    await alice.click('#torch');
+    await alice.waitFor(`document.getElementById('torch').getAttribute('aria-pressed') === 'true' && torches.join() === 'true'`, 'flashlight on');
+    await alice.waitFor(`getComputedStyle(document.getElementById('torch')).backgroundColor === 'rgb(255, 255, 255)'`, 'flashlight button readable when on');
+    await alice.shot('flashlight');
+    await alice.click('#camera');
+    await alice.waitFor(`torches.join() === 'true,false' && !${visible('#torch')} && !localStream.getVideoTracks()[0].enabled`, 'camera and flashlight off');
+    await alice.click('#camera');
+    await alice.waitFor(`${visible('#torch')} && document.getElementById('torch').getAttribute('aria-pressed') === 'false'`, 'camera on, flashlight still off');
+    await alice.ev(`current.facing = facingWas; updateControls(); true`);
     await mediaFlows(bob, ['video']);
   });
 
@@ -637,6 +659,31 @@ try {
     }
     const bridge = await bob.ev(`bridgeCalls.map((c) => c.join(':'))`);
     if (bridge.at(-1) !== 'callState:idle:true') throw new Error(`bridge: ${bridge}`);
+    await alice.page.call('Emulation.clearDeviceMetricsOverride');
+  });
+
+  await step('call again: offered to who hung up, for a while; not to the other side, nor after a call that was never answered', async () => {
+    const offered = visible('#again');
+    await alice.ev(`${contactButton(BOB, 'call-video')}.click(); true`, true);
+    await bob.waitFor(ringingFrom(ALICE), 'bob rings');
+    await bob.click('#accept-video');
+    for (const t of [alice, bob]) await t.waitFor(`current?.state === 'active'`, `${t.name} in the call`);
+    await alice.phone();
+    await alice.click('#hangup');
+    await alice.waitFor(`${offered} && ${text('#again-text')}.includes('ended') && ${idle}`, 'call again offered');
+    await sleep(700); // its wobble
+    await alice.shot('call-again-phone');
+    await bob.waitFor(idle, 'bob idle');
+    if (await bob.ev(offered)) throw new Error('offered to the other side');
+    await alice.click('#again-call');
+    await bob.waitFor(`${ringingFrom(ALICE)} && ${text('#incoming-kind')} === 'Incoming video call'`, 'bob rings again');
+    if (await alice.ev(offered)) throw new Error('still offered in the call');
+    await alice.click('#hangup'); // not answered yet
+    for (const t of [alice, bob]) await t.waitFor(idle, `${t.name} idle`);
+    if (await alice.ev(offered)) throw new Error('offered for a call nobody answered');
+    // It goes by itself.
+    await alice.ev(`$('again').hidden = false; againTimer = setTimeout(hideAgain, 300); true`);
+    await alice.waitFor(`!${offered}`, 'gone');
     await alice.page.call('Emulation.clearDeviceMetricsOverride');
   });
 
@@ -1370,11 +1417,15 @@ try {
     await bob.waitFor(`${visible('#say-row')} && !document.getElementById('say-toggle').checked`, 'say who is calling, off');
     await bob.click('#say-toggle');
     if (await bob.ev(`localStorage.getItem('test-says')`) !== 'true') throw new Error('the app was not told');
+    // The camera light too: the phone keeps it; no switch on a phone without a light.
+    await bob.waitFor(`${visible('#flash-row')} && !document.getElementById('flash-toggle').checked`, 'blink while it rings, off');
+    await bob.click('#flash-toggle');
+    if (await bob.ev(`localStorage.getItem('test-flash')`) !== 'on') throw new Error('the app was not told to blink');
     await bob.shot('settings-calls-phone');
     await bob.click('#settings-back');
     // Without a camera or microphone it says which is missing; a browser plays the page's own tone.
     await alice.click('#settings-button');
-    if (await alice.ev(visible('#say-row'))) throw new Error('say who is calling, in a browser');
+    if (await alice.ev(`${visible('#say-row')} || ${visible('#flash-row')}`)) throw new Error("the app's switches, in a browser");
     await alice.ev(`window.gum = navigator.mediaDevices.getUserMedia; navigator.mediaDevices.getUserMedia = async (w) => { if (w.video) throw new Error('no camera'); return gum.call(navigator.mediaDevices, w); }; true`);
     await alice.click('#check-button');
     await alice.waitFor(`${text('#check-camera-error')} === "Couldn't use the camera: no camera" && ${visible('#check-mic')} && !${visible('#check-video')}`, 'no camera, but the microphone');

@@ -91,6 +91,11 @@
         <span class="row-main"><span>Say who is calling</span><span id="say-hint" class="row-hint">Your phone reads the name aloud while it rings</span></span>
         <input id="say-toggle" class="switch" type="checkbox" role="switch" aria-describedby="say-hint">
       </label>
+      <label id="flash-row" class="settings-row" for="flash-toggle" hidden>
+        <svg data-icon="flashlight"></svg>
+        <span class="row-main"><span>Blink while it rings</span><span id="flash-hint" class="row-hint">The camera light blinks when someone calls, on silent too</span></span>
+        <input id="flash-toggle" class="switch" type="checkbox" role="switch" aria-describedby="flash-hint">
+      </label>
     </div>
   </section>
   <section class="settings-group" aria-labelledby="appearance-title">
@@ -135,6 +140,7 @@
   <video id="local-video" autoplay playsinline muted aria-label="Your camera"></video>
   <span id="self-icon" class="avatar" role="img" aria-label="Your camera"></span>
   <div class="call-top">
+    <button id="torch" class="round small" type="button" aria-pressed="false" aria-label="Turn flashlight on" hidden><svg data-icon="flashlight"></svg></button>
     <button id="call-menu-button" class="round small" type="button" aria-haspopup="dialog" aria-label="More options" title="More options" hidden><svg data-icon="more-vertical"></svg></button>
   </div>
   <div class="call-info">
@@ -332,6 +338,13 @@
     </div>
   </form>
 </dialog>
+
+<div id="again" class="again" role="status" hidden>
+  <span id="again-avatar" class="avatar small" aria-hidden="true"></span>
+  <span id="again-text"></span>
+  <button id="again-call" class="btn primary" type="button"><svg data-icon="phone"></svg><span>Call again</span></button>
+  <button id="again-close" class="icon-btn subtle" type="button" aria-label="Close" title="Close"><svg data-icon="x"></svg></button>
+</div>
 
 <div id="toast" class="toast" role="status" aria-live="polite" hidden></div>
 <div id="announcer" class="sr-only" aria-live="assertive"></div>

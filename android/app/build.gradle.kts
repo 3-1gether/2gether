@@ -22,8 +22,8 @@ android {
         minSdk = 29
         targetSdk = 36
         // Raise both for every release: phones and Play only take a higher versionCode.
-        versionCode = 21
-        versionName = "1.9.9"
+        versionCode = 22
+        versionName = "1.9.10"
     }
 
     signingConfigs {

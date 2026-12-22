@@ -55,6 +55,7 @@ const ICONS = {
     bell: '<path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/>',
     'bell-ring': '<path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M22 8c0-2.3-.8-4.3-2-6"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/><path d="M4 2C2.8 3.7 2 5.7 2 8"/>',
     'bell-off': '<path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M17 17H4a1 1 0 0 1-.74-1.673C4.59 13.956 6 12.499 6 8a6 6 0 0 1 .258-1.742"/><path d="m2 2 20 20"/><path d="M8.668 3.01A6 6 0 0 1 18 8c0 2.687.77 4.653 1.707 6.05"/>',
+    flashlight: '<path d="M18 6c0 2-2 2-2 4v10a2 2 0 0 1-2 2h-4a2 2 0 0 1-2-2V10c0-2-2-2-2-4V2h12z"/><line x1="6" x2="18" y1="6" y2="6"/><line x1="12" x2="12" y1="12" y2="12"/>',
     vibrate: '<path d="m2 8 2 2-2 2 2 2-2 2"/><path d="m22 8-2 2 2 2-2 2 2 2"/><rect width="8" height="14" x="8" y="5" rx="1"/>',
     eye: '<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/>',
 };
@@ -270,6 +271,7 @@ async function api(method, path, body) {
 let registering = false;
 
 function showScreen(name) {
+    hideAgain();
     stopCheck(); // also when the session ends: the camera and microphone never stay on behind
     $('auth').hidden = name !== 'auth';
     $('home').hidden = name !== 'home';
@@ -576,7 +578,7 @@ $('check-button').onclick = async () => {
     }
     c.stream = stream;
     $('check-video').hidden = !stream.getVideoTracks().length;
-    $('check-video').srcObject = stream;
+    $('check-video').srcObject = new MediaStream(stream.getVideoTracks()); // as showSelf
     $('check-camera-error').hidden = !errors.video;
     $('check-camera-error').textContent = errors.video ? errors.video.message : '';
     let voice = stream.getAudioTracks();
@@ -701,6 +703,18 @@ try {
     }
 } catch(e) {
     console.warn('TwogetherNative.saysCaller:', e);
+}
+
+/* Blink while it rings (the Android app, 1.9.10+): "on", "off", or "" on a phone without a light. */
+try {
+    let blinks = window.TwogetherNative?.ringFlash?.();
+    if(blinks) {
+        $('flash-toggle').checked = blinks === 'on';
+        $('flash-toggle').onchange = () => native('setRingFlash', $('flash-toggle').checked);
+        $('flash-row').hidden = false;
+    }
+} catch(e) {
+    console.warn('TwogetherNative.ringFlash:', e);
 }
 
 /* Theme and language: a row with the current choice; tapping it opens a menu of the options. */
@@ -1394,7 +1408,12 @@ let toneTimer = null;
 
 // Created on a tap so that tones may play later, but suspended while silent: on a phone a
 // running context is a media player, which would take the volume keys away from the call.
-function unlockAudio() {
+// Not in the Android app, which plays without a tap: Chromium plays what starts before the
+// microphone is on at the media volume, and the call at the call volume, so the ringing the
+// caller hears would have another volume than the call (it reuses a stream for 5 seconds).
+function unlockAudio(now = false) {
+    if(!now && typeof window.TwogetherNative?.ring === 'function')
+        return;
     try {
         audioCtx = audioCtx || new AudioContext();
         if(!toneGain)
@@ -1403,12 +1422,12 @@ function unlockAudio() {
         console.warn(e);
     }
 }
-document.addEventListener('pointerdown', unlockAudio);
+document.addEventListener('pointerdown', () => unlockAudio());
 
 /** A ringtone ('ring') or the ringback tone the caller hears ('ringback'), synthesised. */
 function tone(kind) {
     stopTone();
-    unlockAudio();
+    unlockAudio(true);
     if(!audioCtx)
         return;
     let ctx = audioCtx;
@@ -1519,6 +1538,7 @@ function setCallerUsername(e, call) {
 
 function showIncoming(call) {
     stopCheck();
+    hideAgain();
     // A modal dialog makes the rest of the page inert: Accept and Decline wouldn't react.
     for(let d of document.querySelectorAll('dialog[open]'))
         d.close('cancel');
@@ -1795,6 +1815,7 @@ function setStatus(text) {
 
 function showCall() {
     stopCheck();
+    hideAgain();
     let c = current;
     $('call-name').textContent = shown(c.name, c.peer);
     setCallPicture(shown(c.name, c.peer), c.peer, c.avatar);
@@ -1822,6 +1843,9 @@ function updateControls() {
     // A voice call has no camera yet: the button turns it on (addCamera).
     let cameraOff = !video || !video.enabled;
     $('flip').hidden = !video || cameraOff;
+    $('torch').hidden = !hasTorch(video);
+    $('torch').setAttribute('aria-pressed', !!video?.torch);
+    $('torch').setAttribute('aria-label', t(video?.torch ? 'Turn flashlight off' : 'Turn flashlight on'));
     $('add-person').hidden = c.state !== 'active' || !c.id;
     let share = $('share-screen');
     share.hidden = c.state !== 'active' || !canShareScreen();
@@ -1856,6 +1880,13 @@ function motion(track) {
         track.contentHint = 'motion';
 }
 
+/** Our own picture, without the microphone: Chromium plays a video's sound even when it's muted,
+ *  as a silent player beside the call, and the phone's volume keys then have two to choose from. */
+function showSelf() {
+    let video = localStream.getVideoTracks();
+    $('local-video').srcObject = video.length ? new MediaStream(video) : null;
+}
+
 async function getMedia(c) {
     if(!navigator.mediaDevices)
         throw new Error(t('Calls need a secure (https) connection to use the microphone.'));
@@ -1884,7 +1915,7 @@ async function getMedia(c) {
     native('audioRoutes'); // the app answers with nativeAudio()
     motion(stream.getVideoTracks()[0]);
     c.facing = 'user';
-    $('local-video').srcObject = stream;
+    showSelf();
     updateControls();
     return true;
 }
@@ -2411,12 +2442,41 @@ function hangup(reason) {
     let c = current;
     if(!c)
         return;
-    if(c.id)
-        api('POST', `calls/${c.id}/${hangupAction(c)}`).catch(() => {});
+    let over = c.id && api('POST', `calls/${c.id}/${hangupAction(c)}`).catch(() => {});
     endCall(reason);
+    return over;
 }
 
-$('hangup').onclick = () => hangup();
+/* Hung up by accident? For a while, one tap calls again. */
+const AGAIN_MS = 10000;
+let againTimer = null;
+
+$('hangup').onclick = () => {
+    let c = current;
+    // Not from a call of more people: it goes on without us, and this would be another one.
+    let again = c && c.state === 'active' && (c.members || []).filter(m => m.username !== me).length < 2;
+    let over = hangup();
+    if(!again || !$('incoming').hidden)
+        return;
+    let label = shown(c.name, c.peer);
+    setAvatar($('again-avatar'), label, c.peer, c.avatar);
+    $('again-text').textContent = t('Call with {name} ended', {name: label});
+    setIcon($('again-call').querySelector('svg'), c.video ? 'video' : 'phone');
+    $('again-call').onclick = async () => {
+        hideAgain();
+        await over; // the server would still find them busy with the old call
+        startCall(c.peer, c.video, c);
+    };
+    $('again').hidden = false;
+    wobble($('again'), 'pop-in');
+    againTimer = setTimeout(hideAgain, AGAIN_MS);
+};
+
+function hideAgain() {
+    clearTimeout(againTimer);
+    $('again').hidden = true;
+}
+$('again-close').onclick = hideAgain;
 
 // Tapping the other side's video hides the name and buttons; tapping again brings them back, with
 // the self view's wobble.
@@ -2545,8 +2605,34 @@ $('mute').onclick = () => {
     updateControls();
 };
 
+/* The flashlight, while the back camera is on (where the phone and the browser have it). */
+const hasTorch = v => !!v && v.enabled && current?.facing === 'environment' && !!v.getCapabilities?.().torch;
+
+async function setTorch(on) {
+    let v = localStream && localStream.getVideoTracks()[0];
+    if(!v)
+        return;
+    try {
+        await v.applyConstraints({advanced: [{torch: on}]});
+        v.torch = on;
+    } catch(e) {
+        console.warn(e);
+        toast(t("The flashlight didn't turn on."));
+    }
+    updateControls();
+}
+$('torch').onclick = () => setTorch(!localStream?.getVideoTracks()[0]?.torch);
+
+/** Chromium learns what a camera can do a moment after it starts. */
+function lookForTorch() {
+    for(let ms of [500, 1500, 3000])
+        setTimeout(updateControls, ms);
+}
+
 $('camera').onclick = async () => {
     let v = localStream && localStream.getVideoTracks()[0];
+    if(v?.torch)
+        await setTorch(false); // it would stay on with the camera only paused
     if(v)
         v.enabled = !v.enabled;
     else if(!await addCamera())
@@ -2575,6 +2661,7 @@ async function addCamera() {
         return false;
     }
     localStream.addTrack(v);
+    showSelf();
     motion(v);
     c.facing = 'user';
     let up = sc && Object.values(sc.up).find(u => u.label === 'camera');
@@ -2625,8 +2712,9 @@ $('flip').onclick = async () => {
         for(let sender of up.pc.getSenders())
             if(sender.track === old)
                 await sender.replaceTrack(track);
-    $('local-video').srcObject = localStream;
+    showSelf();
     updateControls();
+    lookForTorch();
 };
 
 /* ---------- where the call's sound goes (the Android and iOS apps) ---------- */

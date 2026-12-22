@@ -5,6 +5,21 @@ and on the server (the calls app and back office come from the server, so a serv
 every phone without a new app). The iOS app is source only, not built or released yet; it carries
 the same version.
 
+## 1.9.10 (2026-12-22)
+
+- **The volume keys set the volume you hear.** Before, they could move the media volume while the
+  call played at the call volume. The tone you hear while it rings could start before the
+  microphone, and Android's WebView plays such sound as media; the call after it played as a call.
+  Now all of it is a call, from the first ring to the end, and your own small picture no longer
+  plays a silent sound of its own beside the call. (On the server: most of it needs no new app.)
+- Android: the keys also set the right volume while another app plays music, and with a Bluetooth
+  headset on Android 13 and older, which has a call volume of its own there. (Needs this version.)
+- After you hang up, **Call again** stays for ten seconds, for a call ended by accident.
+- A **flashlight** button during a call, while the back camera is on.
+- Android: **Blink while it rings**, a switch in Settings, off by default: the camera light blinks
+  when someone calls, on silent and vibrate too, but not through Do Not Disturb. (Needs this
+  version.)
+
 ## 1.9.9 (2026-12-22)
 
 - Settings has a **Sound and camera check**: see yourself, watch a bar move when the microphone

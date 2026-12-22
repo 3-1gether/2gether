@@ -334,6 +334,7 @@ object Ringer {
         notification.flags = notification.flags or Notification.FLAG_INSISTENT // loop the ringtone
         manager.notify(call.id, NOTIFICATION_ID, notification) // a louder one replaces it, and its sound
         CallerVoice.start(context, call)
+        CallerFlash.start(context, call.id, call.loud)
         return report(false)
     }
 
@@ -366,6 +367,7 @@ object Ringer {
             here?.second?.stop()
             louden(context, audio, id)
         }
+        CallerFlash.start(context, id, loud)
         val stream = if (loud) AudioManager.STREAM_ALARM else AudioManager.STREAM_RING
         return ringerReport(false, loud, audio.ringerMode, audio.getStreamVolume(stream), audio.getStreamMaxVolume(stream), manager.currentInterruptionFilter)
     }
@@ -387,6 +389,7 @@ object Ringer {
         val (id, ring) = here ?: return
         here = null
         CallerVoice.stop(context, id)
+        CallerFlash.stop(context, id)
         ring?.stop()
         vibrator(context).cancel()
         if (loud?.first == id) stop(context, id)
@@ -400,6 +403,7 @@ object Ringer {
         val ring = synchronized(this) { loud?.also { loud = null } } ?: return false
         ring.second.stop()
         CallerVoice.stop(context, ring.first)
+        CallerFlash.stop(context, ring.first)
         if (here?.first == ring.first) vibrator(context).cancel()
         restoreAlarmVolume(context)
         return true
@@ -440,6 +444,7 @@ object Ringer {
     fun stop(context: Context, id: String) {
         context.getSystemService(NotificationManager::class.java).cancel(id, NOTIFICATION_ID)
         CallerVoice.stop(context, id)
+        CallerFlash.stop(context, id)
         synchronized(this) {
             if (loud?.first == id) {
                 loud?.second?.stop()

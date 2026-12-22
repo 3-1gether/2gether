@@ -399,12 +399,9 @@ class MainActivity : ComponentActivity() {
     }
 
     /**
-     * During a call the volume keys set the volume the call is heard at. In call mode (the WebView
-     * turns it on with the microphone) Android always sets the call volume, but the WebView plays
-     * the call as media when the microphone wasn't open as its sound started, and switches it to
-     * media after a microphone or camera change (crbug.com/40275979, 394710088, 40866811); only
-     * [AudioManager.isMusicActive] counts players that are playing. While it rings louder, a key
-     * stops that ring. Otherwise [volumeControlStream] decides.
+     * During a call the volume keys set the volume the call is heard at, the call's or the media's
+     * ([heardAsCall]): Android alone would always take the call volume in call mode. While it rings
+     * louder, a key stops that ring. Otherwise [volumeControlStream] decides.
      */
     override fun onKeyDown(keyCode: Int, event: KeyEvent): Boolean {
         val direction = when (keyCode) {
@@ -414,8 +411,12 @@ class MainActivity : ComponentActivity() {
         }
         if (Ringer.silenceLoud(this)) return true
         if (!inCall) return super.onKeyDown(keyCode, event)
-        val stream = if (audio.isMusicActive) AudioManager.STREAM_MUSIC else AudioManager.STREAM_VOICE_CALL
-        audio.adjustStreamVolume(stream, direction, AudioManager.FLAG_SHOW_UI)
+        if (heardAsCall(audio.activePlaybackConfigurations.map { it.audioAttributes.usage }, audio.mode == AudioManager.MODE_IN_COMMUNICATION)) {
+            // "Suggested": Android 13 and older then take a Bluetooth headset's own call volume when one is in use.
+            audio.adjustSuggestedStreamVolume(direction, AudioManager.STREAM_VOICE_CALL, AudioManager.FLAG_SHOW_UI)
+        } else {
+            audio.adjustStreamVolume(AudioManager.STREAM_MUSIC, direction, AudioManager.FLAG_SHOW_UI)
+        }
         return true
     }
 
@@ -749,6 +750,19 @@ class MainActivity : ComponentActivity() {
         @JavascriptInterface
         fun setSayCaller(on: Boolean) {
             if (fromServer()) CallerVoice.set(this@MainActivity, on)
+        }
+
+        /** Settings, Blink while it rings ([CallerFlash]): "on", "off", or "" on a phone without a light. */
+        @JavascriptInterface
+        fun ringFlash(): String = when {
+            CallerFlash.light(this@MainActivity) == null -> ""
+            CallerFlash.on(this@MainActivity) -> "on"
+            else -> "off"
+        }
+
+        @JavascriptInterface
+        fun setRingFlash(on: Boolean) {
+            if (fromServer()) CallerFlash.set(this@MainActivity, on)
         }
 
         @JavascriptInterface

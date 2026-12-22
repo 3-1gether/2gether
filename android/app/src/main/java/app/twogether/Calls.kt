@@ -1,5 +1,6 @@
 package app.twogether
 
+import android.media.AudioAttributes
 import android.view.KeyEvent
 import org.json.JSONObject
 import java.io.IOException
@@ -105,6 +106,18 @@ fun isCallsPage(url: String?, server: String): Boolean {
     if (!sameOrigin(url, server)) return false
     val path = url!!.trim().substringAfter("://").dropWhile { it !in "/\\?#" }.takeWhile { it !in "?#" }
     return path == "/calls" || path.startsWith("/calls/")
+}
+
+/**
+ * Whether a call is heard at the call volume (else at the media volume), from the kinds of sound
+ * ([AudioAttributes] usages) playing on the phone now. The WebView plays it as a call if the
+ * microphone was on when it started, else as media. Call sound first: only a call plays that, while
+ * media can be another app's. While nothing plays, [callMode] (the WebView turns it on with the microphone).
+ */
+fun heardAsCall(playing: Collection<Int>, callMode: Boolean): Boolean = when {
+    AudioAttributes.USAGE_VOICE_COMMUNICATION in playing -> true
+    AudioAttributes.USAGE_MEDIA in playing -> false
+    else -> callMode
 }
 
 fun isVolumeKey(keyCode: Int) =

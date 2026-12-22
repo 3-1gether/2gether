@@ -451,6 +451,9 @@ message to the app (`webkit.messageHandlers.twogether`) and returns at once, so 
   is `""` if the caller chose none. `saysCaller()` and `setSayCaller(on)` read and set the switch,
   which the phone keeps: it also counts for calls that ring while the app is closed. Settings shows
   the switch only if the app has these.
+- `TwogetherNative.ringFlash()` and `setRingFlash(on)` (Android, 1.9.10+): whether the camera light
+  blinks while the phone rings: `"on"`, `"off"`, or `""` on a phone without a light (Settings then
+  shows no switch). The phone keeps it, as `saysCaller()`.
 - `TwogetherNative.setLanguage(lang)`: `"system"`, `"en"` or `"fa"`, the choice in Settings →
   Language (stored as `twogether-lang`; the web app follows the device's language until then,
   web/i18n.js), so the app's own screens and notifications follow it (Android 13 and later).

@@ -13,6 +13,8 @@ tab lacks on a phone:
   vibrate, silent, Do Not Disturb), and a contact may make it ring louder;
 - says who is calling while the phone rings, if switched on in Settings (the phone's own
   text-to-speech, with a voice that works offline);
+- blinks the camera light while the phone rings, if switched on in Settings;
+- the volume keys set the volume the call is heard at, the call's or the media's;
 - shares the screen (view only); the others can point at things by drawing on it, shown over
   every app once the user allows "Display over other apps";
 - updates through Google Play only: when opened, at most hourly, it suggests a newer version
