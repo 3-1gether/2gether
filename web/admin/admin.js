@@ -13,6 +13,7 @@ const $ = id => document.getElementById(id);
 const t = (s, vars) => vars ? s.replace(/\{(\w+)\}/g, (m, k) => k in vars ? String(vars[k]) : m) : s;
 const digits = String;
 
+const TITLE = document.title;
 let session = null, me = '', accounts = [], serverName = null, timer = null, toastTimer = null, current = null;
 try {
     session = localStorage.getItem(SESSION_KEY);
@@ -291,6 +292,9 @@ async function refresh() {
             api('GET', 'admin/history?limit=50'), api('GET', 'admin/server')]);
         accounts = list;
         serverName = server.name;
+        // Only here, after signing in: the sign-in page tells no one which version runs.
+        $('office-version').textContent = server.version;
+        document.title = `${TITLE} ${server.version}`;
         renderServer();
         renderAccounts();
         renderCalls(calls);
@@ -331,6 +335,7 @@ function signedOut(message) {
     if(session)
         fetch(API + 'logout', {method: 'POST', headers: {Authorization: `Bearer ${session}`}}).catch(() => {});
     saveSession(null);
+    document.title = TITLE;
     clearInterval(timer);
     for(let d of document.querySelectorAll('dialog[open]'))
         d.close();

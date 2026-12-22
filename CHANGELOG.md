@@ -16,6 +16,7 @@ the same version.
   headset on Android 13 and older, which has a call volume of its own there. (Needs this version.)
 - After you hang up, **Call again** stays for ten seconds, for a call ended by accident.
 - A **flashlight** button during a call, while the back camera is on.
+- The back office shows the server's version in its title.
 - Android: **Blink while it rings**, a switch in Settings, off by default: the camera light blinks
   when someone calls, on silent and vibrate too, but not through Do Not Disturb. (Needs this
   version.)

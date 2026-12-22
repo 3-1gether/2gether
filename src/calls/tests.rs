@@ -2234,7 +2234,19 @@ async fn server_name() {
     // None yet: the back office asks for one; the apps show none.
     assert_eq!(
         api("GET", "admin/server", &a, Value::Null).await,
-        (StatusCode::OK, json!({"name": ""}))
+        (
+            StatusCode::OK,
+            json!({"name": "", "version": env!("CARGO_PKG_VERSION")})
+        )
+    );
+    // The server and the app carry one version (CHANGELOG.md).
+    assert!(
+        include_str!("../../android/app/build.gradle.kts").contains(concat!(
+            "versionName = \"",
+            env!("CARGO_PKG_VERSION"),
+            "\""
+        )),
+        "Cargo.toml and android/app/build.gradle.kts have different versions"
     );
     assert_eq!(api("GET", "me", &b, Value::Null).await.1["server"], "");
     // Only administrators.
@@ -2278,13 +2290,13 @@ async fn server_name() {
     );
     assert_eq!(
         api("GET", "admin/server", &a, Value::Null).await.1,
-        json!({"name": "Home server"})
+        json!({"name": "Home server", "version": env!("CARGO_PKG_VERSION")})
     );
     // Kept across a restart.
     init(env.data.path(), env._groups.path());
     assert_eq!(
         api("GET", "admin/server", &a, Value::Null).await.1,
-        json!({"name": "Home server"})
+        json!({"name": "Home server", "version": env!("CARGO_PKG_VERSION")})
     );
 }
 

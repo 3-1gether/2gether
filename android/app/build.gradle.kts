@@ -21,7 +21,7 @@ android {
         // 29: typed foreground services.
         minSdk = 29
         targetSdk = 36
-        // Raise both for every release: phones and Play only take a higher versionCode.
+        // Raise both for every release (versionName in ../Cargo.toml too): phones and Play only take a higher versionCode.
         versionCode = 22
         versionName = "1.9.10"
     }

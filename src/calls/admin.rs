@@ -441,7 +441,10 @@ pub(super) async fn set_name(
 /// asks for one until it has it.
 pub(super) async fn server(Sender(who): Sender, headers: HeaderMap) -> AdminResult {
     check(&headers, who).await?;
-    Ok(reply(StatusCode::OK, json!({"name": lock().server_name})))
+    Ok(reply(
+        StatusCode::OK,
+        json!({"name": lock().server_name, "version": env!("CARGO_PKG_VERSION")}),
+    ))
 }
 
 #[derive(Deserialize)]

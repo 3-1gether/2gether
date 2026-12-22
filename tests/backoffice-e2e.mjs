@@ -126,7 +126,7 @@ async function tab(name, { app = false } = {}) {
       const { result } = await page.call('Runtime.evaluate', { expression: `document.querySelector(${JSON.stringify(sel)})` });
       await page.call('DOM.setFileInputFiles', { files: paths, objectId: result.objectId });
     },
-    phone: () => page.call('Emulation.setDeviceMetricsOverride', { width: 390, height: 800, deviceScaleFactor: 2, mobile: true }),
+    phone: (width = 390) => page.call('Emulation.setDeviceMetricsOverride', { width, height: 800, deviceScaleFactor: 2, mobile: true }),
   };
   tabs.push(t);
   return t;
@@ -214,6 +214,8 @@ try {
     if (tags !== 'Admin||Never seen') throw new Error(`rows: ${tags}`);
     await boss.goto(OFFICE);
     await boss.waitFor(`${visible('#office')} && !!${row(PAT)}`, 'still signed in after a reload');
+    // The server's version in the title and the tab; not before signing in, where anyone could read it.
+    await boss.waitFor(`/^\\d+\\.\\d+\\.\\d+$/.test(${text('#office-version')}) && document.title === 'Back office · 2gether ' + ${text('#office-version')}`, 'version in the title');
     await boss.shot('office');
   });
 
@@ -511,6 +513,12 @@ try {
     const w = await boss.ev(`[document.documentElement.scrollWidth, innerWidth].join()`);
     const [sw, iw] = w.split(',').map(Number);
     if (sw > iw) throw new Error(`scrolls sideways: ${w}`);
+    for (const width of [390, 340]) {
+      await boss.phone(width);
+      const header = await boss.ev(`(() => { const y = (s) => { const r = document.querySelector(s).getBoundingClientRect(); return r.top + r.height / 2; }; return [Math.abs(y('#office-version') - y('#signout')), document.querySelector('#office .logo').getBoundingClientRect().width]; })()`);
+      if (header[0] > 4 || header[1] < 20) throw new Error(`title on more than one line at ${width}px: ${header}`);
+    }
+    await boss.phone();
     await boss.shot('office-phone');
   });
 

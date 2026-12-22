@@ -1,6 +1,8 @@
 /* The back office: the calls app's look, wider. */
 .office { width: min(860px, 100%); margin: 0 auto; min-height: 100dvh; padding-bottom: 32px; }
 .office .topbar { flex-wrap: wrap; }
+#office-version { font-size: 13px; font-variant-numeric: tabular-nums; }
+@media (max-width: 480px) { .office .brand { font-size: 0; } } /* the logo alone: the title stays on one line */
 .office-section { padding: 8px 16px; }
 .office-section h2 { font-size: 15px; margin: 12px 0 4px; color: var(--muted); }
 /* The server's name as the page's title: tapping it, or its pen, renames the server. */
