@@ -2341,7 +2341,8 @@ function renderStage() {
         return [tile, label];
     };
     for(let s of streams) {
-        let m = others.find(o => o.username === s.username) || {username: s.username, name: '', avatar: 0};
+        let m = others.find(o => o.username === s.username) || // a call between two has no member list
+            (s.username === c.peer ? {username: c.peer, name: c.name, avatar: c.avatar} : {username: s.username, name: '', avatar: 0});
         let [tile, label] = tileFor('s:' + s.id, m);
         let video = tile.querySelector('video');
         if(video.srcObject !== s.stream) {

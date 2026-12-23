@@ -23,6 +23,7 @@ the same version.
 - Tapping someone to call them, their photo grows into the call.
 - Android: a short buzz when the person you call answers.
 - "Call ended" no longer covers the buttons when another call comes in.
+- A shared screen is labelled with the person's name, not their username, in a call between two.
 
 ## 1.9.10 (2026-12-22)
 
