@@ -286,7 +286,8 @@ Galène user messages in the call's group (the web app; no server state):
 
 - `screen-request`, `{"to": "<username>"}`, to the group: "Can I see your screen?". The person
   asked confirms, and shares as with its own button; or answers `screen-reply`,
-  `{"to": "<asker>", "why": "declined"|"cannot"}` (`cannot`: a phone browser or an iPhone).
+  `{"to": "<asker>", "why": "declined"|"cannot"}` (`cannot`: a phone browser, or an iPhone app
+  that can't share, as one older than 1.9.10).
   A request that arrives while the question is open doesn't open another, and after five
   `declined` in a row the same person's later requests in that call get `declined` without a
   question: the question covers the call's buttons.
@@ -297,8 +298,8 @@ Galène user messages in the call's group (the web app; no server state):
   (0–1) of the shared picture, batched every 50 ms; `start` begins a stroke. Both sides show
   strokes for 2 s, then fade them over 1 s.
 - `draw-off`, to the drawer: `{"why": "permission"|"update"|"unsupported"}`, once a call: the
-  sharer can't show drawings (the Android app isn't allowed to display over other apps, is
-  older than 1.4, or the screen is shared from a computer).
+  sharer can't show drawings (the Android app isn't allowed to display over other apps or is
+  older than 1.4; `unsupported`: the screen is shared from a computer or an iPhone).
 
 ## Push (Firebase Cloud Messaging, APNs)
 
@@ -367,8 +368,8 @@ in the server's own address: not every web view takes `'self'` for WebSockets), 
 with `Cross-Origin-Opener-Policy: same-origin`. Their files' own addresses, `/calls.html` and
 `/admin/index.html`, redirect (308) to `/calls/` and `/admin/`, query included.
 
-**Sharing the screen** (view only; desktop browsers through `getDisplayMedia`, the Android app
-through the bridge below; phone browsers and iPhones can't): a second up stream labelled
+**Sharing the screen** (view only; desktop browsers through `getDisplayMedia`, the Android and
+iOS apps through the bridge below; phone browsers can't): a second up stream labelled
 `screenshare`. Everyone requests `{"": [kinds], "screenshare": ["video"]}`, so a shared screen
 also reaches voice calls; it shows as large as it gets, the people in a row under it.
 The label matters to the server: for a `screenshare` stream it asks the sharer for a bitrate
