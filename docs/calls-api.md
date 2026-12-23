@@ -423,13 +423,14 @@ server it uses. The back office gives an account's invite link. Links never carr
 
 ## App bridge (Android, iOS)
 
-The WebView exposes `window.TwogetherNative` when running in an app. On iOS each function posts a
-message to the app (`webkit.messageHandlers.twogether`) and returns at once, so there
-`unregisterPush` doesn't wait for `DELETE push` (`POST logout` drops the session's tokens anyway):
+The WebView exposes `window.TwogetherNative` when running in an app. Versions below are the Android
+app's; "Android" alone means iOS has no such function, and the page hides what needs it. On iOS
+(1.9.10) each function posts a message to the app (`webkit.messageHandlers.twogether`) and returns at
+once, so there `unregisterPush` doesn't wait for `DELETE push` (`POST logout` drops the session's
+tokens anyway); what has an answer (`appVersion`, `onScreen`, `ring`) the bridge script answers itself:
 
 - `TwogetherNative.appVersion()` (1.9.2+): the app's version and build, `"1.9.2 (12)"`, which
-  Settings shows at the bottom, before small links to the website and the privacy policy (on iOS the
-  bridge script answers it itself).
+  Settings shows at the bottom, before small links to the website and the privacy policy.
 - `TwogetherNative.registerPush(server, session)`: called by the web app after sign-in, with
   `server` = `location.origin`. The app keeps `server` and `session` (private storage), sets up
   Firebase with the server's IDs from `GET config` (Android; saved for later starts, also those
@@ -440,7 +441,7 @@ message to the app (`webkit.messageHandlers.twogether`) and returns at once, so 
   its FCM token and gets a new one: a server given the phone's token could register it with an
   account of its own on another server, where a token goes to the account that registered it last.
 - `TwogetherNative.unregisterPush()`: on sign-out, before `POST logout`; it returns once the app's
-  `DELETE push` is done. On Android it acts only on the page of the server the phone rings for,
+  `DELETE push` is done. It acts only on the page of the server the phone rings for,
   and sends `DELETE push` only to the server that was given that token, else nothing (`POST
   logout` still drops the session's tokens).
 - `TwogetherNative.signedOut()`: after the user signs out (the Sign out button, once `POST logout`
@@ -450,11 +451,12 @@ message to the app (`webkit.messageHandlers.twogether`) and returns at once, so 
 - `TwogetherNative.callState(state, video)`: `"incall"` or `"idle"`, and whether the call is a
   video call, so the app can hold the screen on, use the proximity sensor for voice calls, and
   keep the foreground service up.
-- `TwogetherNative.sayCaller(id, name, from)` (Android, 1.9.9+): after `ring(id)`, for the call it
+- `TwogetherNative.sayCaller(id, name, from)` (1.9.9+): after `ring(id)`, for the call it
   rings for: the phone's text-to-speech says who is calling, if the user switched that on; `name`
-  is `""` if the caller chose none. `saysCaller()` and `setSayCaller(on)` read and set the switch,
-  which the phone keeps: it also counts for calls that ring while the app is closed. Settings shows
-  the switch only if the app has these.
+  is `""` if the caller chose none. `saysCaller()` and `setSayCaller(on)` (Android) read and set the
+  switch, which the phone keeps: it also counts for calls that ring while the app is closed. Settings
+  shows the switch only if the app has these. On iOS `sayCaller` is what makes the phone ring (see
+  `ring`), with this name on the call screen; saying it is iOS's own setting (Announce Calls).
 - `TwogetherNative.ringFlash()` and `setRingFlash(on)` (Android, 1.9.10+): whether the camera light
   blinks while the phone rings: `"on"`, `"off"`, or `""` on a phone without a light (Settings then
   shows no switch). The phone keeps it, as `saysCaller()`.
@@ -471,26 +473,29 @@ message to the app (`webkit.messageHandlers.twogether`) and returns at once, so 
   voice call and the speaker for a video call. The page shows a speaker button, or with three
   or more routes a choice.
 - `TwogetherNative.setAudioRoute(id)`: one of those routes.
-- `TwogetherNative.startScreenShare()` (Android only): the app asks Android to capture the
-  screen (Android asks the user every time), then posts the page a message `"twogether-screen"`
+- `TwogetherNative.startScreenShare()`: the app asks Android or iOS to capture the
+  screen (it asks the user every time), then posts the page a message `"twogether-screen"`
   with a `MessagePort`, over which it sends each changed frame as a base64 JPEG (at most 10 a
   second, 1280 px at most, the phone's current orientation) and `"end"` when the user stops it
-  from Android's own controls or the call's notification (**Stop sharing**). The page draws them
-  on a canvas and sends its `captureStream()`.
+  from the phone's own controls or the call's notification (Android, **Stop sharing**). The page draws
+  them on a canvas and sends its `captureStream()`. On iOS a ReplayKit broadcast extension captures
+  the screen, always all of it, and passes the frames to the app through their App Group; an app
+  signed without that group has none of the three functions for sharing.
   Android 14+ is asked for the whole screen only (no "a single app" choice): the page calls this
   when someone asked to see the screen.
 - `TwogetherNative.startScreenShareWithChoice()` (Android, 1.9.7+): as `startScreenShare()`, with
   Android's every choice (a single app too); the page calls it for sharing on one's own, and
   `startScreenShare()` when the app has no such method.
-- `TwogetherNative.stopScreenShare()` (Android only).
-- `TwogetherNative.setSharingPip(on)` (Android, 1.9.2+): before each share, whether the call goes to
+- `TwogetherNative.stopScreenShare()`.
+- `TwogetherNative.setSharingPip(on)` (1.9.2+): before each share, whether the call goes to
   picture-in-picture while the screen is shared (the page's dialog: off unless chosen, as the small
   window would be in the shared screen too). Without it, the app keeps going to picture-in-picture.
 - `TwogetherNative.canDrawOnScreen()`, `allowDrawOnScreen()` and `drawOnScreen(points, start)`
   (Android, 1.4+): whether others' drawing can show over every app (Android's "Display over
   other apps"), that switch in Android's settings, and a `draw` batch (`points` a JSON array of
-  x, y fractions of the whole screen); `drawOnScreen` returns false without the permission.
-- `TwogetherNative.onScreen()` (Android, 1.6+): whether the app is on screen. While it isn't,
+  x, y fractions of the whole screen); `drawOnScreen` returns false without the permission. On iOS
+  no app can draw over others, so the page answers a `draw` with `draw-off` `unsupported`.
+- `TwogetherNative.onScreen()` (1.6+): whether the app is on screen. While it isn't,
   the page doesn't ring for an incoming call (it would at the media volume, even on silent): the
   phone rings, from the push. When the app comes to the front during the ringing, it stops that
   and calls the page's `appShown()`, which rings again as below.
@@ -498,12 +503,17 @@ message to the app (`webkit.messageHandlers.twogether`) and returns at once, so 
   dialog opened last as its ✕ does and returns true; with none open (false, or a page without it),
   back never leaves a call (only its red button hangs up), and otherwise goes back a page or out
   of the app.
-- `TwogetherNative.ring(id)` and `stopRinging()` (Android, 1.8+): the page shows an incoming call
+- `TwogetherNative.ring(id)` and `stopRinging()` (1.8+): the page shows an incoming call
   and the app rings for it, as the push does from the background (the ringtone at the ring volume,
   silent on silent, vibrating unless silent, nothing on Do Not Disturb), without a notification;
   `ring` returns the ringer report (see Ring status), which the page posts. A Ring louder push
   while the page shows the call makes the app ring louder there. Without it (browsers, older
   apps) the page plays its own tone, at the media volume, and reports `open` if the page is seen.
+  On iOS CallKit rings, once `sayCaller` follows: the phone's own ringtone, silent on silent and in a
+  Focus. Apps can't tell either, nor the ring volume, so `ring` returns `open`.
+- `TwogetherNative.incomingOver(id)` (1.9.8+): the page no longer shows the call `id` (answered,
+  declined or over): the app stops ringing for it, and doesn't start for a push that comes late.
+- `navigator.vibrate(ms)`: WebKit has none, so the iOS app adds one, with iOS's own single buzz.
 - Volume keys (Android, 1.8+): in a call, the call's volume. Android sets the call volume in call
   mode, which the WebView turns on with the microphone, but the WebView plays a call as media when
   the microphone wasn't open as its sound started, and switches to media after a microphone or
@@ -518,13 +528,16 @@ message to the app (`webkit.messageHandlers.twogether`) and returns at once, so 
 Incoming push → a full-screen call notification (CallStyle) with a ringtone. **Accept** opens
 `<server>/calls/#accept=<id>` in the app; **Decline** calls `POST calls/<id>/decline` with the
 stored session, without opening the app. A `cancelled` push with `missed` shows "Missed voice
-call" (or video) from the caller, whose **Call back** opens `<server>/calls/#call=<caller>&video=…`
+call" (or video) from the caller, with their picture, whose **Call back** opens `<server>/calls/#call=<caller>&video=…`
 (not while the calls page is on screen: it shows missed calls itself). iOS does the same with a
 local notification. During a call an `incoming` push doesn't ring (the call's page shows it as
 call waiting); iOS reports and ends it at once, as it must.
 
 On iOS the push rings with CallKit (the system's call screen, also on the lock screen; the name,
 with the username next to a chosen name, but no picture). **Accept** opens the same page once the
-app is on screen (after unlocking); **Decline**, or the 45 s timeout, as on Android. iOS requires
-every VoIP push to report a call, so a `cancelled` push, or an `incoming` one while the calls page
-is on screen (it rings by itself), reports one and ends it at once.
+app is on screen (after unlocking); **Decline**, or the 45 s timeout, as on Android. Once it rings,
+the app posts `{"ringer": "sound"}` (without a volume, which iOS doesn't tell) to `calls/<id>/ringer`.
+With the calls page on screen CallKit rings too, once for the push and the page together; answering
+or declining in one place ends the ringing in the other. CallKit's call ends as the page takes the
+call. iOS requires every VoIP push to report a call, so a `cancelled` push, or an `incoming` one the
+page has already answered or declined, reports one and ends it at once.

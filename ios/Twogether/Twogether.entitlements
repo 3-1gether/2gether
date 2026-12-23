@@ -5,5 +5,10 @@
 	<!-- Push Notifications, which VoIP pushes need; Xcode sets "production" for distribution builds. -->
 	<key>aps-environment</key>
 	<string>development</string>
+	<!-- Shared with the broadcast extension, which sends the app the screen's frames through it. -->
+	<key>com.apple.security.application-groups</key>
+	<array>
+		<string>group.$(APP_ID)</string>
+	</array>
 </dict>
 </plist>

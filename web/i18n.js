@@ -179,6 +179,7 @@ const FA = {
     'Play the ringtone': 'پخش زنگ',
     'Stop': 'توقف',
     'This is how a call sounds here.': 'تماس‌ها در اینجا این‌طور زنگ می‌زنند.',
+    'This is how your phone rings. If you hear nothing, check silent mode, Focus and the ringer volume.': 'گوشی‌تان این‌طور زنگ می‌خورد. اگر صدایی نمی‌شنوید، حالت بی‌صدا، Focus و بلندی صدای زنگ را بررسی کنید.',
     'Your phone rings at volume {n}%.': 'گوشی‌تان با صدای {n}٪ زنگ می‌خورد.',
     'Your phone rings quietly (volume {n}%). Turn the ring volume up.': 'گوشی‌تان با صدای کم زنگ می‌خورد (صدا {n}٪). صدای زنگ را زیاد کنید.',
     'Your phone is on vibrate: calls make no sound.': 'گوشی‌تان روی لرزش است: تماس‌ها صدا ندارند.',

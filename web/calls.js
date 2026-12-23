@@ -715,6 +715,7 @@ $('check-ring').onclick = () => {
         r.dnd ? 'Do Not Disturb is on: calls may make no sound.' :
         r.ringer === 'vibrate' ? 'Your phone is on vibrate: calls make no sound.' :
         r.ringer === 'silent' ? 'Your phone is on silent: calls make no sound.' :
+        r.volume == null ? 'This is how your phone rings. If you hear nothing, check silent mode, Focus and the ringer volume.' : // an iPhone, which doesn't tell
         r.volume < 30 ? 'Your phone rings quietly (volume {n}%). Turn the ring volume up.' :
         'Your phone rings at volume {n}%.';
     $('check-ring-text').hidden = false;
@@ -3065,7 +3066,8 @@ window.addEventListener('message', e => {
         native('stopScreenShare');
         return;
     }
-    let canvas = document.createElement('canvas'), ctx = canvas.getContext('2d');
+    // In memory on an iPhone: iOS allows no work on the GPU while another app is in front, as when sharing.
+    let canvas = document.createElement('canvas'), ctx = canvas.getContext('2d', {willReadFrequently: !/Android/i.test(navigator.userAgent)});
     let stream = canvas.captureStream();
     let last = null, pending = null, busy = false;
     let draw = () => last && ctx.drawImage(last, 0, 0);
@@ -3212,7 +3214,9 @@ function gotDrawing(conn, id, username, value) {
         return;
     let n = window.TwogetherNative;
     let points = value.p.slice(0, 800).map(Number).filter(Number.isFinite);
-    let why = !c.screen.native ? 'unsupported' : typeof n.drawOnScreen !== 'function' ? 'update' :
+    let why = !c.screen.native ? 'unsupported' :
+        // Without it: an old Android app, or an iPhone, where no app may draw over others.
+        typeof n.drawOnScreen !== 'function' ? /Android/i.test(navigator.userAgent) ? 'update' : 'unsupported' :
         n.drawOnScreen(JSON.stringify(points), !!value.start) ? null : 'permission';
     if(!why || (c.drawOff ||= new Set()).has(id))
         return;

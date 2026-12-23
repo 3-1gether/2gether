@@ -23,6 +23,9 @@ the same version.
 - Tapping someone to call them, their photo grows into the call.
 - Android: a short buzz when the person you call answers.
 - "Call ended" no longer covers the buttons when another call comes in.
+- iOS (source only, not tried on an iPhone yet): sharing the screen, the call in a small window over
+  other apps, the phone's own ringtone also while 2gether is open, the caller sees that it rings, and
+  the caller's picture on missed calls, as on Android.
 
 ## 1.9.10 (2026-12-22)
 

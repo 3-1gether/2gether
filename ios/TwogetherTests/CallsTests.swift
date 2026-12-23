@@ -21,6 +21,9 @@ final class CallsTests: XCTestCase {
         // Missed without the caller (an older server): just stop ringing.
         XCTAssertEqual(parsePush(["type": "cancelled", "id": "id1", "missed": "1"]), .cancelled(id: "id1"))
         XCTAssertEqual(callUrl("https://h:8443/", "a b&c", false), "https://h:8443/calls/#call=a%20b%26c&video=0")
+        // Anyone can pick any name: the username stays beside it.
+        XCTAssertEqual(Incoming(id: "id1", from: "alice", video: true, server: server, name: "Mom").shown, "Mom (alice)")
+        XCTAssertEqual(Incoming(id: "id1", from: "alice", video: true, server: server).shown, "alice")
     }
 
     func testRejectsMalformedPushes() {

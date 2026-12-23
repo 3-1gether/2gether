@@ -1,4 +1,6 @@
+import AudioToolbox
 import AVFoundation
+import ReplayKit
 import UIKit
 import WebKit
 
@@ -13,13 +15,49 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
     private static let keyMediaServer = "media-server"
     private static let calls = "calls/"
 
-    /// window.TwogetherNative for the calls web app (docs/calls-api.md, app bridge). Messages, so
-    /// every function returns at once; appVersion answers from the script itself.
+    /// Functions of window.TwogetherNative that are messages to the app, so they return at once. Without
+    /// the App Group (a build signed without it) the page offers no sharing of the screen.
+    private static let messages = [
+        "registerPush", "unregisterPush", "signedOut", "callState", "setLanguage", "setTheme", "audioRoutes", "setAudioRoute", "watchBattery",
+        "sayCaller", "stopRinging", "incomingOver",
+    ] + (AppGroup.screen == nil ? [] : ["startScreenShare", "stopScreenShare", "setSharingPip"])
+
+    /// window.TwogetherNative for the calls web app (docs/calls-api.md, app bridge). The script itself
+    /// answers what the page wants to know at once. `ring` leaves the ringing to `sayCaller`, which always
+    /// follows and has the caller's name for the call screen. WebKit has no navigator.vibrate.
     private static let bridge = """
-        window.TwogetherNative = Object.freeze(Object.assign(Object.fromEntries(
-            ['registerPush', 'unregisterPush', 'signedOut', 'callState', 'setLanguage', 'setTheme', 'audioRoutes', 'setAudioRoute', 'watchBattery'].map(fn =>
-                [fn, (...args) => window.webkit.messageHandlers.twogether.postMessage({fn, args})])),
-            {appVersion: () => \(String(reflecting: Push.version))}));
+        (() => {
+            const post = (fn, ...args) => window.webkit.messageHandlers.twogether.postMessage({fn, args});
+            window.TwogetherNative = Object.freeze(Object.assign(
+                Object.fromEntries(\(messages).map(fn => [fn, (...args) => post(fn, ...args)])), {
+                    appVersion: () => \(String(reflecting: Push.version)),
+                    onScreen: () => document.visibilityState === 'visible',
+                    ring: () => '{"ringer":"open"}',
+                }));
+            navigator.vibrate ??= time => { post('vibrate', time); return true; };
+        })();
+        """
+
+    /// The largest video of the others (a shared screen, or a camera) into iOS's small window, or back.
+    /// WebKit allows it only after a tap, and takes a script the app runs for one.
+    private static let intoSmallWindow = """
+        (() => {
+            const size = v => v.offsetWidth * v.offsetHeight;
+            const videos = [...document.querySelectorAll('#remote-video, #grid video')].filter(v => v.srcObject && v.videoWidth && size(v));
+            videos.sort((a, b) => size(b) - size(a))[0]?.webkitSetPresentationMode('picture-in-picture');
+        })()
+        """
+    private static let outOfSmallWindow = """
+        for (const v of document.querySelectorAll('video'))
+            if (v.webkitPresentationMode === 'picture-in-picture') v.webkitSetPresentationMode('inline');
+        """
+    /// The page's end of a shared screen, as Android's WebMessagePort.
+    private static let openScreen = """
+        (() => {
+            const channel = new MessageChannel();
+            window.twogetherScreen = channel.port1;
+            window.postMessage('twogether-screen', location.origin, [channel.port2]);
+        })()
         """
 
     private let defaults = UserDefaults.standard
@@ -41,13 +79,20 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
     private(set) var inCall = false
     /// Where the call's sound goes; the page shows it (nativeAudio) and chooses.
     private let routes = AudioRoutes()
+    /// The phone's screen, from the broadcast extension (Broadcast/).
+    private let screen = ScreenReceiver()
+    /// When the page last asked to share it: iOS's question is on screen, or answered.
+    private var askedForScreen = Date.distantPast
+    /// Whether the call goes to the small window while the screen is shared: the page asks before each
+    /// share (off unless chosen, as the window would be in the shared screen too).
+    private var pipWhileSharing = true
 
     private var server: String? { defaults.string(forKey: Self.keyServer) }
 
     private var onScreen: Bool { view.window?.windowScene?.activationState == .foregroundActive }
 
-    /// The calls page is on screen, so it rings by itself.
-    var ringsItself: Bool {
+    /// The calls page is on screen: it shows the calls that come in, and the missed ones.
+    var showsCalls: Bool {
         guard onScreen, !web.isHidden, let account = Push.account else { return false }
         return isCallsPage(web.url?.absoluteString, account.server)
     }
@@ -62,6 +107,12 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         routes.changed = { [weak self] state in
             self?.web.evaluateJavaScript("typeof nativeAudio === 'function' && nativeAudio(\(state))", completionHandler: nil)
         }
+        screen.started = { [weak self] in self?.web.evaluateJavaScript(Self.openScreen, completionHandler: nil) }
+        screen.frame = { [weak self] jpeg, next in
+            guard let self else { return next() }
+            self.web.evaluateJavaScript("twogetherScreen.postMessage('\(jpeg.base64EncodedString())')") { _, _ in next() }
+        }
+        screen.ended = { [weak self] in self?.web.evaluateJavaScript("twogetherScreen.postMessage('end')", completionHandler: nil) }
     }
 
     /// The first page: a twogether:// link, a call accepted on the call screen, the server's calls
@@ -69,23 +120,35 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
     func start(link: URL?) {
         loadViewIfNeeded()
         if let link, open(link: link) { return }
-        if let url = Ringer.shared.takePendingAccept() { return load(url) }
+        if openAccepted() { return }
         if let server { load(server + Self.calls) } else { showSetup(nil) }
     }
 
     func becameActive() {
-        openPendingAccept()
-        showing(web.isHidden ? nil : web.url)
+        web.evaluateJavaScript(Self.outOfSmallWindow, completionHandler: nil)
+        if openAccepted() { return }
+        // A call that rings already: the page tells the caller that 2gether is open here.
+        if showsCalls { web.evaluateJavaScript("typeof appShown === 'function' && appShown()", completionHandler: nil) }
     }
 
-    /// A call accepted on the call screen: the web app accepts and joins it.
-    func openPendingAccept() {
-        if let url = Ringer.shared.takePendingAccept() { load(url) }
+    /// Another app comes to the front, or only the Control Centre or one of iOS's questions, which it
+    /// can't tell: the call's video goes on in a small window, as on Android, until `becameActive`.
+    func leaving() {
+        let sharing = screen.connected || askedForScreen > Date() - 60 // not over iOS's question, nor the countdown after it
+        if inCall && (!sharing || pipWhileSharing) { web.evaluateJavaScript(Self.intoSmallWindow, completionHandler: nil) }
     }
 
-    /// Ended on the call screen.
-    func hangUp() {
-        web.evaluateJavaScript("hangup()", completionHandler: nil)
+    /// A call accepted on the call screen: the web app accepts and joins it. False if there's none.
+    @discardableResult
+    func openAccepted() -> Bool {
+        guard let url = Ringer.shared.takeAccepted() else { return false }
+        load(url)
+        return true
+    }
+
+    /// The call `id` was declined on the call screen: the page, if it shows it, stops.
+    func declined(_ id: String) {
+        web.evaluateJavaScript("typeof dismissIncoming === 'function' && dismissIncoming('\(id)')", completionHandler: nil)
     }
 
     /// A twogether:// link (twogether://host[:port]/path opens https://host[:port]/path); false if it
@@ -236,7 +299,7 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         web.isHidden = true
         view.insertSubview(web, at: 0)
         // Also the page's own navigation (pushState, #hash): Android's doUpdateVisitedHistory.
-        urlObservation = web.observe(\.url) { [weak self] web, _ in self?.pageChanged(web.url) }
+        urlObservation = web.observe(\.url) { [weak self] _, _ in self?.pageChanged() }
         self.web = web
     }
 
@@ -309,17 +372,20 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
     // MARK: Calls
 
     /// A call keeps the screen on; a swipe back would leave it.
-    private func pageChanged(_ url: URL?) {
-        if onScreen { showing(url) }
+    private func pageChanged() {
         UIApplication.shared.isIdleTimerDisabled = inCall
         web.allowsBackForwardNavigationGestures = !inCall
     }
 
-    /// The app is on screen with `url`. The calls page rings by itself, and the server doesn't
-    /// tell this device's push token when the page answers.
-    private func showing(_ url: URL?) {
-        guard let account = Push.account, isCallsPage(url?.absoluteString, account.server) else { return }
-        Ringer.shared.stopRinging()
+    /// iOS asks the user (always for the whole screen), then starts the broadcast extension, which connects.
+    private func startScreenShare() {
+        guard inCall, !screen.connected, let path = AppGroup.screen, screen.listen(at: path) else { return }
+        askedForScreen = Date()
+        let picker = RPSystemBroadcastPickerView()
+        picker.preferredExtension = AppGroup.broadcast
+        picker.showsMicrophoneButton = false
+        // iOS opens its question only from this view's own button (LiveKit's SDK taps it like this too).
+        picker.subviews.compactMap { $0 as? UIButton }.first?.sendActions(for: .touchUpInside)
     }
 
     private var batteryObservers: [NSObjectProtocol] = []
@@ -350,11 +416,13 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
             batteryObservers.forEach(NotificationCenter.default.removeObserver)
             batteryObservers = []
             UIDevice.current.isBatteryMonitoringEnabled = false
+            screen.stop()
+            askedForScreen = .distantPast
+            web.evaluateJavaScript(Self.outOfSmallWindow, completionHandler: nil)
         }
         // Voice calls: the screen goes off at the ear.
         UIDevice.current.isProximityMonitoringEnabled = active && !video
-        if !active { Ringer.shared.callEnded() }
-        pageChanged(web.url)
+        pageChanged()
     }
 
     func userContentController(_ controller: WKUserContentController, didReceive message: WKScriptMessage) {
@@ -367,7 +435,8 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         case "registerPush":
             if let page = text(0), let session = text(1), sameOrigin(page, server) { Push.register(server: page, session: session) }
         case "unregisterPush":
-            Push.unregister()
+            // Only the page of the server the phone rings for: signing out of another mustn't end that.
+            if sameOrigin(Push.account?.server, server) { Push.unregister() }
         case "signedOut": // the server picker, to stay or connect elsewhere
             showSetup(nil)
         case "callState":
@@ -382,6 +451,22 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
             if inCall, let id = text(0) { routes.set(id) }
         case "watchBattery":
             watchBattery()
+        case "sayCaller":
+            if let server, let id = text(0), isCallId(id), let name = text(1), let from = text(2) {
+                Ringer.shared.ringHere(id, name: name.trimmingCharacters(in: .whitespacesAndNewlines), from: from, server: server)
+            }
+        case "stopRinging":
+            Ringer.shared.stopHere()
+        case "incomingOver":
+            if let id = text(0) { Ringer.shared.finish(id) }
+        case "vibrate":
+            if let time = args.first as? Double, time > 0 { AudioServicesPlaySystemSound(kSystemSoundID_Vibrate) } // always iOS's own length
+        case "startScreenShare":
+            startScreenShare()
+        case "stopScreenShare":
+            screen.stop()
+        case "setSharingPip":
+            pipWhileSharing = args.first as? Bool ?? true
         case "setTheme":
             defaults.set(text(0), forKey: Self.keyTheme)
             view.window?.overrideUserInterfaceStyle = Self.style(text(0))
@@ -442,7 +527,7 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
         fromPicker = false
-        pageChanged(webView.url)
+        pageChanged()
     }
 
     func webView(_ webView: WKWebView, didFailProvisionalNavigation navigation: WKNavigation!, withError error: Error) {

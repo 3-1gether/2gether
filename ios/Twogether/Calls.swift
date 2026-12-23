@@ -18,14 +18,14 @@ struct Incoming: Equatable {
     var name = ""
     var avatar: Int64 = 0
 
-    /// What to call the caller.
-    var shown: String { name.isEmpty ? from : name }
+    /// What to call the caller: "Mom (mom)"; the username stays visible, as anyone can pick any name.
+    var shown: String { name.isEmpty ? from : "\(name) (\(from))" }
 }
 
 /// Nil for anything malformed: the id ends up in URLs and API paths.
 func parsePush(_ data: [AnyHashable: Any]) -> CallPush? {
     let value = { (key: String) in data[key] as? String }
-    guard let id = value("id"), id.range(of: #"\A[A-Za-z0-9_-]{1,64}\z"#, options: .regularExpression) != nil else { return nil }
+    guard let id = value("id"), isCallId(id) else { return nil }
     // The server sends "caller" (FCM rejects the key "from"); "from" is accepted too.
     let call: Incoming? = {
         guard let from = value("caller") ?? value("from"), !from.isEmpty, let server = value("server") else { return nil }
@@ -43,6 +43,8 @@ func parsePush(_ data: [AnyHashable: Any]) -> CallPush? {
         return nil
     }
 }
+
+func isCallId(_ id: String) -> Bool { id.range(of: #"\A[A-Za-z0-9_-]{1,64}\z"#, options: .regularExpression) != nil }
 
 /// Same scheme, host and port (default ports filled in); false if either isn't a URL.
 func sameOrigin(_ a: String?, _ b: String?) -> Bool {
@@ -96,20 +98,39 @@ struct CallsAccount {
         await send("POST", apiUrl(server, "calls/\(id)/decline"))
     }
 
+    /// Tells the caller that this phone rings (docs/calls-api.md, Ring status), without how loud: iOS
+    /// tells apps neither the ring volume nor whether the phone is on silent.
+    func rings(_ id: String) async -> Int {
+        await send("POST", apiUrl(server, "calls/\(id)/ringer"), body: Data(#"{"ringer":"sound"}"#.utf8))
+    }
+
+    /// A user's picture (a small JPEG), or nil; `version` 0 if they have none.
+    func picture(_ user: String, _ version: Int64) async -> Data? {
+        let name = user.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? user
+        guard version > 0, let url = URL(string: apiUrl(server, "avatars/\(name)?v=\(version)")) else { return nil }
+        let (status, data) = await fetch(URLRequest(url: url, timeoutInterval: 2)) // what shows it waits for it
+        return status == 200 && (1...256 * 1024).contains(data.count) ? data : nil // the server's limit
+    }
+
     /// The HTTP status, or 0 if the server couldn't be reached.
     func send(_ method: String, _ url: String, body: Data? = nil) async -> Int {
         guard let url = URL(string: url) else { return 0 }
         // Short: a decline runs in the little background time iOS gives.
         var request = URLRequest(url: url, timeoutInterval: 5)
         request.httpMethod = method
-        request.setValue("Bearer \(session)", forHTTPHeaderField: "Authorization")
         if method == "POST" {
             if body != nil { request.setValue("application/json", forHTTPHeaderField: "Content-Type") }
             request.httpBody = body ?? Data() // always a Content-Length: some proxies refuse a POST without one
         }
+        return await fetch(request).status
+    }
+
+    private func fetch(_ request: URLRequest) async -> (status: Int, data: Data) {
+        var request = request
+        request.setValue("Bearer \(session)", forHTTPHeaderField: "Authorization")
         let urlSession = URLSession(configuration: .ephemeral)
         defer { urlSession.finishTasksAndInvalidate() }
-        guard let response = try? await urlSession.data(for: request).1 else { return 0 }
-        return (response as? HTTPURLResponse)?.statusCode ?? 0
+        guard let (data, response) = try? await urlSession.data(for: request) else { return (0, Data()) }
+        return ((response as? HTTPURLResponse)?.statusCode ?? 0, data)
     }
 }

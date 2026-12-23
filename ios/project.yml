@@ -5,8 +5,10 @@ options:
     iOS: "15.0"
 settings:
   base:
-    MARKETING_VERSION: "1.9.7"
-    CURRENT_PROJECT_VERSION: "19"
+    MARKETING_VERSION: "1.9.10"
+    CURRENT_PROJECT_VERSION: "22"
+    # The app's bundle id. The broadcast extension's is this and ".broadcast", their App Group "group." and this.
+    APP_ID: app.twogether
     SWIFT_VERSION: "5.0"
     # Your Apple team id (Xcode → Settings → Accounts), or pick the team in Signing & Capabilities.
     DEVELOPMENT_TEAM: ""
@@ -15,16 +17,29 @@ targets:
   Twogether:
     type: application
     platform: iOS
-    sources: [Twogether]
+    sources: [Twogether, Shared]
+    dependencies:
+      - target: Broadcast
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: app.twogether
+        PRODUCT_BUNDLE_IDENTIFIER: $(APP_ID)
         INFOPLIST_FILE: Twogether/Info.plist
         CODE_SIGN_ENTITLEMENTS: Twogether/Twogether.entitlements
         ASSETCATALOG_COMPILER_APPICON_NAME: AppIcon
         TARGETED_DEVICE_FAMILY: "1,2"
     scheme:
       testTargets: [TwogetherTests]
+  # Captures the screen for a call (ReplayKit): iOS runs it while the user shares the screen.
+  Broadcast:
+    type: app-extension
+    platform: iOS
+    sources: [Broadcast, Shared]
+    settings:
+      base:
+        PRODUCT_BUNDLE_IDENTIFIER: $(APP_ID).broadcast
+        INFOPLIST_FILE: Broadcast/Info.plist
+        CODE_SIGN_ENTITLEMENTS: Broadcast/Broadcast.entitlements
+        TARGETED_DEVICE_FAMILY: "1,2"
   TwogetherTests:
     type: bundle.unit-test
     platform: iOS
@@ -33,5 +48,5 @@ targets:
       - target: Twogether
     settings:
       base:
-        PRODUCT_BUNDLE_IDENTIFIER: app.twogether.tests
+        PRODUCT_BUNDLE_IDENTIFIER: $(APP_ID).tests
         GENERATE_INFOPLIST_FILE: YES

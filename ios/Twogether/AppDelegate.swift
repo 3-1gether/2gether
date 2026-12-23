@@ -56,4 +56,8 @@ final class SceneDelegate: UIResponder, UIWindowSceneDelegate {
     func sceneDidBecomeActive(_ scene: UIScene) {
         main.becameActive()
     }
+
+    func sceneWillResignActive(_ scene: UIScene) {
+        main.leaving()
+    }
 }
