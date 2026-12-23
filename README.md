@@ -56,6 +56,30 @@ server needs its own push credentials, set up once:
 The server re-reads these files when they change; no restart needed. The Android app comes from
 Google Play; its source is in [android/](android/README.md).
 
+## What a call costs the server
+
+The server passes sound and video on without converting them, so a call needs little of it. With
+nobody in a call it uses about 10 MiB of memory and no measurable CPU. Each call adds roughly:
+
+| Call | CPU, laptop (measured) | CPU, Raspberry Pi 4 (estimate) | Memory | Network, in / out |
+|---|---|---|---|---|
+| Voice, two people | 0.7 % | 5 % | 2 MiB | 0.1 / 0.1 Mbit/s |
+| Video, two people | 2.5 % | 20 % | 4 MiB | 3.6 / 3.6 Mbit/s |
+| Video, two people, both through the relay | 9 % | 70 % | 5 MiB | 3.6 / 3.6 Mbit/s |
+| Video, six people | 21 % | 170 % | 20 MiB | 6 / 29 Mbit/s |
+
+100 % is one core; a Raspberry Pi 4 has four. The first call takes about 5 MiB more. At home, the
+connection's upload is usually the limit before the CPU: 20 Mbit/s carries about five video calls
+between two people.
+
+Measured on 2026-12-23 with 2gether 1.9.10, an Intel i7-1270P and Chromium sending a busy 720p
+picture at 30 frames a second; real calls often send less. In the call of six, each camera sent
+only about 1 Mbit/s, as one computer played all six people: with six good phones, expect up to
+twice as much. The Raspberry Pi column is not measured: it is the laptop's CPU times eight, from
+Geekbench 6 scores (the Pi's, and those of the laptop's sister model i7-1280P), and can be off by
+a factor of two. An older, detailed comparison with Galène is in
+[docs/performance.md](docs/performance.md).
+
 ## Layout
 
 The media server is a separate library, [3-1gether/galene](https://github.com/3-1gether/galene), on
