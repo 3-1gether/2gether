@@ -241,9 +241,8 @@
 </dialog>
 
 <dialog id="call-menu" class="dialog" aria-labelledby="call-menu-title">
-  <form method="dialog" class="dialog-form">
-    <button type="button" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg data-icon="x"></svg></button>
-    <h2 id="call-menu-title">More options</h2>
+  <form method="dialog">
+    <h2 id="call-menu-title" class="sr-only">More options</h2>
     <ul class="list picks">
       <li><button id="audio-route" class="pick" type="button" aria-haspopup="dialog" hidden><span class="route"><svg data-icon="volume-2"></svg><bdi>Audio output</bdi></span></button></li>
       <li><button id="add-person" class="pick" type="button" aria-haspopup="dialog" hidden><span class="route"><svg data-icon="user-plus"></svg><bdi>Add someone to the call</bdi></span></button></li>
@@ -327,7 +326,7 @@
 <dialog id="share-dialog" class="dialog" aria-labelledby="share-title" aria-describedby="share-text">
   <form method="dialog" class="dialog-form">
     <button type="button" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg data-icon="x"></svg></button>
-    <h2 id="share-title"></h2>
+    <div class="share-who"><span id="share-avatar" class="avatar" aria-hidden="true"></span><h2 id="share-title"></h2></div>
     <p id="share-text">They see everything on your screen until you stop sharing.</p>
     <label id="share-pip-row" class="settings-row" for="share-pip">
       <span class="row-main"><span id="share-pip-label"></span><span id="share-pip-hint" class="row-hint">If on, it shows in your shared screen too</span></span>

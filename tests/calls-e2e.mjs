@@ -928,21 +928,27 @@ try {
     // Bob's ⋮ menu, everything in it.
     await bob.click('#call-menu-button');
     await bob.waitFor(`[...document.querySelectorAll('#call-menu .pick')].filter((b) => !b.hidden).map((b) => b.textContent).join() === 'Audio output: Buds,Add someone to the call,Share your screen,Ask to see their screen'`, "bob's menu");
+    await sleep(500); // the menu grows out of its button
     await bob.shot('call-menu-phone');
-    await bob.click('#call-menu .dialog-close');
+    // It hangs from its button; a tap beside it closes it.
+    await bob.ev(`document.getElementById('call-menu').click(); true`, true);
     await bob.waitFor(`!document.getElementById('call-menu').open`, 'menu closed');
     // "Can I see your screen?": alice asks, bob says yes (Android then asks him once more).
     await alice.waitFor(inMenu('#ask-screen'), "alice can ask for bob's screen");
     await fromMenu(alice, '#ask-screen');
+    const waiting = `document.getElementById('call-alerts').textContent.includes(${JSON.stringify(`Waiting for ${BOB} to answer`)})`;
+    await alice.waitFor(waiting, "alice sees that it waits for bob's answer");
     // Asked, with the small window off unless he turns it on (it would be in his shared screen).
     const pipOff = `(${visible('#share-pip-row')} && !document.getElementById('share-pip').checked && ${text('#share-pip-label')} === ${JSON.stringify(`Show ${ALICE}'s camera in a small window`)})`;
     await bob.waitFor(`${shareAsked(`${ALICE} wants to see your screen`)} && ${pipOff}`, 'bob is asked, the small window off');
+    await sleep(500);
     await bob.shot('screen-asked-phone');
     await bob.click('#share-ok');
     // Asked: the whole screen (startScreenShare), not Android's every choice.
     await bob.waitFor(`bridgeCalls.map((c) => c.join(':')).join().endsWith('setSharingPip:false,startScreenShare')`, 'no small window, then the whole screen');
     // Sharing from the app: may alice's drawing show over his apps? Not yet.
     await bob.waitFor(confirmTitle(`Let ${ALICE} point at things on your screen?`), 'bob asked about drawing');
+    await sleep(500);
     await bob.shot('draw-allow-phone');
     await bob.click('#confirm-dialog .dialog-close');
     const sees = `(document.getElementById('call').classList.contains('has-screen') && document.querySelectorAll('#grid .tile').length === 2
@@ -970,15 +976,25 @@ try {
     await fromMenu(bob, '#share-screen');
     await bob.waitFor(`bridgeCalls.at(-1)[0] === 'stopScreenShare' && ${pressed} === 'false'`, 'bob stopped');
     if (await bob.ev(`bridgeCalls.some((c) => c[0] === 'allowDrawOnScreen')`)) throw new Error("Android's switch opened though bob said not now");
-    // Asked again (he said yes before), bob says not now; after that he isn't asked in this call.
+    if (await alice.ev(waiting)) throw new Error('still waiting after the screen was shown');
+    // Asked again, bob says not now, five times; after that he isn't asked in this call.
     await alice.waitFor(inMenu('#ask-screen'), 'alice can ask again');
-    await fromMenu(alice, '#ask-screen');
-    await bob.waitFor(shareAsked(`${ALICE} wants to see your screen`), 'bob is asked again');
-    await bob.click('#share-dialog .dialog-close');
-    await alice.waitFor(toast(`${BOB} said not now`), 'alice told not now');
+    for (let i = 1; i <= 5; i++) {
+      await fromMenu(alice, '#ask-screen');
+      await bob.waitFor(shareAsked(`${ALICE} wants to see your screen`), `bob is asked, time ${i}`);
+      await alice.waitFor(waiting, `alice waits, time ${i}`);
+      if (i === 1) await alice.shot('screen-waiting');
+      await bob.click('#share-dialog .dialog-close');
+      await alice.waitFor(`${toast(`${BOB} said not now`)} && !${waiting}`, `alice told not now, time ${i}`);
+    }
     await fromMenu(alice, '#ask-screen');
     await sleep(700);
-    if (await bob.ev(`document.getElementById('share-dialog').open`)) throw new Error('bob asked again after not now');
+    if (await bob.ev(`document.getElementById('share-dialog').open`)) throw new Error('bob asked again after five times not now');
+    // Bob's side doesn't answer (it dropped off): alice is told.
+    await bob.ev(`window.askedBefore = askedForScreen; askedForScreen = () => {}; true`);
+    await fromMenu(alice, '#ask-screen');
+    await alice.waitFor(`${toast(`Your question didn't reach ${BOB}`)} && !${waiting}`, "alice told it didn't arrive", 8000);
+    await bob.ev(`askedForScreen = window.askedBefore; true`);
     // Bob shares by himself, keeping alice in a small window this time.
     await fromMenu(bob, '#share-screen');
     await bob.waitFor(`${shareAsked('Share your screen')} && ${pipOff}`, 'bob asked first, the small window off');
@@ -1021,7 +1037,7 @@ try {
     if (await bob.ev(`!document.getElementById('audio-route').hidden || ${visible('#call-menu-button')}`)) throw new Error('audio output after the call');
   });
 
-  await step('asking to see a screen: not again after a no, never over an open dialog; a call takes its dialogs with it', async () => {
+  await step('asking to see a screen: one question at a time, never over an open dialog; a call takes its dialogs with it', async () => {
     const call = async () => {
       await alice.ev(`${contactButton(BOB, 'call-voice')}.click(); true`, true);
       await bob.waitFor(ringingFrom(ALICE), 'bob rings');
@@ -1038,14 +1054,17 @@ try {
     await sleep(700);
     if (!(await bob.ev(shareAsked('Share your screen')))) throw new Error("a request took over bob's dialog");
     await bob.click('#share-dialog .dialog-close');
-    // Asked, bob says not now. Asked again and again, he isn't: nothing keeps him from hanging up.
+    // Bob says not now. Asked five times at once, he gets one question; closed, he can hang up.
     await fromMenu(alice, '#ask-screen');
     await bob.waitFor(shareAsked(`${ALICE} wants to see your screen`), 'bob is asked');
     await bob.click('#share-dialog .dialog-close');
     await alice.waitFor(toast(`${BOB} said not now`), 'alice told not now');
     await alice.ev(`for (let i = 0; i < 5; i++) sc.userMessage('screen-request', '', { to: ${JSON.stringify(BOB)} }, true); true`);
+    await bob.waitFor(shareAsked(`${ALICE} wants to see your screen`), 'bob is asked again');
     await sleep(700);
-    if (!(await bob.ev(`!document.querySelector('dialog[open]') && ${tappable('#hangup')}`))) throw new Error('bob asked again in the same call');
+    await bob.click('#share-dialog .dialog-close');
+    await sleep(700);
+    if (!(await bob.ev(`!document.querySelector('dialog[open]') && ${tappable('#hangup')}`))) throw new Error('more than one question');
     // The call ends while bob is asked about drawing on his screen, then about sharing it.
     await bob.ev(`window.drawAllowed = false; true`);
     await fromMenu(bob, '#share-screen');

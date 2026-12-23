@@ -1184,6 +1184,10 @@ let dialogOrder = 0;
 const showModal = HTMLDialogElement.prototype.showModal;
 HTMLDialogElement.prototype.showModal = function() {
     this.dataset.order = ++dialogOrder;
+    // Over a call: dark like it, and out of its edge rather than a card in the middle.
+    let over = !$('call').hidden;
+    this.classList.toggle('over-call', over);
+    this.classList.toggle('theme-dark', over);
     return showModal.call(this);
 };
 
@@ -2041,10 +2045,15 @@ function joinCall() {
         } else if(kind === 'screen-request') {
             if(value && value.to === me)
                 askedForScreen(username);
+        } else if(kind === 'screen-asked') {
+            if(value && value.to === me && c.screenAsk && c.screenAsk.peer === username)
+                waitForScreen(c, username, true);
         } else if(kind === 'screen-reply') {
-            if(value && value.to === me)
+            if(value && value.to === me) {
+                stopWaiting(c);
                 toast(t(value.why === 'declined' ? '{name} said not now' : "{name} can't share their screen from this device",
                     {name: nameIn(c, username)}));
+            }
         } else if(kind === 'draw') {
             gotDrawing(conn, id, username, value);
         } else if(kind === 'draw-off') {
@@ -2147,6 +2156,8 @@ function gotRemote(s) {
         startTimer();
         $('hangup').setAttribute('aria-label', t('End call'));
     }
+    if(s.label === 'screenshare')
+        stopWaiting(c);
     setStatus('');
     renderStage();
 }
@@ -2761,6 +2772,8 @@ function updateMenu() {
 }
 
 $('call-menu-button').onclick = () => $('call-menu').showModal();
+// It hangs from its button, without a ✕: a tap beside it closes it.
+$('call-menu').onclick = e => e.target === $('call-menu') && $('call-menu').close();
 // Closed before the choice runs, so a dialog it opens keeps the focus.
 $('call-menu').addEventListener('click', e => e.target.closest('.pick') && $('call-menu').close(), true);
 
@@ -2826,11 +2839,16 @@ $('share-screen').onclick = async () => {
  * a small window (picture-in-picture) while the screen is shared, off unless chosen: the window
  * would be in the shared screen too. Only the app (1.9.2+) can leave it out; browsers have none.
  */
-function shareDialog(c, title) {
+function shareDialog(c, title, asker) {
     let d = $('share-dialog'), n = window.TwogetherNative;
     let pip = !!n && typeof n.setSharingPip === 'function';
     let others = (c.members || []).filter(m => m.username !== me);
     $('share-title').textContent = title;
+    $('share-avatar').hidden = !asker;
+    if(asker) {
+        let m = (c.members || []).find(o => o.username === asker);
+        setAvatar($('share-avatar'), nameIn(c, asker), asker, asker === c.peer ? c.avatar : m && m.avatar);
+    }
     $('share-pip-row').hidden = !pip;
     $('share-pip').checked = false;
     $('share-pip-label').textContent = others.length > 1 ? t("Show the others' cameras in a small window") :
@@ -2989,11 +3007,40 @@ function screenPeer(c) {
 
 $('ask-screen').onclick = () => {
     let c = current, peer = screenPeer(c);
-    if(!peer || !sc)
+    if(!peer)
         return;
-    sc.userMessage('screen-request', '', {to: peer}, true);
-    toast(t('Asked {name} to show their screen', {name: nameIn(c, peer)}));
+    waitForScreen(c, peer, false);
+    try {
+        sc.userMessage('screen-request', '', {to: peer}, true);
+    } catch(e) { // reconnecting
+        stopWaiting(c);
+        toast(t("Your question didn't reach {name}. Try again.", {name: nameIn(c, peer)}));
+    }
 };
+
+const ASK_ARRIVES_MS = 5000, ASK_ANSWER_MS = 60000;
+
+/** Shows under the name that we asked [peer] for their screen, until they answer or for a while;
+ *  [asked]: their device said it shows the question. */
+function waitForScreen(c, peer, asked) {
+    stopWaiting(c);
+    c.screenAsk = {peer, asked, timer: setTimeout(() => {
+        stopWaiting(c);
+        if(current === c && screenPeer(c) === peer)
+            toast(t(asked ? 'No answer from {name} yet' : "Your question didn't reach {name}. Try again.", {name: nameIn(c, peer)}));
+    }, asked ? ASK_ANSWER_MS : ASK_ARRIVES_MS)};
+    renderAlerts();
+}
+
+function stopWaiting(c) {
+    if(!c.screenAsk)
+        return;
+    clearTimeout(c.screenAsk.timer);
+    c.screenAsk = null;
+    renderAlerts();
+}
+
+const MAX_REFUSALS = 5;
 
 async function askedForScreen(username) {
     let c = current, name = nameIn(c, username);
@@ -3004,19 +3051,24 @@ async function askedForScreen(username) {
         reply('cannot');
         return;
     }
-    // A modal dialog stops Hang up and Mute: never over an open one, and someone told no isn't
-    // shown again in this call (after a yes they can ask again: the screen may have been stopped).
-    if($('share-dialog').open)
-        return;
-    if((c.screenRefused ||= new Set()).has(username)) {
+    // A modal dialog stops Hang up and Mute: never over an open one, and someone told no
+    // MAX_REFUSALS times in a row isn't shown again in this call.
+    let refused = c.screenRefused ||= new Map(), times = refused.get(username) || 0;
+    if(times >= MAX_REFUSALS) {
         reply('declined');
         return;
     }
-    if(!await shareDialog(c, t('{name} wants to see your screen', {name}))) {
-        c.screenRefused.add(username);
+    if(sc)
+        sc.userMessage('screen-asked', '', {to: username}, true);
+    if($('share-dialog').open)
+        return;
+    if(!await shareDialog(c, t('{name} wants to see your screen', {name}), username)) {
+        refused.set(username, times + 1);
         reply('declined');
-    } else
+    } else {
+        refused.delete(username);
         startSharing(c, true); // Android, or the browser, asks once more
+    }
 }
 
 /** Android shows the others' drawing over every app only once 2gether may display over other
@@ -3351,6 +3403,9 @@ function renderAlerts() {
             toast(t('{name} is listening in', {name}));
         }
     }
+    if(c.screenAsk && screenPeer(c) === c.screenAsk.peer)
+        lines.push(['eye', t(c.screenAsk.asked ? 'Waiting for {name} to answer…' : 'Asking {name} to show their screen…',
+            {name: nameIn(c, c.screenAsk.peer)}), true]);
     if(c.weak)
         lines.push(['signal', t('Your connection is weak')]);
     let low = batteryLow();

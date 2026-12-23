@@ -286,9 +286,12 @@ Galène user messages in the call's group (the web app; no server state):
 - `screen-request`, `{"to": "<username>"}`, to the group: "Can I see your screen?". The person
   asked confirms, and shares as with its own button; or answers `screen-reply`,
   `{"to": "<asker>", "why": "declined"|"cannot"}` (`cannot`: a phone browser or an iPhone).
-  A request that arrives while the question is open is ignored, and after a `declined` the same
-  person's later requests in that call get `declined` without a question: the question covers
-  the call's buttons.
+  A request that arrives while the question is open doesn't open another, and after five
+  `declined` in a row the same person's later requests in that call get `declined` without a
+  question: the question covers the call's buttons.
+- `screen-asked`, `{"to": "<asker>"}`, to the group: the question is on the asked person's screen.
+  The asker shows that it waits for an answer, for a minute at most; without a `screen-asked`
+  or `screen-reply` within 5 s, that the question didn't arrive.
 - `draw`, to the sharer's peer id: `{"p": [x, y, …], "start": bool}`, points as fractions
   (0–1) of the shared picture, batched every 50 ms; `start` begins a stroke. Both sides show
   strokes for 2 s, then fade them over 1 s.

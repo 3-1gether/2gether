@@ -415,3 +415,30 @@ label.settings-row, .settings-row label { cursor: pointer; color: var(--text); f
 .picks { margin: 0; padding: 0; max-height: 50vh; overflow-y: auto; }
 .pick { width: 100%; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; border-radius: 12px; }
 .pick:hover, .pick:focus-visible { background: var(--surface-2); }
+
+/* Dialogs over a call (calls.js, showModal): dark glass that slides up from the bottom edge. */
+.dialog.over-call {
+  margin: auto auto calc(env(safe-area-inset-bottom) + 12px); width: min(440px, calc(100% - 24px)); border-radius: 26px;
+  border-color: rgb(255 255 255 / .12); background: rgb(22 26 37 / .9); -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px);
+  animation: sheet-in .42s cubic-bezier(.34, 1.3, .64, 1);
+}
+.dialog.over-call::backdrop { background: linear-gradient(transparent, rgb(0 0 0 / .5)); backdrop-filter: none; animation: fade-in .25s; }
+.dialog.over-call .pick:is(:hover, :focus-visible) { background: rgb(255 255 255 / .09); }
+.dialog.over-call .dialog-actions .btn { flex: 1; min-height: 50px; border-radius: 99px; font-size: 16px; }
+/* The ⋮ menu: it grows out of its button. */
+#call-menu.over-call {
+  margin: calc(env(safe-area-inset-top) + 64px) auto auto; margin-inline-end: 12px; width: max-content; max-width: calc(100% - 24px);
+  padding: 0; border-radius: 20px; transform-origin: top right; animation-name: menu-in;
+}
+[dir=rtl] #call-menu.over-call { transform-origin: top left; }
+#call-menu.over-call::backdrop { background: rgb(0 0 0 / .2); }
+#call-menu form { padding: 6px; }
+#call-menu .pick:focus-visible { outline-offset: -2px; } /* the list would cut it off */
+#call-menu .route { padding-inline-end: 22px; }
+.share-who { display: flex; align-items: center; gap: 14px; }
+.share-who .avatar { flex: none; }
+.share-who h2 { min-width: 0; overflow-wrap: anywhere; }
+@keyframes sheet-in { from { translate: 0 60%; opacity: 0; } }
+@keyframes menu-in { from { scale: .5; opacity: 0; } }
+@keyframes fade-in { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .dialog.over-call, .dialog.over-call::backdrop { animation: none; } }

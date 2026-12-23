@@ -5,6 +5,15 @@ and on the server (the calls app and back office come from the server, so a serv
 every phone without a new app). The iOS app is source only, not built or released yet; it carries
 the same version.
 
+## Unreleased
+
+- **Ask to see their screen** shows that it waits for an answer, and says when the question didn't
+  arrive or nobody answered for a minute. Someone who said no is asked again the next time; only
+  after five times in a row are further questions in that call refused for them. (On the server: no
+  new app needed.)
+- During a call, the ⋮ menu opens from its button and questions slide up from the bottom, dark like
+  the call, instead of white cards in the middle. A tap beside the menu closes it. (On the server.)
+
 ## 1.9.10 (2026-12-22)
 
 - **The volume keys set the volume you hear.** Before, they could move the media volume while the
