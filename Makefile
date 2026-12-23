@@ -22,6 +22,22 @@ AUDIT_IGNORE_FLAGS := $(foreach id,$(AUDIT_IGNORE_IDS),--ignore $(id))
 help: ## Show this help.
 	@awk 'BEGIN {FS = ":.*?## "} /^[a-zA-Z0-9_-]+:.*?## / {printf "  \033[36m%-20s\033[0m %s\n", $$1, $$2}' $(MAKEFILE_LIST)
 
+# ---------------------------------------------------------------- server
+
+BIN = $(or $(CARGO_TARGET_DIR),target)/release/twogether
+
+.PHONY: run
+run: ## Run the server on http://localhost:8443, with the pages straight from web/.
+	$(CARGO) run --release -- -insecure -static web
+
+.PHONY: build
+build: ## Build the server (target/release/twogether).
+	$(CARGO) build --release --locked
+
+.PHONY: test
+test: ## Run the server's tests.
+	$(CARGO) test --locked
+
 # ---------------------------------------------------------------- lint / fmt
 
 .PHONY: fmt
@@ -39,6 +55,52 @@ clippy: ## Run clippy, denying warnings.
 .PHONY: clippy-fix
 clippy-fix: ## Apply clippy's suggestions, then deny what is left.
 	$(CARGO) clippy --all-targets --fix --allow-dirty -- -D warnings
+
+# ---------------------------------------------------------------- browser tests
+
+SUITES := e2e-calls e2e-contacts e2e-office
+e2e-calls: E2E = 8530 calls-e2e.mjs
+e2e-contacts: E2E = 8531 calls-contacts-e2e.mjs
+e2e-office: E2E = 8532 backoffice-e2e.mjs
+
+.PHONY: e2e
+e2e: ## Run the three browser test suites at once (muted; needs Node 22 and Chromium).
+	@$(MAKE) --no-print-directory -k -j$(words $(SUITES)) $(SUITES)
+
+# Each suite has its own server and data. Its log and screenshots stay in target/e2e/<suite>/.
+.PHONY: $(SUITES)
+$(SUITES): e2e-%: build
+	@d=target/e2e/$*; url=http://127.0.0.1:$(word 1,$(E2E)); \
+	rm -rf $$d; mkdir -p $$d/data $$d/groups $$d/shots; \
+	echo '{"writableGroups": true, "users": {"admin": {"password": "adminpw", "permissions": "admin"}}}' > $$d/data/config.json; \
+	TWOGETHER_RING_TIMEOUT_SECS=8 $(BIN) -insecure -http $${url#http://} -static web -data $$d/data -groups $$d/groups -turn "" > $$d/server.log 2>&1 & \
+	server=$$!; trap 'kill $$server 2>/dev/null' EXIT; sleep 1; \
+	kill -0 $$server 2>/dev/null || { echo "$*: the server didn't start"; cat $$d/server.log; exit 1; }; \
+	BASE_URL=$$url DATA_DIR=$$d/data SCREENSHOTS=$$d/shots timeout 420 node tests/$(word 2,$(E2E)) > $$d/log 2>&1; result=$$?; \
+	grep -E '^FAIL|passed' $$d/log | sed 's/^/$*: /'; \
+	[ $$result = 0 ] || echo "$*: failed, see $$d/log"; exit $$result
+
+# ---------------------------------------------------------------- builds
+
+PI := aarch64-unknown-linux-gnu
+
+.PHONY: pi
+pi: export CARGO_TARGET_DIR = $(CURDIR)/target/pi
+pi: export CARGO_BUILD_BUILD_DIR = $(CURDIR)/target/pi/build
+pi: export CC_aarch64_unknown_linux_gnu = $(CURDIR)/deploy/zcc-pi
+pi: export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER = $(CURDIR)/deploy/zcc-pi
+pi: ## Build the server for a Raspberry Pi (needs zig and `rustup target add aarch64-unknown-linux-gnu`).
+	$(CARGO) build --release --locked --target $(PI)
+	@sha256sum target/pi/$(PI)/release/twogether
+
+.PHONY: android-test
+android-test: ## Run the Android app's unit tests.
+	cd android && ./gradlew testDebugUnitTest
+
+.PHONY: bundle
+bundle: ## Build the Android bundle for Google Play (needs the upload key, see android/README.md).
+	cd android && ./gradlew bundlePlay
+	@ls -l android/app/build/outputs/bundle/play/app-play.aab
 
 # ---------------------------------------------------------------- coverage
 

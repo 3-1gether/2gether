@@ -375,7 +375,7 @@ pub(super) async fn set_password(
                 e => fail(internal(e)),
             })?;
         let mut st = lock();
-        // Only the sessions that were valid: not those a change elsewhere (galenectl, the file) ended.
+        // Only the sessions that were valid: not those a change elsewhere (in the group's file) ended.
         let new = fingerprint(&pw);
         for s in st
             .sessions
