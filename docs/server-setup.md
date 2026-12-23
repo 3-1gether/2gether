@@ -41,8 +41,13 @@ This guide sets one up.
 ## Docker Compose
 
 The easiest way, on a Linux machine with Docker. [Caddy](https://caddyserver.com/) in front gets
-and renews the HTTPS certificate. The image `ghcr.io/3-1gether/2gether` is built for amd64 and
-arm64 (Raspberry Pi with a 64-bit system).
+and renews the HTTPS certificate. The server's image, `ghcr.io/3-1gether/2gether`, isn't published
+yet: build it first (on a Raspberry Pi, with a 64-bit system; it takes a while there), and write
+`image: twogether` in `docker-compose.yml`, which you download below:
+
+```sh
+docker build -t twogether https://github.com/3-1gether/2gether.git
+```
 
 ```sh
 mkdir 2gether && cd 2gether
@@ -66,9 +71,6 @@ docker compose logs twogether | grep administrator    # the first administrator'
 The containers use the host's network (`network_mode: host`): calls need UDP ports that Docker's
 port mapping can't announce to phones. Use a Linux machine: this setup isn't made for Docker
 Desktop on macOS or Windows, which runs containers in a virtual machine.
-
-To build the image yourself instead: `docker build -t twogether https://github.com/3-1gether/2gether.git`,
-and `image: twogether` in `docker-compose.yml`.
 
 ## Without Docker (Linux, Raspberry Pi)
 

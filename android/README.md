@@ -86,7 +86,7 @@ which put incoming calls over the lock screen.
 
 ## Google Play
 
-The app is published on Google Play only, which also updates it. The build holds no server
+The app is to be published on Google Play only, which also updates it. The build holds no server
 address and no Firebase settings, so one app serves every server. Raise `versionCode` and
 `versionName` in `app/build.gradle.kts` for every release.
 

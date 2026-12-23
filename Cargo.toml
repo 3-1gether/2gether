@@ -4,6 +4,7 @@ name = "twogether"
 # The Android app's versionName (a test compares them); the back office shows it.
 version = "1.9.10"
 edition = "2024"
+license = "MIT"
 
 [dependencies]
 axum = { version = "0.8", features = ["ws"] }

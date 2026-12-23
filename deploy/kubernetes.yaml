@@ -44,6 +44,7 @@ spec:
       initContainers:
         # data/config.json from the ConfigMap, once: the server may change its other files.
         - name: config
+          # Not published yet: build it (docs/server-setup.md, Docker Compose) and push it to your own registry.
           image: ghcr.io/3-1gether/2gether:latest
           command: ["sh", "-c", "test -e /var/lib/twogether/data/config.json || cp /config/config.json /var/lib/twogether/data/"]
           volumeMounts:

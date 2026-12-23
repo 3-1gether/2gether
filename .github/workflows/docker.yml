@@ -1,10 +1,9 @@
 # The server's Docker image, ghcr.io/3-1gether/2gether, for amd64 and arm64 (Raspberry Pi), each
 # built on its own kind of runner, then joined under one tag: latest from main, x.y.z from vx.y.z.
+# By hand only, for now: Actions → Docker image → Run workflow. To publish with each push to main and
+# each version, add `push: {branches: [main], tags: ['v*']}` below, and correct docs/server-setup.md.
 name: Docker image
 on:
-  push:
-    branches: [main]
-    tags: ['v*']
   workflow_dispatch:
 
 permissions:

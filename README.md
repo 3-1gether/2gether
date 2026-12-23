@@ -16,6 +16,10 @@ WHIP (OBS) and recording, which 2gether doesn't use. For those, run
 
 **What changed in each version:** [CHANGELOG.md](CHANGELOG.md)
 
+**Website:** [3-1gether.github.io/2gether](https://3-1gether.github.io/2gether/), with the
+[privacy policy](https://3-1gether.github.io/2gether/privacy.html). Questions and problems:
+[Issues](https://github.com/3-1gether/2gether/issues).
+
 ## Run
 
 ```sh
@@ -55,7 +59,7 @@ server needs its own push credentials, set up once:
      `{"fcm": "fcm-service-account.json"}`.
 - **iOS** (Apple Push Notifications): see [ios/README.md](ios/README.md), Server.
 
-The server re-reads these files when they change; no restart needed. The Android app comes from
+The server re-reads these files when they change; no restart needed. The Android app will come from
 Google Play; its source is in [android/](android/README.md).
 
 ## What a call costs the server
@@ -95,5 +99,10 @@ crates.io as `galene` and its parts; Galène's ported tests live and run there, 
 | `android/` | The Android app (a WebView shell with call support) |
 | `ios/` | The iOS app, the same for iPhone (WKWebView, CallKit); source only, see `ios/README.md` |
 | `deploy/` | Files for running a server: Docker Compose, Caddy, Kubernetes, systemd; and the Raspberry Pi build's linker |
-| `docs/` | Setting up a server, the calls' API, performance |
+| `docs/` | Setting up a server, the calls' API, performance; and the website, which GitHub Pages serves from here (German and Persian made by `tools/translate.py`) |
 | `tests/` | Browser end-to-end tests (headless Chromium over CDP) |
+
+## License
+
+MIT: [LICENSE](LICENSE). Parts by others in the web pages (Galène's client library, the Lucide icons) keep
+their own notices, in [web/THIRD-PARTY.md](web/THIRD-PARTY.md).
