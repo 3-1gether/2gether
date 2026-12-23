@@ -196,15 +196,42 @@ function duration(seconds) {
     return digits((h ? h + ':' : '') + mm + ':' + String(s).padStart(2, '0'));
 }
 
-function when(iso) {
-    let d = new Date(iso), now = new Date();
-    if(d.toDateString() === now.toDateString())
-        return d.toLocaleTimeString(LOCALE, {hour: '2-digit', minute: '2-digit'});
-    let yesterday = new Date(now - 86400000);
-    if(d.toDateString() === yesterday.toDateString())
+const DAY_MS = 86400000;
+const clock = (d, timeZone) => d.toLocaleTimeString(LOCALE, {hour: '2-digit', minute: '2-digit', timeZone});
+const isToday = d => d.toDateString() === new Date().toDateString();
+const isYesterday = d => d.toDateString() === new Date(Date.now() - DAY_MS).toDateString();
+
+/** A day as a heading: "Today", "Yesterday", "Monday, 21 December". */
+function dayText(d) {
+    if(isToday(d))
+        return t('Today');
+    if(isYesterday(d))
         return t('Yesterday');
-    return d.toLocaleDateString(LOCALE, {day: 'numeric', month: 'short'});
+    return d.toLocaleDateString(LOCALE, {weekday: 'long', day: 'numeric', month: 'long',
+                                         year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric'});
 }
+
+/** "02:30 there": the time where someone is, if their clock differs from ours; '' otherwise. */
+function timeThere(timeZone) {
+    let now = new Date();
+    try {
+        if(!timeZone || now.toLocaleString('en', {timeZone}) === now.toLocaleString('en'))
+            return '';
+        return t('{time} there', {time: clock(now, timeZone)});
+    } catch(e) { // a zone this browser doesn't know
+        return '';
+    }
+}
+
+function thereLabel(timeZone) {
+    let e = el('span', 'there', timeThere(timeZone));
+    e.dataset.zone = timeZone || '';
+    return e;
+}
+setInterval(() => {
+    for(let e of document.querySelectorAll('.there'))
+        e.textContent = timeThere(e.dataset.zone);
+}, 10000);
 
 /** The Android or iOS app's bridge (window.TwogetherNative), when running in one. */
 function native(fn, ...args) {
@@ -883,6 +910,8 @@ function openEvents() {
             applySettings(r.settings);
             setServerName(r.server);
         }, () => {});
+        // For our contacts: the time where we are. Each time we connect, as phones travel.
+        api('PUT', 'timezone', {timezone: Intl.DateTimeFormat().resolvedOptions().timeZone}).catch(() => {});
     };
     ws.onmessage = e => {
         try {
@@ -1040,16 +1069,23 @@ function renderContacts() {
             li.dataset.username = c.username;
             let b = el('button');
             b.type = 'button';
-            let hint = el('span', 'big-hint');
+            let hint = el('span', 'big-hint'), missed = missedText(c.username), there = thereLabel(c.timezone);
             if(joined(c)) {
-                b.setAttribute('aria-label', t(voiceTaps ? 'Voice call {name}' : 'Video call {name}', {name: label}));
+                b.setAttribute('aria-label', [t(voiceTaps ? 'Voice call {name}' : 'Video call {name}', {name: label}), missed, there.textContent]
+                    .filter(Boolean).join(', '));
                 hint.append(icon(voiceTaps ? 'phone' : 'video'), el('span', '', t(voiceTaps ? 'Voice call' : 'Video call')));
                 b.onclick = () => startCall(c.username, !voiceTaps, c);
             } else {
                 b.disabled = true;
                 hint.append(el('span', '', presenceText(c)));
             }
-            b.append(avatar(label, c.username, c.avatar, c.online), el('span', 'big-name', label), hint);
+            b.append(avatar(label, c.username, c.avatar, c.online), el('span', 'big-name', label));
+            if(missed) {
+                let m = el('span', 'big-missed');
+                m.append(icon('arrow-in'), el('span', '', missed));
+                b.append(m);
+            }
+            b.append(there, hint);
             li.append(b);
             ul.append(li);
             continue;
@@ -1059,7 +1095,7 @@ function renderContacts() {
         let main = el('span', 'row-main');
         let sub = el('span', 'row-sub' + (c.online ? ' online' : ''));
         sub.append(el('span', '', presenceText(c)));
-        main.append(rowTitle(c.name, c.username), sub);
+        main.append(rowTitle(c.name, c.username), sub, thereLabel(c.timezone));
         // The person: their card, to call or remove them.
         let open = el('button', 'row-open');
         open.type = 'button';
@@ -1136,13 +1172,22 @@ function presenceText(c) {
         return t('No account yet');
     if(!c.seen)
         return t('Never seen');
-    let d = new Date(c.seen), now = new Date();
-    let time = d.toLocaleTimeString(LOCALE, {hour: '2-digit', minute: '2-digit'});
-    if(d.toDateString() === now.toDateString())
+    let d = new Date(c.seen), time = clock(d);
+    if(isToday(d))
         return t('Seen {time}', {time});
-    if(d.toDateString() === new Date(now - 86400000).toDateString())
+    if(isYesterday(d))
         return t('Seen yesterday {time}', {time});
     return t('Seen {date}', {date: d.toLocaleDateString(LOCALE, {day: 'numeric', month: 'short'})});
+}
+
+/** Simple mode has no Recent: "Called you at 14:20" on the photo, if their last call is one we
+ *  missed, until the next call between us, or for less than a week. */
+function missedText(username) {
+    let h = historyEntries.find(h => h.peer === username), d = h && new Date(h.started);
+    if(!h || !isMissed(h) || Date.now() - d > 6 * DAY_MS)
+        return '';
+    return isToday(d) ? t('Called you at {time}', {time: clock(d)}) : isYesterday(d) ? t('Called you yesterday') :
+        t('Called you on {day}', {day: d.toLocaleDateString(LOCALE, {weekday: 'long'})});
 }
 
 /** Adds a contact by exact username; rejects with the API's error (404: no such user). */
@@ -1257,6 +1302,7 @@ function fillContact(username) {
     $('contact-username').hidden = !c.name;
     $('contact-presence').textContent = presenceText(c);
     $('contact-presence').classList.toggle('online', !!c.online);
+    $('contact-there').replaceChildren(thereLabel(c.timezone));
     $('contact-voice').hidden = $('contact-video').hidden = !joined(c);
     $('contact-voice').onclick = () => {
         card.close();
@@ -1337,21 +1383,72 @@ function describe(h) {
     }
 }
 
-function renderHistory() {
-    let ul = $('history');
-    ul.textContent = '';
+/** Recent's rows: calls with one person after another, on one day, one way, and all missed or
+ *  none, share a row. Not group calls: each names who was in it. */
+function historyRows() {
+    let rows = [];
     for(let h of historyEntries) {
+        let last = rows.at(-1)?.at(-1);
+        if(last && last.peer === h.peer && last.direction === h.direction && isMissed(last) === isMissed(h) &&
+           !last.with?.length && !h.with?.length && new Date(last.started).toDateString() === new Date(h.started).toDateString())
+            rows.at(-1).push(h);
+        else
+            rows.push([h]);
+    }
+    return rows;
+}
+
+/** The rows opened to show each of their calls, by their oldest call. */
+const openedRows = new Set();
+
+function renderHistory() {
+    let ul = $('history'), day = '';
+    ul.textContent = '';
+    for(let calls of historyRows()) {
+        let h = calls[0], started = new Date(h.started);
+        if(day !== started.toDateString()) {
+            day = started.toDateString();
+            let heading = el('li', 'day');
+            heading.append(el('h2', '', dayText(started)));
+            ul.append(heading);
+        }
         let li = el('li', 'row' + (isMissed(h) ? ' missed' : ''));
         li.dataset.id = h.id;
-        let main = el('div', 'row-main');
-        let sub = el('span', 'row-sub');
-        sub.append(icon(h.direction === 'in' ? 'arrow-in' : 'arrow-out'),
-                   el('span', 'status', `${describe(h)} · ${when(h.started)}`));
+        li.dataset.username = h.peer;
+        let line = h => {
+            let sub = el('span', 'row-sub');
+            sub.append(icon(h.direction === 'in' ? 'arrow-in' : 'arrow-out'), el('span', 'status', describe(h)));
+            return sub;
+        };
         let label = shown(h.name, h.peer);
         let title = rowTitle(h.name, h.peer);
         if(h.with && h.with.length)
             title.append(el('span', 'row-username', '+ ' + h.with.map(w => shown(w.name, w.username)).join(', ')));
-        main.append(title, sub);
+        let main = el(calls.length > 1 ? 'button' : 'div', 'row-main'), top = el('span', 'row-top');
+        top.append(title, el('span', 'row-when', clock(started)));
+        main.append(top, line(h));
+        if(calls.length > 1) {
+            // "Alice (3)": a tap shows each of them.
+            let key = calls.at(-1).id, more = el('span', 'row-more');
+            title.firstChild.after(el('span', 'row-count', `(${digits(calls.length)})`));
+            for(let x of calls.slice(1)) {
+                let one = line(x);
+                one.append(el('span', 'row-when', clock(new Date(x.started))));
+                more.append(one);
+            }
+            let open = on => {
+                more.hidden = !on;
+                main.setAttribute('aria-expanded', on);
+            };
+            open(openedRows.has(key));
+            main.type = 'button';
+            main.onclick = () => {
+                if(!openedRows.delete(key))
+                    openedRows.add(key);
+                open(openedRows.has(key));
+            };
+            main.append(more);
+        }
         let back = iconButton(h.video ? 'video' : 'phone',
                               t(h.video ? 'Call {name} back (video)' : 'Call {name} back (voice)', {name: label}),
                               () => startCall(h.peer, h.video, h));
@@ -1844,6 +1941,7 @@ function updateControls() {
     $('mute').setAttribute('aria-pressed', muted);
     $('mute').setAttribute('aria-label', t(muted ? 'Unmute microphone' : 'Mute microphone'));
     setIcon($('mute').querySelector('svg'), muted ? 'mic-off' : 'mic');
+    $('mute-word').textContent = t(muted ? 'Unmute' : 'Mute');
     // A voice call has no camera yet: the button turns it on (addCamera).
     let cameraOff = !video || !video.enabled;
     $('flip').hidden = !video || cameraOff;
@@ -1925,6 +2023,20 @@ async function getMedia(c) {
 }
 
 /** Calls a username; `who` has their name and picture, if known. */
+/** The call opens as a circle around the photo that was tapped, which flies to its place in it. */
+function growFrom(username) {
+    let from = [...document.querySelectorAll(`#home [data-username="${CSS.escape(username)}"] .avatar`)]
+        .map(a => a.getBoundingClientRect()).find(r => r.width && r.bottom > 0 && r.top < innerHeight);
+    let photo = $('call-avatar'), to = photo.getBoundingClientRect();
+    if(!from || !to.width || matchMedia('(prefers-reduced-motion: reduce)').matches)
+        return;
+    let x = from.left + from.width / 2, y = from.top + from.height / 2;
+    let timing = {duration: 420, easing: 'cubic-bezier(.3, .9, .4, 1)'};
+    photo.animate({translate: [`${x - to.left - to.width / 2}px ${y - to.top - to.height / 2}px`, '0px 0px'],
+                   scale: [from.width / to.width, 1]}, timing);
+    $('call').animate({clipPath: [from.width / 2, Math.hypot(innerWidth, innerHeight)].map(r => `circle(${r}px at ${x}px ${y}px)`)}, timing);
+}
+
 async function startCall(peer, video, who = {}) {
     if(current)
         return;
@@ -1932,6 +2044,7 @@ async function startCall(peer, video, who = {}) {
     let c = {peer, name: who.name, avatar: who.avatar, video, dir: 'out', state: 'ringing', sendVideo: video};
     current = c;
     showCall();
+    growFrom(peer);
     try {
         if(!await getMedia(c))
             return;
@@ -2154,6 +2267,8 @@ function gotRemote(s) {
         watchStatus(c);
         stopTone();
         startTimer();
+        if(c.dir === 'out')
+            navigator.vibrate?.(80); // they answered: felt with the phone at the ear
         $('hangup').setAttribute('aria-label', t('End call'));
     }
     if(s.label === 'screenshare')
@@ -2214,7 +2329,7 @@ function renderStage() {
             let pic = el('span', 'avatar tile-avatar');
             pic.setAttribute('aria-hidden', 'true');
             tile.append(video, pic, el('span', 'tile-name'));
-            draggable(tile, () => tile.classList.contains('float')); // a screen's tile draws instead: drawOn
+            draggable(tile, () => tile.classList.contains('float'), () => nextFloatSize(tile)); // a screen's tile draws instead: drawOn
             grid.append(tile);
         }
         let label = shown(m.name, m.username), pic = tile.querySelector('.tile-avatar');
@@ -2578,8 +2693,8 @@ function draggable(v, can, tap, twin) {
 // each change with a wobble that shows where it went.
 let selfTimer = null;
 function wobble(e, name) {
-    // The icon grows out of its corner. Not the video: its mirror flip turns about the same origin.
-    if(e.id === 'self-icon') {
+    // It grows out of its corner. Not the self view: its mirror flip turns about the same origin.
+    if(e.id === 'self-icon' || e.classList.contains('float')) {
         let c = e.dataset.corner || (document.dir === 'rtl' ? 'tl' : 'tr');
         e.style.transformOrigin = (c[0] === 'b' ? 'bottom ' : 'top ') + (c[1] === 'l' ? 'left' : 'right');
     }
@@ -2604,6 +2719,12 @@ function nextSelfSize() {
     }
     call.dataset.self = now === 'small' ? 'big' : 'small';
     wobble(v, now === 'icon' ? 'pop-in' : 'wobble');
+}
+/** The same for the other's camera over their shared screen; its tile has the picture in it. */
+function nextFloatSize(tile) {
+    let call = $('call'), now = call.dataset.float || 'small';
+    call.dataset.float = {small: 'big', big: 'icon', icon: 'small'}[now];
+    wobble(tile, 'wobble');
 }
 const notPreview = () => !$('call').classList.contains('preview');
 draggable($('local-video'), notPreview, nextSelfSize, $('self-icon'));

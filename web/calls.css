@@ -67,6 +67,10 @@ a.settings-row { text-decoration: none; }
   width: 100%; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 18px 8px 14px;
   border: 1px solid var(--border); border-radius: 22px; background: var(--surface); color: var(--text); cursor: pointer;
 }
+.big-contact { display: flex; } /* as tall as the one beside it */
+.big-contact .there { font-size: 15px; }
+.big-missed { color: var(--danger-text); font-weight: 600; font-size: 15px; }
+.big-missed svg { display: inline; width: 18px; height: 18px; vertical-align: -4px; margin-inline-end: 4px; }
 .big-contact button:active { background: var(--surface-2); }
 .big-contact .avatar { width: min(34vw, 150px); height: min(34vw, 150px); font-size: 56px; }
 .big-contact .dot { width: 26px; height: 26px; border-width: 3px; inset-inline-end: 4px; bottom: 4px; }
@@ -114,6 +118,19 @@ label.settings-row, .settings-row label { cursor: pointer; color: var(--text); f
 .row-sub svg { width: 14px; height: 14px; }
 .row-sub.online { color: var(--ok); }
 .row.missed .row-title, .row.missed .row-sub { color: var(--danger-text); }
+/* What time it is where they are, if that isn't the time here. */
+.there { color: var(--muted); font-size: 13px; }
+.there:empty { display: none; }
+/* Recent: a heading a day; the time beside the name, so that a long line can't push it out. */
+.day h2 { margin: 0; padding: 18px 16px 6px; color: var(--muted); font-size: 13px; font-weight: 600; }
+.day + .row { border-top: 0; }
+.row-top { display: flex; align-items: baseline; gap: 8px; }
+.row-top .row-title { flex: 1; min-width: 0; }
+.row-when { flex: none; color: var(--muted); font-size: 13px; }
+.row-count { unicode-bidi: isolate; margin-inline-start: 6px; }
+.row-more { display: flex; flex-direction: column; gap: 2px; }
+.row-more .row-when { margin-inline-start: auto; }
+button.row-main { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
 /* No account yet: grey, nothing to call */
 .not-joined .avatar { filter: grayscale(1); opacity: .5; }
 .not-joined .row-title, .not-joined .big-name { color: var(--muted); }
@@ -182,23 +199,30 @@ label.settings-row, .settings-row label { cursor: pointer; color: var(--text); f
 #local-video, .tile.float {
   position: absolute; z-index: 2;
   top: calc(env(safe-area-inset-top) + 68px); inset-inline-end: 16px; /* top right (under the top buttons), top left in Persian */
-  width: min(28vw, 150px); aspect-ratio: 3 / 4; object-fit: cover;
+  width: var(--small-w); aspect-ratio: 3 / 4; object-fit: cover;
   border-radius: 14px; background: #111; box-shadow: 0 10px 30px -8px rgb(0 0 0 / .7);
 }
 #local-video.mirror { transform: scaleX(-1); }
 #local-video, .tile.float { touch-action: none; cursor: grab; transition: translate .2s ease-out, top var(--spring), bottom var(--spring); }
 /* Tapping the self view makes it big, then a circle with your picture, then small again. */
-#call { --self-w: min(28vw, 150px); }
-#call[data-self="big"] { --self-w: min(50vw, 270px); }
+#call { --small-w: min(28vw, 150px); --big-w: min(50vw, 270px, 50vh); --self-w: var(--small-w); }
+#call[data-self="big"] { --self-w: var(--big-w); }
 #call[data-self="icon"] { --self-w: 56px; }
 #call { --spring: .45s cubic-bezier(.34, 1.56, .64, 1); }
 #local-video { width: var(--self-w); transition: translate .2s ease-out, top var(--spring), bottom var(--spring), width var(--spring); }
 #local-video.to-icon { width: 56px; border-radius: 50%; opacity: .5; transition: width .22s ease-in, border-radius .22s, opacity .22s; }
+/* The other's camera over their shared screen, the same: its tile shrinks around the picture. */
+.tile.float { transition: translate .2s ease-out, top var(--spring), bottom var(--spring), width var(--spring), aspect-ratio .3s, border-radius .3s; }
+.tile.float video { transition: opacity .25s; }
+#call[data-float="big"] .tile.float { width: var(--big-w); }
+#call[data-float="icon"] .tile.float { width: 56px; aspect-ratio: 1; border-radius: 50%; }
+#call[data-float="icon"] .tile.float video { opacity: 0; }
+#call[data-float="icon"] .tile.float .tile-avatar { display: grid; width: 100%; height: 100%; font-size: 22px; box-shadow: none; }
 .wobble { animation: wobble .6s ease-out; }
 .pop-in { animation: pop-in .6s ease-out; }
 @keyframes wobble { 30% { scale: 1.08 .93; } 55% { scale: .96 1.04; } 75% { scale: 1.02 .99; } }
 @keyframes pop-in { 0% { scale: .4; } 45% { scale: 1.15 .9; } 65% { scale: .94 1.06; } 82% { scale: 1.03 .98; } 100% { scale: 1; } }
-@media (prefers-reduced-motion: reduce) { #local-video, #local-video.to-icon { transition: none; } .wobble, .pop-in { animation: none; } }
+@media (prefers-reduced-motion: reduce) { #local-video, #local-video.to-icon, .tile.float, .tile.float video { transition: none; } .wobble, .pop-in { animation: none; } }
 #self-icon { position: absolute; z-index: 2; top: calc(env(safe-area-inset-top) + 68px); inset-inline-end: 16px;
   width: 56px; height: 56px; font-size: 22px; box-shadow: 0 10px 30px -8px rgb(0 0 0 / .7);
   touch-action: none; cursor: grab; transition: translate .2s ease-out, top var(--spring), bottom var(--spring); }
@@ -260,10 +284,10 @@ label.settings-row, .settings-row label { cursor: pointer; color: var(--text); f
    other with the self view's wobble (calls.js). The buttons move, not the bar: a bar that
    overshoots would show the end of its shade. */
 :is(.call-controls, .call-top) .round { transition: background .15s, translate var(--spring); } /* not scale: a transition hides the wobble's */
-.call-controls .round { --step: 0s; transition-delay: 0s, var(--step); animation-delay: var(--step); }
-.call-controls .round:nth-child(2) { --step: .04s; }
-.call-controls .round:nth-child(3) { --step: .08s; }
-.call-controls .round:nth-child(n+4) { --step: .12s; }
+.call-controls .round { transition-delay: 0s, var(--step, 0s); animation-delay: var(--step, 0s); }
+.control:nth-child(2) { --step: .04s; }
+.control:nth-child(3) { --step: .08s; }
+.control:nth-child(4) { --step: .12s; }
 .call:is(.remote-video, .group).bare :is(.call-controls, .call-top) .round { scale: .7; transition: background .15s, translate .25s ease-in, scale .25s ease-in; }
 .call:is(.remote-video, .group).bare .call-controls .round { translate: 0 56px; }
 .call:is(.remote-video, .group).bare .call-top .round { translate: 0 -48px; }
@@ -288,11 +312,14 @@ label.settings-row, .settings-row label { cursor: pointer; color: var(--text); f
 .call-controls {
   position: absolute; z-index: 3; left: 0; right: 0; bottom: 0;
   display: flex; justify-content: center; gap: clamp(12px, 5vw, 24px);
-  padding: 32px 16px calc(env(safe-area-inset-bottom) + 32px);
+  padding: 32px 16px calc(env(safe-area-inset-bottom) + 14px);
   background: linear-gradient(transparent, rgb(0 0 0 / .6));
 }
 /* Five buttons fit a narrow phone: they shrink rather than overflow. */
-.call-controls .round { flex: 0 1 62px; width: auto; height: auto; aspect-ratio: 1; min-width: 44px; }
+/* Each button with its word under it. */
+.control { flex: 0 1 62px; min-width: 44px; display: flex; flex-direction: column; align-items: center; gap: 6px; color: #fff; font-size: 13px; line-height: 18px; white-space: nowrap; text-shadow: 0 1px 3px rgb(0 0 0 / .7); }
+.control:has(> [hidden]) { display: none; }
+.control .round { width: 100%; height: auto; aspect-ratio: 1; }
 
 /* After hanging up: one tap calls again. Over the add button, for a few seconds. */
 .again {
@@ -311,7 +338,9 @@ label.settings-row, .settings-row label { cursor: pointer; color: var(--text); f
   max-width: calc(100% - 32px); padding: 10px 16px; border-radius: var(--radius-sm);
   background: var(--surface-3); color: var(--text); box-shadow: var(--shadow); font-size: 14px;
 }
-.call:not([hidden]) ~ .toast { bottom: calc(env(safe-area-inset-bottom) + 130px); }
+.call:not([hidden]) ~ .toast { bottom: calc(env(safe-area-inset-bottom) + 136px); }
+/* Not over the buttons that answer a call. */
+.incoming:not([hidden]) ~ .toast { bottom: auto; top: calc(env(safe-area-inset-top) + 16px); }
 
 /* Right to left (Persian): arrows point the other way; typed text (usernames, passwords)
    keeps its own direction. */

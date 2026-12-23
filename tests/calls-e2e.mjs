@@ -453,8 +453,10 @@ try {
   await step('video call: rings, is accepted, media flows both ways (phone layout)', async () => {
     await alice.phone();
     await bob.phone();
+    for (const t of [alice, bob]) await t.ev(`window.buzzes = []; navigator.vibrate = (ms) => { if (ms) buzzes.push(ms); return true; }; true`);
     await alice.ev(`${contactButton(BOB, 'call-video')}.click(); true`, true);
     await alice.waitFor(visible('#call') + ` && ${text('#call-status')} === 'Ringing…'`, 'alice ringing');
+    if (await alice.ev(`buzzes.length`)) throw new Error('a buzz before anyone answered');
     await alice.waitFor(`audioCtx && audioCtx.state === 'running'`, 'ringback tone playing');
     if (!await alice.ev(`document.getElementById('call').classList.contains('preview')`)) throw new Error('no self preview while ringing');
     await bob.waitFor(ringingFrom(ALICE) + ` && ${text('#incoming-kind')} === 'Incoming video call'`, 'bob rings');
@@ -468,6 +470,9 @@ try {
     await bob.click('#accept-video');
     await alice.waitFor(inCall, 'alice in call');
     await bob.waitFor(inCall, 'bob in call');
+    // Who called feels that they answered; who answered knows.
+    const buzz = [await alice.ev(`buzzes.join()`), await bob.ev(`buzzes.join()`)];
+    if (buzz[0] !== '80' || buzz[1] !== '') throw new Error(`buzzes: ${JSON.stringify(buzz)}`);
     if (!(await bob.ev(`bridgeCalls.map((c) => c[0])`)).includes('stopRinging')) throw new Error("the app's ringing wasn't stopped");
     // Answered here: a Ring louder that comes late doesn't ring (the server tells this phone nothing more).
     if (!(await bob.ev(`bridgeCalls.map((c) => c.join(':'))`)).includes(`incomingOver:${videoCallId}`)) throw new Error('the app was not told the call was answered');
@@ -590,8 +595,12 @@ try {
   });
 
   await step('in-call controls: mute, camera off, switch camera', async () => {
+    // A word under each button, whole and on the screen; none where the button is hidden.
+    const words = `[...document.querySelectorAll('.call-controls .control')].filter((c) => c.offsetWidth).map((c) => { const w = c.lastElementChild, r = w.getBoundingClientRect(), b = c.firstElementChild.getBoundingClientRect();
+      return w.scrollWidth <= Math.ceil(r.width) && r.top >= b.bottom && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth ? w.textContent : 'cut: ' + w.textContent; }).join()`;
+    await alice.waitFor(`${words} === 'Mute,Camera,Flip,End'`, 'words under the buttons');
     await alice.click('#mute');
-    await alice.waitFor(`document.getElementById('mute').getAttribute('aria-pressed') === 'true' && !localStream.getAudioTracks()[0].enabled`, 'muted');
+    await alice.waitFor(`document.getElementById('mute').getAttribute('aria-pressed') === 'true' && !localStream.getAudioTracks()[0].enabled && ${words} === 'Unmute,Camera,Flip,End'`, 'muted');
     await alice.click('#mute');
     await alice.click('#camera');
     await alice.waitFor(`document.getElementById('camera').getAttribute('aria-pressed') === 'true' && !localStream.getVideoTracks()[0].enabled && !${visible('#local-video')}`, 'camera off');
@@ -624,7 +633,7 @@ try {
     await mediaFlows(bob, ['video']);
   });
 
-  await step("a shared screen in a video call: big, the sharer's camera small instead of the self view", async () => {
+  await step("a shared screen in a video call: big, the sharer's camera small instead of the self view, in three sizes", async () => {
     const call = (cls) => `document.getElementById('call').classList.contains('${cls}')`;
     const mouse = (type, [x, y]) => bob.page.call('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 });
     // Alice shares her screen: on bob's phone it takes the stage, her camera small where his self view was.
@@ -645,6 +654,23 @@ try {
     for (const p of [[200, 400], [80, 560], [60, 600]]) await mouse('mouseMoved', p);
     await mouse('mouseReleased', [60, 600]);
     await bob.waitFor(floating('bl'), 'her camera in the bottom left corner');
+    // A tap on it, as on the self view: big, then just her picture, then small again, in its corner.
+    const tapFloat = async () => {
+      const p = await bob.ev(`(() => { const r = document.querySelector('#grid .tile.float').getBoundingClientRect(); return [r.left + r.width / 2, r.top + r.height / 2]; })()`);
+      await mouse('mousePressed', p);
+      await mouse('mouseReleased', p);
+    };
+    const floatIs = (size, test) => `(() => { const f = document.querySelector('#grid .tile.float'), r = f.getBoundingClientRect(), a = f.querySelector('.tile-avatar').getBoundingClientRect();
+      return document.getElementById('call').dataset.float === '${size}' && f.getAnimations({ subtree: true }).length === 0 && Math.abs(r.left - 16) < 1 && !${call('bare')} && ${test}; })()`;
+    const floatW = await bob.ev(`document.querySelector('#grid .tile.float').getBoundingClientRect().width`);
+    await tapFloat();
+    await bob.waitFor(floatIs('big', `r.width > ${floatW} * 1.5 && a.width === 0`), 'her camera big');
+    await bob.shot('screen-share-camera-big');
+    await tapFloat();
+    await bob.waitFor(floatIs('icon', `Math.abs(r.width - 56) < 1 && Math.abs(r.height - 56) < 1 && Math.abs(a.width - 56) < 1 && getComputedStyle(f.querySelector('video')).opacity === '0'`), 'just her picture');
+    await bob.shot('screen-share-camera-icon');
+    await tapFloat();
+    await bob.waitFor(floatIs('small', `Math.abs(r.width - ${floatW}) < 1 && a.width === 0`), 'her camera small again');
     await alice.ev(`stopScreenShare(); clearInterval(fakeScreen); true`);
     await bob.waitFor(`!${call('has-screen')} && !${call('group')} && ${call('remote-video')} && ${visible('#local-video')}`, 'her camera full screen again, the self view back');
   });
@@ -729,8 +755,25 @@ try {
   });
 
   await step('decline', async () => {
-    await alice.ev(`${contactButton(BOB, 'call-voice')}.click(); true`, true);
+    // The photo she taps grows into the call: from its place in the list, in a circle that opens. Held halfway to see it.
+    const grown = await alice.ev(`(() => { const row = ${contactRow(BOB)}.querySelector('.avatar').getBoundingClientRect();
+      ${contactButton(BOB, 'call-voice')}.click();
+      const run = (e) => e.getAnimations().find((a) => a.effect.getKeyframes().some((k) => k.clipPath || k.translate));
+      const photo = document.getElementById('call-avatar'), both = [run(document.getElementById('call')), run(photo)];
+      if (both.some((a) => !a)) return 'not running';
+      for (const a of both) { a.pause(); a.currentTime = 0; }
+      const at = photo.getBoundingClientRect(), off = Math.max(Math.abs(at.left - row.left), Math.abs(at.top - row.top), Math.abs(at.width - row.width));
+      for (const a of both) a.currentTime = 90;
+      window.growing = both;
+      return off < 1 ? 'from her row' : 'off by ' + off; })()`, true);
+    if (grown !== 'from her row') throw new Error(`the growing photo: ${grown}`);
+    await alice.shot('call-grows');
+    await alice.ev(`for (const a of growing) a.play(); true`);
+    await alice.waitFor(`growing.every((a) => a.playState === 'finished')`, 'grown');
     await bob.waitFor(ringingFrom(ALICE) + ` && ${text('#incoming-kind')} === 'Incoming voice call' && !${visible('#accept-video')}`, 'bob rings (voice: no video button)');
+    // A message from before (a call that just ended) doesn't cover the buttons or their words.
+    if (!(await bob.ev(`(() => { toast('Call ended'); const a = document.getElementById('toast').getBoundingClientRect(), b = document.querySelector('.ring-actions').getBoundingClientRect(); return a.height > 0 && a.bottom < b.top; })()`))) throw new Error('a message covers the answer buttons');
+    await bob.shot('incoming-with-message');
     await bob.click('#decline');
     await bob.waitFor(idle, 'bob idle');
     await alice.waitFor(idle + ` && ${toast('declined')}`, 'alice told');
@@ -788,9 +831,8 @@ try {
     await bob.click('#accept-video');
     await alice.waitFor(`${inCall} && ${inMenu('#add-person')}`, 'alice in the call, can add someone');
     // The ⋮ button at the top, as in WhatsApp; the self view below it.
-    const place = await alice.ev(`(() => { const a = document.getElementById('call-menu-button').getBoundingClientRect(), v = document.getElementById('local-video').getBoundingClientRect();
-      return { top: a.bottom < 120, clear: a.bottom <= v.top || a.right <= v.left }; })()`);
-    if (!place.top || !place.clear) throw new Error(`menu button: ${JSON.stringify(place)}`);
+    await alice.waitFor(`(() => { const a = document.getElementById('call-menu-button').getBoundingClientRect(), v = document.getElementById('local-video').getBoundingClientRect();
+      return a.bottom < 120 && (a.bottom <= v.top || a.right <= v.left); })()`, 'the menu button at the top, clear of the self view once it has slid to its corner', 3000);
     groupCallId = await alice.ev('current.id');
     await fromMenu(alice, '#add-person');
     await alice.waitFor(`${visible('#add-person-dialog')} && [...document.querySelectorAll('#add-person-list .pick')].map((b) => b.dataset.username).join() === ${JSON.stringify(CAROL)}`, 'only carol offered');
@@ -1150,7 +1192,36 @@ try {
     if (missed.length < 2 || !missed.every((r) => r.text.startsWith('Missed'))) throw new Error(JSON.stringify(rows));
     if (!rows.some((r) => !r.missed && r.text.startsWith('Incoming video call, '))) throw new Error(`no completed call: ${JSON.stringify(rows)}`);
     if (await bob.ev(visible('#missed-badge'))) throw new Error('badge still shown');
+    // A heading for each day; every call is in a row, with nothing of it cut off.
+    const list = await bob.ev(`(() => { const all = [...document.querySelectorAll('#history .row')];
+      return { first: document.querySelector('#history > :first-child').textContent, calls: historyEntries.length,
+        shown: all.reduce((n, r) => n + 1 + r.querySelectorAll('.row-more .status').length, 0),
+        cut: all.flatMap((r) => [...r.querySelectorAll('.row-when, .status')]).filter((e) => e.scrollWidth > e.clientWidth && e.clientWidth).map((e) => e.textContent) }; })()`);
+    if (list.first !== 'Today' || list.shown !== list.calls || list.cut.length) throw new Error(JSON.stringify(list));
     await bob.shot('history-phone');
+    // Calls after one another on one day, one way, share a row; a tap shows each.
+    const at = (day, hour) => `new Date(2026, 5, ${day}, ${hour}, 5).toISOString()`;
+    const entry = (id, day, hour, more = '') => `{ id: '${id}', peer: 'mia', name: 'Mia', avatar: 0, direction: 'in', status: 'missed', video: false, started: ${at(`${day}`, hour)}${more} }`;
+    const grouped = await bob.ev(`(() => { window.realHistory = historyEntries;
+      historyEntries = [${entry('a', 9, 15)}, ${entry('b', 9, 14, ', video: true')}, ${entry('c', 9, 13)}, ${entry('d', 9, 12, ", direction: 'out'")}, ${entry('e', 8, 12, ", direction: 'out'")}];
+      renderHistory();
+      const row = document.querySelector('#history .row'), main = row.querySelector('button.row-main'), more = row.querySelector('.row-more');
+      const before = [document.querySelectorAll('#history .row').length, document.querySelectorAll('#history .day').length, row.querySelector('.row-count').textContent, more.hidden, main.getAttribute('aria-expanded')].join();
+      main.click(); renderHistory(); // stays open when the list is drawn again
+      const now = document.querySelector('#history .row .row-more');
+      return [before, now.hidden, now.querySelectorAll('.status').length, now.querySelector('.status').textContent,
+        [...now.querySelectorAll('.row-when, .status')].filter((e) => !e.clientWidth || e.scrollWidth > e.clientWidth).length].join(); })()`);
+    if (grouped !== '3,2,(3),true,false,false,2,Missed video call,0') throw new Error(`grouped: ${grouped}`);
+    await bob.shot('history-grouped');
+    // Simple mode has no Recent: a missed call is on the photo, until the next call between them.
+    const onPhoto = `document.querySelector('#contacts .big-missed')?.textContent ?? ''`;
+    const call = (status, direction) => `{ id: 'x', peer: ${JSON.stringify(ALICE)}, name: '', avatar: 0, direction: '${direction}', status: '${status}', video: true, started: new Date().toISOString() }`;
+    await bob.ev(`historyEntries = [${call('missed', 'in')}]; setSimple(true); true`);
+    if (!/^Called you at \d\d:\d\d/.test(await bob.ev(onPhoto))) throw new Error(`missed, in simple mode: ${await bob.ev(onPhoto)}`);
+    await bob.shot('simple-missed');
+    await bob.ev(`historyEntries.unshift(${call('completed', 'out')}); renderContacts(); true`);
+    if (await bob.ev(onPhoto)) throw new Error('still "Called you" after a call back');
+    await bob.ev(`historyEntries = realHistory; setSimple(false); selectTab('history'); renderHistory(); true`);
     await bob.ev(`document.querySelector('#history .row .call-back').click(); true`, true);
     await alice.waitFor(ringingFrom(BOB), 'alice rings back');
     await bob.click('#hangup');
@@ -1163,6 +1234,14 @@ try {
     await bob.ev(`${addButton}.click(); true`, true);
     await bob.waitFor(`contacts.some((c) => c.username === ${JSON.stringify(ALICE)}) && !${addButton} && ${toast('added to your contacts')}`, 'alice added from Recent');
     await bob.click('#tab-contacts');
+    // Bob is far away: alice sees what time it is there; here again, nothing to say.
+    const there = `${contactRow(BOB)}.querySelector('.there').textContent`;
+    if (await alice.ev(there)) throw new Error('a local time in the same time zone');
+    await bob.ev(`api('PUT', 'timezone', { timezone: 'Pacific/Kiritimati' }).then(() => true)`);
+    await alice.waitFor(`/\\d\\d:\\d\\d.* there$/.test(${there}) && ${there} === timeThere('Pacific/Kiritimati')`, "the time where bob is");
+    await alice.shot('time-there');
+    await bob.ev(`api('PUT', 'timezone', { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }).then(() => true)`);
+    await alice.waitFor(`${there} === ''`, 'bob back in the same time zone');
   });
 
   await step('deep links: #accept=<id> and #decline=<id>', async () => {
@@ -1297,6 +1376,8 @@ try {
     await alice.waitFor(`!!document.querySelector('.crop-dialog')?.open && document.querySelector('.crop-box').offsetWidth > 0`, 'crop dialog');
     // Measured once the dialog has finished opening: mid-animation the corner isn't where it stays.
     await alice.waitFor(`document.getAnimations().every((a) => a.playState !== 'running')`, 'crop dialog open');
+    // The photo is laid out a moment later still.
+    await alice.waitFor(`(() => { const r = document.querySelector('.crop-handle').getBoundingClientRect(), at = [r.x, r.y].join(), same = window.handleAt === at; window.handleAt = at; return same; })()`, 'the corner stays where it is');
     const scale = await alice.ev(`document.querySelector('.crop-stage img').clientWidth / 300`);
     const [hx, hy] = JSON.parse(await alice.ev(`(() => { const r = document.querySelector('.crop-handle').getBoundingClientRect(); return JSON.stringify([r.x + r.width / 2, r.y + r.height / 2]); })()`));
     const mouse = (type, x, y) => alice.page.call('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 });

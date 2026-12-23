@@ -13,6 +13,16 @@ the same version.
   new app needed.)
 - During a call, the ⋮ menu opens from its button and questions slide up from the bottom, dark like
   the call, instead of white cards in the middle. A tap beside the menu closes it. (On the server.)
+- While someone shows their screen, a tap on their small camera picture makes it big, then just
+  their photo or initials, then small again, as with your own. (On the server.)
+- Contacts in another time zone show **what time it is there**, if you have each other as contacts.
+- **Simple mode shows missed calls**: "Called you at 14:20" on the photo, until you next talk.
+- The buttons in a call have words under them: Mute, Camera, Flip, End.
+- **Recent** has a heading for each day, and calls with the same person after one another share a
+  row, "Alice (3)"; a tap shows each of them. The time no longer gets cut off.
+- Tapping someone to call them, their photo grows into the call.
+- Android: a short buzz when the person you call answers.
+- "Call ended" no longer covers the buttons when another call comes in.
 
 ## 1.9.10 (2026-12-22)
 

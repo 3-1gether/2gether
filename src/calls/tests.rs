@@ -423,6 +423,49 @@ async fn registration() {
     );
 }
 
+/// What time it is where someone is: only between people who have each other as contacts.
+#[tokio::test]
+async fn time_zones_of_mutual_contacts() {
+    let _serial = galene::SERIAL.lock().await;
+    let _env = setup(false);
+    let a = login("alice", "alice-pw").await;
+    let b = login("bob", "bob-pw-1").await;
+    let tehran = json!({"timezone": "Asia/Tehran"});
+    assert_eq!(
+        api("PUT", "timezone", "", tehran.clone()).await.0,
+        StatusCode::UNAUTHORIZED
+    );
+    for bad in ["", "Asia/<b>", "Asia/Tehran ", &"x".repeat(65)] {
+        assert_eq!(
+            api("PUT", "timezone", &b, json!({"timezone": bad})).await.0,
+            StatusCode::BAD_REQUEST,
+            "{bad:?}"
+        );
+    }
+
+    // Alice has bob, who doesn't have her: she isn't told where he is.
+    api("PUT", "contacts/bob", &a, Value::Null).await;
+    let mut ea = listen(&a);
+    assert_eq!(
+        api("PUT", "timezone", &b, tehran.clone()).await.0,
+        StatusCode::NO_CONTENT
+    );
+    assert!(ea.pending().is_empty());
+    let (_, v) = api("GET", "contacts", &a, Value::Null).await;
+    assert_eq!(v[0].get("timezone"), None);
+
+    // Once he has her too, she is, and hears when he travels; the same zone again is no news.
+    api("PUT", "contacts/alice", &b, Value::Null).await;
+    let (_, v) = api("GET", "contacts", &a, Value::Null).await;
+    assert_eq!(v[0]["timezone"], "Asia/Tehran");
+    api("PUT", "timezone", &b, tehran).await;
+    assert!(ea.pending().is_empty());
+    api("PUT", "timezone", &b, json!({"timezone": "Etc/GMT+5"})).await;
+    assert_eq!(ea.pending(), vec![json!({"type": "contacts"})]);
+    let (_, v) = api("GET", "contacts", &a, Value::Null).await;
+    assert_eq!(v[0]["timezone"], "Etc/GMT+5");
+}
+
 #[tokio::test]
 async fn contacts_and_presence() {
     let _serial = galene::SERIAL.lock().await;

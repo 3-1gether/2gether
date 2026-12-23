@@ -160,10 +160,10 @@
     <button id="waiting-answer" class="round small ok" type="button" aria-label="End this call and answer"><svg data-icon="phone"></svg></button>
   </div>
   <div class="call-controls">
-    <button id="mute" class="round" type="button" aria-pressed="false" aria-label="Mute microphone"><svg data-icon="mic"></svg></button>
-    <button id="camera" class="round" type="button" aria-pressed="false" aria-label="Turn camera off"><svg data-icon="video"></svg></button>
-    <button id="flip" class="round" type="button" aria-label="Switch between front and back camera"><svg data-icon="switch-camera"></svg></button>
-    <button id="hangup" class="round danger" type="button" aria-label="End call"><svg data-icon="phone-off"></svg></button>
+    <div class="control"><button id="mute" class="round" type="button" aria-pressed="false" aria-label="Mute microphone"><svg data-icon="mic"></svg></button><span id="mute-word" aria-hidden="true">Mute</span></div>
+    <div class="control"><button id="camera" class="round" type="button" aria-pressed="false" aria-label="Turn camera off"><svg data-icon="video"></svg></button><span aria-hidden="true">Camera</span></div>
+    <div class="control"><button id="flip" class="round" type="button" aria-label="Switch between front and back camera"><svg data-icon="switch-camera"></svg></button><span aria-hidden="true">Flip</span></div>
+    <div class="control"><button id="hangup" class="round danger" type="button" aria-label="End call"><svg data-icon="phone-off"></svg></button><span aria-hidden="true">End</span></div>
   </div>
 </section>
 
@@ -232,6 +232,7 @@
     <h2 id="contact-name"></h2>
     <p id="contact-username" class="muted"></p>
     <p id="contact-presence" class="muted"></p>
+    <p id="contact-there" class="muted"></p>
     <div class="card-actions">
       <button id="contact-voice" type="button" class="btn"><svg data-icon="phone"></svg><span>Voice call</span></button>
       <button id="contact-video" type="button" class="btn primary"><svg data-icon="video"></svg><span>Video call</span></button>

@@ -176,6 +176,9 @@ pub struct UserData {
     pub lang: Lang,
     /// In simple mode, a tap on a photo starts a voice call instead of a video call.
     pub voice: bool,
+    /// The IANA name of the time zone their device was last in; empty if it never said.
+    #[serde(skip_serializing_if = "String::is_empty")]
+    pub timezone: String,
 }
 
 impl UserData {

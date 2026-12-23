@@ -93,7 +93,7 @@ feature; nothing here changes Galène's protocol, files or API, so Galène clien
   as sent in `data/var/calls/avatars/<username>.jpg`. Its
   *version* (`avatar`, the upload time in ms; 0 for none) changes with every upload, so
   clients fetch `avatars/<username>?v=<version>` and cache it for good.
-- **Name**, **contacts** (per user, by exact username), **call history** (last 200 calls per user) and
+- **Name**, **contacts** (per user, by exact username), **time zone**, **call history** (last 200 calls per user) and
   **push tokens** (each with the session and the server URL it was registered with, the app's
   version, its device ID and when it last registered; a token belongs to the last account that
   registered it, a device keeps only its latest token in an account, and an account the 8
@@ -156,12 +156,13 @@ memory, never stored or logged.
 | `POST logout` | → 204 (this session only) |
 | `GET me` | → `{"username", "name", "avatar", "settings": {"simple": bool, "lang": ""\|"system"\|"en"\|"fa", "voice": bool}, "server"}`: `server` is the server's name, set in the back office (`GET admin/server`; "" until then), which the app shows in its settings |
 | `PUT settings` | `{"simple"?: bool, "lang"?: "system"\|"en"\|"fa", "voice"?: bool}` → 204 (400 for another language): the account's settings, which the back office can change too. `simple` is simple mode (the home screen is big photos of the contacts, in the order added; one tap starts a video call, or a voice call with `voice`; no Recent, no adding, the settings open when their button is held). `lang` is empty until chosen in the app or the back office; until then each device keeps its own. Sends a `settings` event. |
+| `PUT timezone` | `{"timezone"}` → 204: the IANA name of the time zone the device is in, such as `Asia/Tehran` (400 for anything that can't be one); the page sends it whenever it connects for events. Contacts who have each other see it (`GET contacts`); those online get a `contacts` event when it changes. |
 | `PUT name` | `{"name"}` → 204. Trimmed; at most 64 characters, no control characters or bidirectional overrides (400 otherwise); empty clears it. 409 `this name is taken` if it is another account's name or username (Username and name, above). Sends a `profile` event. |
 | `PUT avatar` | body: the JPEG (any `Content-Type`) → `{"avatar": version}`; 400 if not a JPEG, 413 over 256 KiB or 2048 pixels a side. Sends a `profile` event. |
 | `DELETE avatar` | → 204. Sends a `profile` event if there was one. |
 | `GET avatars/<username>` | → the picture, `image/jpeg`, cacheable for a year (ask with `?v=<version>`); 404 if none. Any signed-in user may fetch any picture, as with names. |
 | `POST password` | `{"old", "new"}` → 204; 400 if `old` is wrong |
-| `GET contacts` | → `[{"username", "name", "avatar", "online": bool, "seen", "joined": bool}]`; `seen`: when they were last online (their last event socket closed), ms since the epoch, 0 if never; `joined` false until they make their account (choose a password): the app lists them last, grey, without call buttons |
+| `GET contacts` | → `[{"username", "name", "avatar", "online": bool, "seen", "joined": bool, "timezone"?}]`; `timezone` (`PUT timezone`) only of those who have you as a contact too, once they said; `seen`: when they were last online (their last event socket closed), ms since the epoch, 0 if never; `joined` false until they make their account (choose a password): the app lists them last, grey, without call buttons |
 | `PUT contacts/<username>` | → 204; 404 if no such account, 400 yourself. Added at the end; sends a `contacts` event to the user's sockets. |
 | `DELETE contacts/<username>` | → 204. Sends a `contacts` event if it was one. |
 | `POST calls` | `{"to", "video": bool}` → 201 `{"id", "group", "token"}`; rings the callee. 409 `busy` if a call rings for the callee or they ring someone (Busy and call waiting, above; the caller's history gets a `busy` entry). 429 after 20 at once from the account, then more than one every 6 s, busy ones included: pushes go out one at a time for everyone, and each call's pass is revoked with a flushed write that joins wait for. |

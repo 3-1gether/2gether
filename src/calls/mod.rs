@@ -539,6 +539,7 @@ pub fn router() -> Router {
         .route("/me", get(me))
         .route("/name", put(set_name))
         .route("/settings", put(set_settings))
+        .route("/timezone", put(set_timezone))
         .route("/admin/accounts", get(admin::accounts).post(admin::create))
         .route("/admin/accounts/{username}", delete(admin::delete_account))
         .route("/admin/invites/{username}", post(admin::invite))
@@ -788,6 +789,41 @@ fn change_settings(user: &str, body: &Bytes) -> ApiResult {
     let ev = json!({"type": "settings", "settings": d.settings()});
     st.save_user(user);
     st.emit(user, &ev);
+    no_content()
+}
+
+#[derive(Deserialize)]
+struct TimezoneChange {
+    timezone: String,
+}
+
+/// The time zone the user's device is in, which it tells whenever it connects. Only people who have
+/// each other as contacts see it, as the time it is there.
+async fn set_timezone(headers: HeaderMap, body: Bytes) -> ApiResult {
+    let a = auth(&headers)?;
+    let TimezoneChange { timezone } = parse(&body)?;
+    // Such as "Asia/Tehran". The browser showing the time knows which zones there are.
+    if timezone.is_empty()
+        || timezone.len() > 64
+        || !timezone
+            .bytes()
+            .all(|b| b.is_ascii_alphanumeric() || b"/_+-".contains(&b))
+    {
+        return Err(err(StatusCode::BAD_REQUEST, "bad time zone"));
+    }
+    let mut st = lock();
+    let d = st.user(&a.user);
+    if d.timezone == timezone {
+        return no_content();
+    }
+    d.timezone = timezone;
+    let contacts = d.contacts.clone();
+    st.save_user(&a.user);
+    for c in contacts {
+        if st.conns.contains_key(&c) && st.user(&c).contacts.contains(&a.user) {
+            st.emit(&c, &json!({"type": "contacts"}));
+        }
+    }
     no_content()
 }
 
@@ -1104,10 +1140,21 @@ async fn contacts(headers: HeaderMap) -> ApiResult {
         .filter_map(|c| account(&group, &c).map(|d| (c, d)))
         .map(|(c, d)| {
             let Profile { name, avatar } = st.profile(&c);
-            let seen = st.user(&c).seen;
+            let them = st.user(&c);
+            let seen = them.seen;
+            // Where they are is only for people they have as a contact too.
+            let timezone = if them.contacts.contains(&a.user) {
+                them.timezone.clone()
+            } else {
+                String::new()
+            };
             // Joined: they made their account (it has a password); until then nothing can ring them.
             let joined = !d.password.kind.is_empty();
-            json!({"online": st.conns.contains_key(&c), "seen": seen, "username": c, "name": name, "avatar": avatar, "joined": joined})
+            let mut v = json!({"online": st.conns.contains_key(&c), "seen": seen, "username": c, "name": name, "avatar": avatar, "joined": joined});
+            if !timezone.is_empty() {
+                v["timezone"] = json!(timezone);
+            }
+            v
         })
         .collect();
     ok(json!(v))
