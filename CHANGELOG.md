@@ -24,6 +24,9 @@ the same version.
 - Android: a short buzz when the person you call answers.
 - "Call ended" no longer covers the buttons when another call comes in.
 - A shared screen is labelled with the person's name, not their username, in a call between two.
+- iOS (source only, not tried on an iPhone yet): sharing the screen, the call in a small window over
+  other apps, the phone's own ringtone also while 2gether is open, the caller sees that it rings, and
+  the caller's picture on missed calls, as on Android.
 
 ## 1.9.10 (2026-12-22)
 

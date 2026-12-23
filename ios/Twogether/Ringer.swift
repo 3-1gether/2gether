@@ -33,6 +33,11 @@ enum Push {
     }
 
     static func register(server: String, session: String) {
+        if let old = account, !sameOrigin(old.server, server), let token = defaults.string(forKey: keyToken) {
+            // The server used before forgets this phone, which can only be signed in to one.
+            Task { _ = await old.removePushToken(token) }
+            defaults.removeObject(forKey: keyToken)
+        }
         defaults.set(server, forKey: keyServer)
         defaults.set(session, forKey: keySession)
         UNUserNotificationCenter.current().requestAuthorization(options: [.alert, .sound]) { _, _ in } // missed calls
@@ -71,15 +76,39 @@ enum Missed {
             [UNNotificationCategory(identifier: category, actions: [action], intentIdentifiers: [])])
     }
 
-    static func notify(_ call: Incoming, server: String) {
+    static func notify(_ call: Incoming, account: CallsAccount) {
         let content = UNMutableNotificationContent()
         content.title = L(call.video ? "missed_video" : "missed_voice")
-        // The username stays visible: anyone can pick any name.
-        content.body = call.name.isEmpty ? call.from : "\(call.name) (\(call.from))"
+        content.body = call.shown
         content.categoryIdentifier = category
         content.sound = .default
-        content.userInfo = ["link": callUrl(server, call.from, call.video)]
-        UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "missed-" + call.id, content: content, trigger: nil))
+        content.userInfo = ["link": callUrl(account.server, call.from, call.video)]
+        inBackground {
+            if let picture = await picture(call, account) { content.attachments = [picture] }
+            let show = { try await UNUserNotificationCenter.current().add(UNNotificationRequest(identifier: "missed-" + call.id, content: content, trigger: nil)) }
+            do {
+                try await show()
+            } catch { // iOS shows nothing at all with a picture it doesn't like
+                content.attachments = []
+                try? await show()
+            }
+        }
+    }
+
+    private static func picture(_ call: Incoming, _ account: CallsAccount) async -> UNNotificationAttachment? {
+        guard let jpeg = await account.picture(call.from, call.avatar) else { return nil }
+        let file = FileManager.default.temporaryDirectory.appendingPathComponent("missed-\(call.id).jpg")
+        try? jpeg.write(to: file)
+        return try? UNNotificationAttachment(identifier: call.id, url: file) // iOS moves the file away
+    }
+}
+
+/// Runs `work` in the little time iOS gives an app in the background.
+private func inBackground(_ work: @escaping () async -> Void) {
+    let task = UIApplication.shared.beginBackgroundTask()
+    Task { @MainActor in
+        await work()
+        UIApplication.shared.endBackgroundTask(task)
     }
 }
 
@@ -171,12 +200,18 @@ final class AudioRoutes {
     }
 }
 
-/// Incoming calls: VoIP pushes (PushKit) shown with the system's call screen (CallKit), also over
-/// the lock screen. iOS stops delivering VoIP pushes to an app that doesn't report each one to
+/// Incoming calls: VoIP pushes (PushKit), and calls the open page shows, rung with the system's call
+/// screen (CallKit), also over the lock screen: the phone's own ringtone, at its ring volume, quiet on
+/// silent and in a Focus. iOS stops delivering VoIP pushes to an app that doesn't report each one to
 /// CallKit at once, so even a push that shouldn't ring reports a call, and ends it.
+///
+/// CallKit only rings: the call itself runs in the web app, and CallKit's ends as the page takes it.
+/// (An answered CallKit call takes the sound and camera from a web view: developer.apple.com/forums/thread/767949.)
 final class Ringer: NSObject, PKPushRegistryDelegate, CXProviderDelegate {
     static let shared = Ringer()
     private static let ringSeconds = 45.0
+    /// The page's "Play the ringtone" (Sound and camera check): no real call.
+    private static let check = "check"
 
     /// This device's VoIP push token (hex), once PushKit has given it.
     private(set) var token: String?
@@ -185,11 +220,14 @@ final class Ringer: NSObject, PKPushRegistryDelegate, CXProviderDelegate {
 
     private let registry = PKPushRegistry(queue: .main)
     private let provider: CXProvider
-    /// Calls reported to CallKit: ringing, or the one answered.
-    private var calls: [UUID: (call: Incoming, server: String)] = [:]
-    private var answered: UUID?
-    /// The accepted call's page, until the app is on screen: the call runs in the web app.
-    private var pendingAccept: URL?
+    /// Calls reported to CallKit: ringing, or the one accepted.
+    private var calls: [UUID: (call: Incoming, server: String, since: Date)] = [:]
+    /// The call accepted on the call screen and its page, until the app is on screen.
+    private var accepted: (uuid: UUID, link: URL)?
+    /// The call the page rings for.
+    private var here: UUID?
+    /// Calls answered, declined or over in the page, by id: their push may come later than the page's own news.
+    private var over: Set<String> = []
 
     override private init() {
         let config = CXProviderConfiguration()
@@ -210,10 +248,42 @@ final class Ringer: NSObject, PKPushRegistryDelegate, CXProviderDelegate {
         registry.desiredPushTypes = [.voIP]
     }
 
-    /// The same CallKit id for a call's incoming and cancelled pushes.
+    /// The same CallKit id for a call's incoming and cancelled pushes, and for the page's.
     static func uuid(_ id: String) -> UUID {
         let b = Array(SHA256.hash(data: Data(id.utf8)))
         return UUID(uuid: (b[0], b[1], b[2], b[3], b[4], b[5], b[6], b[7], b[8], b[9], b[10], b[11], b[12], b[13], b[14], b[15]))
+    }
+
+    // MARK: The page (TwogetherNative)
+
+    /// The page shows the call `id`: rings for it, unless its push does already.
+    func ringHere(_ id: String, name: String, from: String, server: String) {
+        let uuid = Self.uuid(id)
+        over.remove(id) // someone may be added to a call again
+        here = uuid
+        if calls[uuid] == nil { ring(uuid, Incoming(id: id, from: from, video: false, server: server, name: name), server: server) }
+    }
+
+    func stopHere() {
+        if let here { stop(here) }
+        here = nil
+    }
+
+    /// The page shows the call `id` no more: answered or declined there, or over.
+    func finish(_ id: String) {
+        over.insert(id)
+        stop(Self.uuid(id))
+    }
+
+    private func stop(_ uuid: UUID) {
+        if calls[uuid] != nil { end(uuid, reason: .answeredElsewhere) }
+    }
+
+    /// The accepted call's page, once: called when the app comes on screen.
+    func takeAccepted() -> URL? {
+        guard let (uuid, link) = accepted else { return nil }
+        end(uuid, reason: .answeredElsewhere) // the page has it now
+        return link
     }
 
     // MARK: PushKit
@@ -234,41 +304,51 @@ final class Ringer: NSObject, PKPushRegistryDelegate, CXProviderDelegate {
         case .incoming(let call)?:
             let uuid = Self.uuid(call.id)
             guard let account = Push.account, sameOrigin(call.server, account.server),
-                  main?.ringsItself != true, // the calls page on screen rings by itself
-                  main?.inCall != true // in a call, the page shows it (call waiting)
+                  main?.inCall != true, // the page shows it (call waiting)
+                  !(main?.showsCalls == true && over.contains(call.id)) // answered or declined there already
             else { return reportEnded(uuid, completion) }
-            ring(uuid, call, server: account.server, completion)
+            ring(uuid, call, server: account.server) { [self] rings in
+                completion()
+                guard rings else { return }
+                inBackground { // the caller sees that it rings
+                    if await account.rings(call.id) == 404 { self.stop(uuid) } // over: this push came late
+                }
+            }
         case .cancelled(let id, let missed)?:
             reportEnded(Self.uuid(id), completion)
-            if let missed, let account = Push.account, sameOrigin(missed.server, account.server), main?.ringsItself != true {
-                Missed.notify(missed, server: account.server)
+            if let missed, let account = Push.account, sameOrigin(missed.server, account.server), main?.showsCalls != true {
+                Missed.notify(missed, account: account)
             }
         case nil:
             reportEnded(UUID(), completion)
         }
     }
 
-    private func ring(_ uuid: UUID, _ call: Incoming, server: String, _ completion: @escaping () -> Void) {
+    /// Rings for `call`. The page and the push may both ask, in any order: iOS refuses to report a call
+    /// twice, so it rings once. `done` gets whether this made it ring.
+    private func ring(_ uuid: UUID, _ call: Incoming, server: String, done: @escaping (Bool) -> Void = { _ in }) {
         let update = CXCallUpdate()
         update.remoteHandle = CXHandle(type: .generic, value: call.from)
-        // The username stays visible: anyone can pick any name.
-        update.localizedCallerName = call.name.isEmpty ? call.from : "\(call.name) (\(call.from))"
+        update.localizedCallerName = call.shown
         update.hasVideo = call.video
         update.supportsHolding = false
         update.supportsGrouping = false
         update.supportsUngrouping = false
         update.supportsDTMF = false
-        let known = calls[uuid] != nil // the same push delivered twice
-        calls[uuid] = (call, server)
+        let known = calls[uuid]
+        let since = known?.since ?? Date()
+        calls[uuid] = (call, server, since)
+        if known != nil { provider.reportCall(with: uuid, updated: update) } // the page doesn't say whether it's a video call
         provider.reportNewIncomingCall(with: uuid, update: update) { error in
             DispatchQueue.main.async { [self] in
-                // Do Not Disturb or a blocked caller: it doesn't ring.
-                if error != nil && !known { calls[uuid] = nil }
-                completion()
+                // A Focus (Do Not Disturb) or a blocked caller: it doesn't ring.
+                if error != nil && known == nil { calls[uuid] = nil }
+                done(error == nil)
             }
         }
+        if known != nil { return }
         DispatchQueue.main.asyncAfter(deadline: .now() + Self.ringSeconds) { [self] in
-            if calls[uuid] != nil && answered != uuid { end(uuid, reason: .unanswered) }
+            if calls[uuid]?.since == since && accepted?.uuid != uuid { end(uuid, reason: .unanswered) }
         }
     }
 
@@ -277,7 +357,7 @@ final class Ringer: NSObject, PKPushRegistryDelegate, CXProviderDelegate {
     private func reportEnded(_ uuid: UUID, _ completion: @escaping () -> Void) {
         provider.reportNewIncomingCall(with: uuid, update: CXCallUpdate()) { _ in
             DispatchQueue.main.async { [self] in
-                if uuid != answered || main?.inCall != true { end(uuid, reason: .remoteEnded) }
+                end(uuid, reason: .remoteEnded)
                 completion()
             }
         }
@@ -285,69 +365,36 @@ final class Ringer: NSObject, PKPushRegistryDelegate, CXProviderDelegate {
 
     private func end(_ uuid: UUID, reason: CXCallEndedReason) {
         calls[uuid] = nil
-        if answered == uuid {
-            answered = nil
-            pendingAccept = nil
-        }
+        if accepted?.uuid == uuid { accepted = nil }
         provider.reportCall(with: uuid, endedAt: nil, reason: reason)
-    }
-
-    /// The calls page is on screen: it rings by itself (the server re-sends ringing calls when it connects).
-    func stopRinging() {
-        for uuid in calls.keys where uuid != answered { end(uuid, reason: .answeredElsewhere) }
-    }
-
-    /// The web app's call ended, so does CallKit's.
-    func callEnded() {
-        if let uuid = answered, pendingAccept == nil { end(uuid, reason: .remoteEnded) }
-    }
-
-    /// The accepted call's page, once: called when the app comes on screen.
-    func takePendingAccept() -> URL? {
-        defer { pendingAccept = nil }
-        return pendingAccept
-    }
-
-    private func decline(_ id: String) {
-        guard let account = Push.account else { return }
-        let task = UIApplication.shared.beginBackgroundTask()
-        Task { @MainActor in
-            _ = await account.decline(id)
-            UIApplication.shared.endBackgroundTask(task)
-        }
     }
 
     // MARK: CallKit
 
     func providerDidReset(_ provider: CXProvider) {
         calls.removeAll()
-        answered = nil
-        pendingAccept = nil
+        accepted = nil
     }
 
     /// The call runs in the web app, which needs the app on screen: on the lock screen it starts
     /// once the user unlocks and opens the app (Android asks to unlock first, too).
     func provider(_ provider: CXProvider, perform action: CXAnswerCallAction) {
-        guard let ringing = calls[action.callUUID] else { return action.fail() }
-        answered = action.callUUID
-        pendingAccept = URL(string: acceptUrl(ringing.server, ringing.call.id))
+        let uuid = action.callUUID
+        guard let ringing = calls[uuid] else { return action.fail() }
         action.fulfill()
-        if UIApplication.shared.applicationState == .active { main?.openPendingAccept() }
+        guard ringing.call.id != Self.check, let link = URL(string: acceptUrl(ringing.server, ringing.call.id)) else {
+            return end(uuid, reason: .remoteEnded)
+        }
+        accepted = (uuid, link)
+        if UIApplication.shared.applicationState == .active { main?.openAccepted() }
     }
 
+    /// Declined, or hung up before the app was on screen.
     func provider(_ provider: CXProvider, perform action: CXEndCallAction) {
-        let uuid = action.callUUID
-        if let ringing = calls.removeValue(forKey: uuid) {
-            if uuid == answered && pendingAccept == nil {
-                main?.hangUp() // the web app has the call
-            } else {
-                decline(ringing.call.id)
-            }
-        }
-        if uuid == answered {
-            answered = nil
-            pendingAccept = nil
-        }
         action.fulfill()
+        if accepted?.uuid == action.callUUID { accepted = nil }
+        guard let id = calls.removeValue(forKey: action.callUUID)?.call.id, id != Self.check, let account = Push.account else { return }
+        main?.declined(id)
+        inBackground { _ = await account.decline(id) }
     }
 }
