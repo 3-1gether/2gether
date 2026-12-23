@@ -2,10 +2,9 @@
 
 The Android app's equivalent for iPhone and iPad: a WKWebView shell around the server's web app
 (`/calls/`), over https with a certificate the phone trusts only (no exceptions), plus what a
-browser tab lacks: incoming calls while the app is closed (PushKit VoIP
-pushes, rung with CallKit, also on the lock screen), the server picker, `twogether://` links,
-file transfer downloads, the screen kept on and
-the proximity sensor in calls, and the language and theme chosen in the web app's settings.
+browser tab lacks: incoming calls while the app is closed (PushKit VoIP pushes, rung with CallKit,
+also on the lock screen), the server picker, `twogether://` links, the screen kept on and the
+proximity sensor in calls, and the language and theme chosen in the web app's settings.
 
 Source only: it was written without Xcode and has never been compiled or run.
 
@@ -52,13 +51,12 @@ iOS doesn't allow some of what the Android app does:
   also asks to unlock first).
 - **Picture-in-picture**: iOS has none for a whole app, only for a playing video; not done.
 - **Language**: the app's own few screens switch at the next start; the web pages at once.
-- **Downloads**: you choose where to save (Files); iOS has no shared Downloads folder.
 - **Background**: iOS stops the camera of a web view in the background; whether the microphone
   keeps going (with the `audio` background mode) is untested.
 - **Sharing the screen**: not done. A web view can't capture the screen on iOS; it would take a
   ReplayKit broadcast extension (a second target) passing frames to the app.
-- **Updates**: iOS apps update only through the App Store or TestFlight, so the app doesn't
-  download updates from the server as the Android app does. It reports its version to the
+- **Updates**: only through the App Store or TestFlight; the app doesn't suggest a newer version
+  itself, as the Android app does with Google Play's dialog. It reports its version to the
   server (shown in the back office).
 - **Audio output** (speaker, earpiece, headphones, Bluetooth) sets the app's audio session;
   WebKit runs a call's audio itself and may override it. Untested on a device.

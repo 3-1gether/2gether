@@ -27,6 +27,8 @@ cargo build --release
 Then open `http://localhost:8443/`. The first administrator is made as in
 [docs/server-setup.md](docs/server-setup.md); everyone else gets an account from the back office.
 
+`make` lists the commands for working on it: tests, checks, and the Raspberry Pi and Android builds.
+
 Flags (Galène's): `-http`, `-insecure`, `-data`, `-groups`, `-static` (another directory for the
 web pages, such as `web/` while working on them), `-udp-range port` (one shared UDP port) or
 `-udp-range lo-hi` (a port per connection), `-turn` (built-in TURN server, `auto` by default, `""`
@@ -92,4 +94,6 @@ crates.io as `galene` and its parts; Galène's ported tests live and run there, 
 | `web/` | The web UI, built into the binary: the calls app and the back office (`web/admin/`) |
 | `android/` | The Android app (a WebView shell with call support) |
 | `ios/` | The iOS app, the same for iPhone (WKWebView, CallKit); source only, see `ios/README.md` |
+| `deploy/` | Files for running a server: Docker Compose, Caddy, Kubernetes, systemd; and the Raspberry Pi build's linker |
+| `docs/` | Setting up a server, the calls' API, performance |
 | `tests/` | Browser end-to-end tests (headless Chromium over CDP) |

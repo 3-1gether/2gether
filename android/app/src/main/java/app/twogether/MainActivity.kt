@@ -567,7 +567,7 @@ class MainActivity : ComponentActivity() {
                 val target = request.url
                 val home = Uri.parse(prefs.getString(KEY_SERVER, "") ?: "")
                 if (target.scheme in listOf("http", "https") && target.authority == home.authority) return false
-                // Links to other sites (an auth portal, a recording) open in the browser.
+                // Links to other sites open in the browser.
                 runCatching { startActivity(Intent(Intent.ACTION_VIEW, target)) }
                 return true
             }

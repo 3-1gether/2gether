@@ -31,7 +31,7 @@ All from one interleaved campaign (2 runs each). A second campaign measured the 
 - **Memory: 11–20 % less than before**: −1.1 MiB idle, −2.4 / −4.2 / −7.4 MiB with 2 / 4 / 6 participants. Heap alone (`RssAnon`) went from 23.6 to 17.4 MiB with 6 participants, 26 % less. twogether now needs a third less than Galène under load: 29.5 vs 44.5 MiB with 6 participants. Part of Galène's figure is transparent huge pages on this machine (see [Idle memory](#idle-memory)).
 - **CPU: 21–22 % fewer cycles per forwarded packet** and 12–16 % less CPU time. With 2 participants twogether is now level with Galène per packet (172k vs 167k) and uses 30 % less CPU. With 4 and 6 participants Galène still needs fewer cycles per packet. The ratio went from 1.9–2.0× down to 1.5×, and from 1.3–1.4× down to 1.14–1.19× in CPU %.
 - **Why Galène is still cheaper per packet:** only 3 % of twogether's cycles are in its own code. The rest is the webrtc-rs stack it is built on (see [What is left](#what-is-left)). Going further means changing webrtc-rs itself.
-- **The static musl build uses much more memory under load than the glibc build**: 54.5 vs 29.6 MiB with 6 participants, from musl's malloc. The Raspberry Pi deployment uses that build. See [musl vs glibc](#static-musl-build-vs-glibc).
+- **The static musl build uses much more memory under load than the glibc build**: 54.5 vs 29.6 MiB with 6 participants, from musl's malloc. The Raspberry Pi used that build until 2026-12-13. See [musl vs glibc](#static-musl-build-vs-glibc).
 
 ### Step by step
 
@@ -69,7 +69,7 @@ The cycles per packet with 2 participants are the least precise number: only 142
 
 ### Static musl build vs glibc
 
-The Pi runs a static `aarch64-unknown-linux-musl` build. The same code built for `x86_64-unknown-linux-musl` with musl's own malloc, measured here in campaigns 1 and 2:
+The Pi ran a static `aarch64-unknown-linux-musl` build at the time (since 2026-12-13 a glibc one, below). The same code built for `x86_64-unknown-linux-musl` with musl's own malloc, measured here in campaigns 1 and 2:
 
 | | idle | 2 participants | 4 participants | 6 participants |
 |---|---|---|---|---|

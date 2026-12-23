@@ -412,7 +412,7 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         if ["about", "blob", "data"].contains(scheme) || (["http", "https"].contains(scheme) && sameOrigin(url.absoluteString, server)) {
             return decisionHandler(.allow)
         }
-        // Links to other sites (an auth portal, a recording) open in the browser.
+        // Links to other sites open in the browser.
         UIApplication.shared.open(url)
         decisionHandler(.cancel)
     }
@@ -490,7 +490,7 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         show(alert)
     }
 
-    // MARK: Downloads (file transfer hands over blob: links)
+    // MARK: Downloads (none of the server's pages offers one now)
 
     func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
         download.delegate = self
