@@ -70,18 +70,18 @@ nobody in a call it uses about 10 MiB of memory and no measurable CPU. Each call
 | Call | CPU, laptop (measured) | CPU, Raspberry Pi 4 (estimate) | Memory | Network, in / out |
 |---|---|---|---|---|
 | Voice, two people | 0.7 % | 5 % | 2 MiB | 0.1 / 0.1 Mbit/s |
-| Video, two people | 2.5 % | 20 % | 4 MiB | 3.6 / 3.6 Mbit/s |
-| Video, two people, both through the relay | 9 % | 70 % | 5 MiB | 3.6 / 3.6 Mbit/s |
-| Video, six people | 21 % | 170 % | 20 MiB | 6 / 29 Mbit/s |
+| Video, two people | 2.5 % | 20 % | 4 MiB | 2.2 / 2.2 Mbit/s |
+| Video, two people, both through the relay | 9 % | 70 % | 5 MiB | 2.2 / 2.2 Mbit/s |
+| Video, six people | 21 % | 170 % | 20 MiB | 6 / 32 Mbit/s |
 
 100 % is one core; a Raspberry Pi 4 has four. The first call takes about 5 MiB more. At home, the
-connection's upload is usually the limit before the CPU: 20 Mbit/s carries about five video calls
+connection's upload is usually the limit before the CPU: 20 Mbit/s carries about nine video calls
 between two people.
 
-Measured on 2026-12-23 with 2gether 1.9.10, an Intel i7-1270P and Chromium sending a busy 720p
-picture at 30 frames a second; real calls often send less. In the call of six, each camera sent
-only about 1 Mbit/s, as one computer played all six people: with six good phones, expect up to
-twice as much. The Raspberry Pi column is not measured: it is the laptop's CPU times eight, from
+Measured with an Intel i7-1270P and Chromium sending a busy 720p picture at 30 frames a second;
+real calls often send less. CPU and memory are from 2026-12-23, when a camera in a call of two
+still sent 1.8 Mbit/s; the network is from 2026-12-24, with today's limit of 1 Mbit/s a camera.
+The Raspberry Pi column is not measured: it is the laptop's CPU times eight, from
 Geekbench 6 scores (the Pi's, and those of the laptop's sister model i7-1280P), and can be off by
 a factor of two. An older, detailed comparison with Galène is in
 [docs/performance.md](docs/performance.md).

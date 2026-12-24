@@ -2212,6 +2212,11 @@ function joinCall() {
     conn.connect(GALENE_WS);
 }
 
+/** A camera sends at most 1 Mbit/s, enough for a face in 720p. More hardly looks better, costs
+ *  mobile data, and when a connection suddenly gets slow, everything sent too fast has to arrive
+ *  first, with the sound behind it: at 1.5 Mbit/s the call was late by twice as much. */
+const CAMERA_ENCODINGS = [{maxBitrate: 1000000}];
+
 function publish(conn) {
     if(!localStream)
         return;
@@ -2220,11 +2225,11 @@ function publish(conn) {
     up.setStream(localStream);
     up.onerror = e => console.warn(e);
     for(let t of localStream.getTracks()) {
-        let tr = up.pc.addTransceiver(t, {direction: 'sendonly', streams: [localStream]});
+        let init = {direction: 'sendonly', streams: [localStream]};
         if(t.kind === 'audio')
-            preferRed(tr);
+            preferRed(up.pc.addTransceiver(t, init));
         else
-            preferBestVideo(tr);
+            preferBestVideo(up.pc.addTransceiver(t, {...init, sendEncodings: CAMERA_ENCODINGS}));
     }
 }
 
@@ -2261,7 +2266,11 @@ function gotRemote(s) {
     let c = current;
     if(!c)
         return;
-    (c.remotes ||= new Map()).set(s.id, s);
+    c.remotes ||= new Map();
+    if(c.remotes.get(s.id) !== s) {
+        c.remotes.set(s.id, s);
+        keepLipSync(c, s);
+    }
     if(c.state !== 'active') {
         c.state = 'active';
         native('audioRoutes');
@@ -2276,6 +2285,60 @@ function gotRemote(s) {
         stopWaiting(c);
     setStatus('');
     renderStage();
+}
+
+/** Lips and sound together again soon after a connection got slow. The sound then waits up to a
+ *  second longer than the picture, and Chrome moves the two together by 80 ms a second at most.
+ *  Here the picture is held back at once, to within MARGIN of the sound, and let go as the sound
+ *  catches up; Chrome does the rest. Never the sound: that would make people talk over each other. */
+function keepLipSync(c, s) {
+    const MARGIN = 60, FAR = 150;
+    let held = 0, before = null, aheadBefore = 0, busy = false, wait = 0;
+    let timer = setInterval(async () => {
+        if(current !== c || !c.remotes || c.remotes.get(s.id) !== s) {
+            clearInterval(timer);
+            return;
+        }
+        let receiver = s.pc && s.pc.getReceivers().find(r => r.track && r.track.kind === 'video');
+        if(!receiver || !('jitterBufferTarget' in receiver) || busy)
+            return;
+        busy = true;
+        let playing = {};
+        try {
+            (await s.pc.getStats()).forEach(x => {
+                if(x.type === 'inbound-rtp')
+                    playing[x.kind] = x;
+            });
+        } catch(e) {
+            console.warn(e);
+        }
+        busy = false;
+        let {audio, video} = playing;
+        // When what is seen and heard now was recorded: the picture later than the sound is ahead.
+        let ahead = video && audio ? video.estimatedPlayoutTimestamp - audio.estimatedPlayoutTimestamp : NaN;
+        let last = before;
+        before = video;
+        // In the first moment the readings jump: the lower of two starts it.
+        let sure = Math.min(ahead, aheadBefore);
+        aheadBefore = ahead;
+        if(!last || !(Math.abs(ahead) < 5000) || video.jitterBufferEmittedCount === last.jitterBufferEmittedCount)
+            return; // not known yet, or the picture stands still
+        if(wait > 0) {
+            wait--;
+            return;
+        }
+        if(!held && !(sure > FAR))
+            return;
+        let delay = held || 1000 * (video.jitterBufferDelay - last.jitterBufferDelay) /
+            (video.jitterBufferEmittedCount - last.jitterBufferEmittedCount);
+        let next = Math.min(Math.max(delay + (held ? ahead : sure) - MARGIN, 0), 2000);
+        if(next > held + FAR)
+            wait = 2; // until it shows in the readings, or the same step would be taken twice
+        held = next;
+        if(held < 50)
+            held = 0;
+        receiver.jitterBufferTarget = held || null;
+    }, 500);
 }
 
 /**
@@ -2800,7 +2863,7 @@ async function addCamera() {
     c.facing = 'user';
     let up = sc && Object.values(sc.up).find(u => u.label === 'camera');
     if(up)
-        preferBestVideo(up.pc.addTransceiver(v, {direction: 'sendonly', streams: [localStream]}));
+        preferBestVideo(up.pc.addTransceiver(v, {direction: 'sendonly', streams: [localStream], sendEncodings: CAMERA_ENCODINGS}));
     native('callState', 'incall', true);
     let routes = audioRoutes, speaker = routes && routes.routes.find(r => r.type === 'speaker');
     if(speaker && routes.routes.find(r => r.id === routes.current)?.type === 'earpiece')

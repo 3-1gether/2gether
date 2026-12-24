@@ -7,6 +7,14 @@ the same version.
 
 ## Unreleased
 
+- **Video stays sharp**: on a good connection, the picture could get coarse and stay that way,
+  because the receiving side wrongly took its connection for a slow one. And when a connection
+  really gets slow, the other side sends less sooner, so the sound comes back faster. (On the
+  server.)
+- **Lips and sound stay together** on shaky connections. When a connection suddenly got slow, the
+  sound could come up to a second and a half after the picture, for a quarter of a minute. Now
+  it is half a second or so, and gone after five to seven seconds. (On the server.)
+- A camera sends at most 1 Mbit/s, enough for a face in 720p: less mobile data. (On the server.)
 - **Ask to see their screen** shows that it waits for an answer, and says when the question didn't
   arrive or nobody answered for a minute. Someone who said no is asked again the next time; only
   after five times in a row are further questions in that call refused for them. (On the server: no

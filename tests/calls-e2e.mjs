@@ -492,6 +492,19 @@ try {
     // Video in the best codec both browsers have: AV1, then VP9, then VP8.
     const video = await alice.ev(`(async () => { const s = await Object.values(sc.down)[0].pc.getStats(); let id; s.forEach((r) => { if (r.type === 'inbound-rtp' && r.kind === 'video' && r.framesDecoded > 0) id = r.codecId; }); return id && s.get(id).mimeType; })()`);
     if (video !== 'video/AV1') throw new Error(`call video received as ${video}, not video/AV1`);
+    // A camera sends at most 1 Mbit/s, and its packets reach the other side with their send times:
+    // without them Chromium takes large pictures for a slow link, and the speed sinks for no reason.
+    const most = await bob.ev(`Object.values(sc.up)[0].pc.getSenders().find((x) => x.track && x.track.kind === 'video').getParameters().encodings[0].maxBitrate`);
+    if (most !== 1000000) throw new Error(`the camera's limit is ${most}, not 1000000`);
+    const timed = await alice.ev(`/m=video[^]*abs-send-time/.test(Object.values(sc.down)[0].pc.localDescription.sdp)`);
+    if (!timed) throw new Error('video comes without send times');
+    // When the sound comes to wait longer than the picture, the picture is held back at once, and let go again.
+    const held = `Object.values(sc.down)[0].pc.getReceivers().find((x) => x.track.kind === 'video').jitterBufferTarget`;
+    await alice.ev(`(() => { const pc = Object.values(sc.down)[0].pc; let n = 0; window.ahead = 700; pc.getStats = async () => { n++; const x = { type: 'inbound-rtp', jitterBufferDelay: n * .1, jitterBufferEmittedCount: n * 2 };
+      return new Map([['v', { ...x, kind: 'video', estimatedPlayoutTimestamp: 1e6 + window.ahead }], ['a', { ...x, kind: 'audio', estimatedPlayoutTimestamp: 1e6 }]]); }; return true; })()`);
+    await alice.waitFor(`${held} >= 690 && ${held} <= 2000`, 'the picture held back', 5000);
+    await alice.ev(`window.ahead = -900; true`); await alice.waitFor(`${held} === null`, 'the picture let go', 5000);
+    await alice.ev(`delete Object.values(sc.down)[0].pc.getStats; true`);
     // The timer opens the call's details: what each side sends, in which codecs, and the connection.
     await alice.click('#call-timer');
     await alice.waitFor(`(() => { const d = document.getElementById('call-details'); const t = d.textContent;
