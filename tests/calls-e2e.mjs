@@ -413,6 +413,10 @@ try {
     await signIn(carol, CAROL);
   });
 
+  await step('holding a finger on the app selects no text, but in fields and the version it does', async () => {
+    const got = await alice.ev(`['body', '.topbar', '#add-username', '#app-version'].map((q) => getComputedStyle(document.querySelector(q)).userSelect).join()`);
+    if (got !== 'none,none,text,text') throw new Error(got);
+  });
   await step('contacts by exact username, with presence', async () => {
     await alice.waitFor(`${visible('#contacts-empty')}`, 'no contacts yet');
     // The round button at the bottom corner asks for the username.

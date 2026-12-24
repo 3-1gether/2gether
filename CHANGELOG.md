@@ -5,6 +5,16 @@ and on the server (the calls app and back office come from the server, so a serv
 every phone without a new app). The iOS app is source only, not built or released yet; it carries
 the same version.
 
+## 1.9.12 (2026-12-24)
+
+- **The ringing always stops**: with "Say who is calling" switched on, declining or answering just
+  as the voice started could hang the app, and a louder ring went on whatever one did. Now nothing
+  that stops the ringing waits for the voice, and the sound stops first. (Needs this version.)
+- **Volume keys silence the louder ring anywhere**: also over other apps, not only in 2gether's own
+  screens. The call can still be answered. (Needs this version.)
+- **No text selection** when holding a finger on the app, as in other apps; still in fields, and
+  for the version in Settings. (On the server.)
+
 ## 1.9.11 (2026-12-24)
 
 - **Video stays sharp**: on a good connection, the picture could get coarse and stay that way,

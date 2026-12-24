@@ -5,8 +5,8 @@ options:
     iOS: "15.0"
 settings:
   base:
-    MARKETING_VERSION: "1.9.11"
-    CURRENT_PROJECT_VERSION: "23"
+    MARKETING_VERSION: "1.9.12"
+    CURRENT_PROJECT_VERSION: "24"
     # The app's bundle id. The broadcast extension's is this and ".broadcast", their App Group "group." and this.
     APP_ID: app.twogether
     SWIFT_VERSION: "5.0"

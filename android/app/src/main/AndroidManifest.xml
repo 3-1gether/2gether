@@ -84,6 +84,10 @@
             android:exported="false" />
 
         <service
+            android:name=".RingService"
+            android:exported="false" />
+
+        <service
             android:name=".MeetingService"
             android:exported="false"
             android:foregroundServiceType="camera|microphone|mediaPlayback|mediaProjection" />

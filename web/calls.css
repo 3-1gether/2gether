@@ -1,6 +1,9 @@
 /* 2gether calls (calls.html): phone first, on top of common.css. */
 
 body { min-height: 100dvh; }
+/* An app, not a page: holding a finger on it selects no text. Not in fields, nor the version, which helps when copied. */
+body { -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+input, #app-version { -webkit-user-select: text; user-select: text; }
 .spacer { flex: 1; }
 .hint { font-size: 12px; }
 button.link { color: var(--accent); font-weight: 600; padding: 0; text-decoration: underline; }

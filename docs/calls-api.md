@@ -529,7 +529,7 @@ tokens anyway); what has an answer (`appVersion`, `onScreen`, `ring`) the bridge
   sets the media volume while media plays and the call volume otherwise. In picture-in-picture
   and over the lock screen Android handles the keys (the call volume). On the calls page outside
   a call they set the ring volume; while it rings louder, the first press stops that ring (also on
-  the incoming-call screen), since Android would set the media volume.
+  the incoming-call screen, and since 1.9.12 over any app), since Android would set the media volume.
 - `TwogetherNative.watchBattery()` (iOS only; WebKit has no `navigator.getBattery`): during the
   call the app calls the page's `nativeBattery({level, charging})` now and on every change.
 

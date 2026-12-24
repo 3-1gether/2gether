@@ -7,7 +7,7 @@ import android.media.AudioAttributes
 import android.media.AudioFocusRequest
 import android.media.AudioManager
 import android.os.Handler
-import android.os.Looper
+import android.os.HandlerThread
 import android.speech.tts.TextToSpeech
 import android.speech.tts.UtteranceProgressListener
 import java.util.Locale
@@ -16,6 +16,10 @@ import java.util.Locale
  * Says who is calling ("Mom is calling") about every 3 seconds while the phone rings, for someone who doesn't see well: a
  * switch in the calls settings, off by default. By the phone's own text-to-speech, offline, at the
  * ring volume, or at the alarm volume with Ring louder.
+ *
+ * All of it on a thread of its own ([voice]), and no lock: Android calls back holding its
+ * text-to-speech's lock, which stopping needs too. Under a lock here (until 1.9.11) the two waited
+ * for each other for good, main thread included, and nothing stopped the ringing any more.
  */
 object CallerVoice {
     private const val KEY = "ringer.say-caller"
@@ -25,7 +29,8 @@ object CallerVoice {
     private const val FIRST_MS = 1500L
     private const val GAP_MS = 2000L
 
-    /** The call it speaks for, and its voice. */
+    private val voice by lazy { Handler(HandlerThread("caller-voice").apply { start() }.looper) }
+    /** The call it speaks for, and its voice. Like [focus], only for [voice]'s thread. */
     private var speaking: Pair<Incoming, TextToSpeech>? = null
     private var focus: AudioFocusRequest? = null
 
@@ -37,33 +42,35 @@ object CallerVoice {
 
     /** Speaks for [call], if it's switched on, until [stop] or the ringing's end. Not on silent,
      *  vibrate or Do Not Disturb, unless it's [Incoming.loud], which also makes a voice speaking louder. */
-    @Synchronized
     fun start(context: Context, call: Incoming) {
-        if (!on(context) || !call.loud && (silent(context) || speaking?.first?.id == call.id)) return
         val app = context.applicationContext // the ringing may outlive the screen
-        stop(app)
-        // The answer comes later, on the main thread, which then waits for this lock.
-        speaking = call to TextToSpeech(app) { status -> if (status == TextToSpeech.SUCCESS) speak(app, call) }
-        Handler(Looper.getMainLooper()).postDelayed({ if (speaking?.first === call) stop(app) }, Ringer.RING_MS)
+        voice.post {
+            if (!on(app) || !call.loud && (silent(app) || speaking?.first?.id == call.id)) return@post
+            end(app)
+            speaking = call to TextToSpeech(app) { status -> if (status == TextToSpeech.SUCCESS) voice.post { speak(app, call) } }
+            voice.postDelayed({ if (speaking?.first === call) end(app) }, Ringer.RING_MS)
+        }
     }
 
     private fun silent(context: Context) =
         context.getSystemService(AudioManager::class.java).ringerMode != AudioManager.RINGER_MODE_NORMAL ||
             context.getSystemService(NotificationManager::class.java).currentInterruptionFilter > NotificationManager.INTERRUPTION_FILTER_ALL
 
-    /** Stops, if it speaks for call [id] (null: for any). */
-    @Synchronized
-    fun stop(context: Context, id: String? = null) {
-        val (call, tts) = speaking ?: return
-        if (id != null && call.id != id) return
+    /** Stops, if it speaks for call [id]. Never waits for the voice. */
+    fun stop(context: Context, id: String) {
+        val app = context.applicationContext
+        voice.post { if (speaking?.first?.id == id) end(app) }
+    }
+
+    private fun end(app: Context) {
+        val tts = speaking?.second ?: return
         speaking = null
         tts.stop()
         tts.shutdown()
-        quiet(context, false)
+        quiet(app, false)
     }
 
     /** All of it queued at once: the phone's text-to-speech plays it even if Android freezes this process meanwhile. */
-    @Synchronized
     private fun speak(app: Context, call: Incoming) {
         val tts = speaking?.takeIf { it.first === call }?.second ?: return // over meanwhile
         val ui = if (app.resources.configuration.locales[0].language == "fa") "fa" else "en"
@@ -92,7 +99,7 @@ object CallerVoice {
     }
 
     private fun lower(app: Context, call: Incoming, on: Boolean) {
-        Handler(Looper.getMainLooper()).post { synchronized(this) { if (speaking?.first === call) quiet(app, on) } }
+        voice.post { if (speaking?.first === call) quiet(app, on) }
     }
 
     /** The ringtone low under the voice: the app's own itself, the notification's by asking Android

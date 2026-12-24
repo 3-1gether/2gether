@@ -6,6 +6,7 @@ import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
 import android.app.PendingIntent
+import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
@@ -16,6 +17,9 @@ import android.media.AudioAttributes
 import android.media.AudioManager
 import android.media.Ringtone
 import android.media.RingtoneManager
+import android.media.VolumeProvider
+import android.media.session.MediaSession
+import android.media.session.PlaybackState
 import android.net.Uri
 import android.os.Build
 import android.os.Handler
@@ -191,11 +195,10 @@ class CallMessagingService : FirebaseMessagingService() {
                 val report = if (isCallsPage(MainActivity.resumedUrl, account.server)) {
                     // The page shows the call and the app rings for it (Ringer.ringHere): louder, if asked.
                     if (!push.loud) return
-                    Ringer.ringHere(this, push.id, true).also { Ringer.sayHere(this, push) }
+                    Ringer.ringHere(this, push.id, true)?.also { Ringer.sayHere(this, push) } ?: return
                 } else {
                     val picture = Avatars.get(this, account, push.from, push.avatar)
-                    if (push.loud && Ringer.finished(this, push.id)) return // declined or answered while it came (up to 2 s)
-                    Ringer.ring(this, push, account.server, picture) ?: return
+                    Ringer.ring(this, push, account.server, picture) ?: return // or declined or answered while the picture came (up to 2 s)
                 }
                 // The caller sees whether it's heard; 404: the call is over, and this push came late.
                 if (account.ringer(push.id, report) == 404) Ringer.finish(this, push.id)
@@ -243,9 +246,15 @@ object Avatars {
     private const val MAX_SIDE = 1024 // the web app sends up to 1024x1024
 }
 
-/** The incoming-call notification: full-screen on the lock screen, ringtone until answered or 45 s. */
+/**
+ * The incoming-call notification: full-screen on the lock screen, ringtone until answered or 45 s.
+ * One lock for all of it, as calls come and end on different threads. Nothing under it may wait for
+ * another thread: a ring that can't be stopped is worse than none.
+ */
 object Ringer {
     const val ACTION_STOP = "app.twogether.STOP_RINGING"
+    /** To [DeclineReceiver]: the ringing's time is over, or its notification was dismissed; that declines nothing. */
+    const val ACTION_GONE = "app.twogether.RINGING_GONE"
     const val EXTRA_ID = "call"
     const val EXTRA_FROM = "from"
     const val EXTRA_NAME = "name"
@@ -266,13 +275,16 @@ object Ringer {
     const val RING_MS = 45_000L
     /** The louder ring playing, and its call. */
     @Volatile private var loud: Pair<String, Ringtone>? = null
+    /** Has the volume keys while it rings louder ([takeVolumeKeys]). */
+    private var keys: MediaSession? = null
     /** The call the open app rings for ([ringHere]), and its ringtone (null: Do Not Disturb). */
     @Volatile private var here: Pair<String, Ringtone?>? = null
 
     /** Rings for [call] (again, louder, if it's [Incoming.loud]); what the caller is told
-     *  ([ringerReport]), or null for a call already ringing. */
+     *  ([ringerReport]), or null for a call already ringing, or over before it could ring louder. */
+    @Synchronized
     fun ring(context: Context, call: Incoming, server: String, picture: File? = null): String? {
-        if (!call.loud && isRinging(context, call.id)) return null // FCM may deliver twice
+        if (if (call.loud) finished(context, call.id) else isRinging(context, call.id)) return null // FCM may deliver twice, or late
         if (here?.first == call.id) stopHere(context) // the app went to the background: the notification rings
         val manager = context.getSystemService(NotificationManager::class.java)
         val audio = context.getSystemService(AudioManager::class.java)
@@ -330,6 +342,8 @@ object Ringer {
             .setContentIntent(screen)
             .setOngoing(true)
             .setTimeoutAfter(RING_MS)
+            // Android ends the ringing then even if it has frozen this app, whose own timers stand still.
+            .setDeleteIntent(PendingIntent.getBroadcast(context, code, declineIntent(context, call.id).setAction(ACTION_GONE), flags))
             .build()
         notification.flags = notification.flags or Notification.FLAG_INSISTENT // loop the ringtone
         manager.notify(call.id, NOTIFICATION_ID, notification) // a louder one replaces it, and its sound
@@ -341,10 +355,12 @@ object Ringer {
     /**
      * Rings for [id] while the open app's page shows the call: the phone's ringtone at the ring
      * volume and vibration, as the notification rings in the background (not the page's tone, at the
-     * media volume, which plays on silent). [loud]: Ring louder, as [louden]. What the caller is told.
+     * media volume, which plays on silent). [loud]: Ring louder, as [louden]. What the caller is told,
+     * or null if it was over before it could ring louder.
      */
     @Synchronized
-    fun ringHere(screen: Context, id: String, loud: Boolean): String {
+    fun ringHere(screen: Context, id: String, loud: Boolean): String? {
+        if (loud && finished(screen, id)) return null
         val context = screen.applicationContext // the ringing may outlive the screen
         val manager = context.getSystemService(NotificationManager::class.java)
         val audio = context.getSystemService(AudioManager::class.java)
@@ -379,6 +395,7 @@ object Ringer {
     }
 
     /** The app's own ringtones low while the caller's name is said ([CallerVoice]), then as they were. */
+    @Synchronized
     fun lower(on: Boolean) {
         for (ring in listOfNotNull(here?.second, loud?.second)) ring.volume = if (on) 0.15f else 1f
     }
@@ -388,10 +405,10 @@ object Ringer {
     fun stopHere(context: Context) {
         val (id, ring) = here ?: return
         here = null
-        CallerVoice.stop(context, id)
-        CallerFlash.stop(context, id)
         ring?.stop()
         vibrator(context).cancel()
+        CallerVoice.stop(context, id)
+        CallerFlash.stop(context, id)
         if (loud?.first == id) stop(context, id)
     }
 
@@ -399,14 +416,46 @@ object Ringer {
      * A volume key while it rings louder: the louder ring stops, as phones silence a ringing call
      * (Android would set the media volume: it leaves the alarm stream out). True if it was ringing.
      */
+    @Synchronized
     fun silenceLoud(context: Context): Boolean {
-        val ring = synchronized(this) { loud?.also { loud = null } } ?: return false
-        ring.second.stop()
-        CallerVoice.stop(context, ring.first)
-        CallerFlash.stop(context, ring.first)
-        if (here?.first == ring.first) vibrator(context).cancel()
-        restoreAlarmVolume(context)
+        val id = loud?.first ?: return false
+        endLoud(context)
+        if (here?.first == id) vibrator(context).cancel()
+        CallerVoice.stop(context, id)
+        CallerFlash.stop(context, id)
         return true
+    }
+
+    /** The louder ring's sound off, and what came with it. */
+    private fun endLoud(context: Context) {
+        loud?.second?.stop()
+        loud = null
+        keys?.release()
+        keys = null
+        context.stopService(Intent(context, RingService::class.java))
+        restoreAlarmVolume(context)
+    }
+
+    /**
+     * While it rings louder, a volume key silences it over any app and the lock screen too: Android
+     * gives the keys to a playing media session whose sound is elsewhere, and to nobody for the
+     * alarm stream. The app's own screens get them first ([silenceLoud]).
+     */
+    private fun takeVolumeKeys(context: Context) {
+        keys?.release()
+        keys = MediaSession(context, "ringing").apply {
+            setCallback(object : MediaSession.Callback() {}, Handler(Looper.getMainLooper())) // without one the keys don't arrive
+            setPlaybackToRemote(object : VolumeProvider(VOLUME_CONTROL_RELATIVE, 1, 1) {
+                override fun onAdjustVolume(direction: Int) {
+                    if (direction != 0) silenceLoud(context) // 0: the key's release
+                }
+            })
+            setPlaybackState(PlaybackState.Builder().setState(PlaybackState.STATE_PLAYING, 0, 1f).build())
+            isActive = true
+        }
+        // The keys and timers need this app awake: without a service Android freezes it 10 seconds
+        // after the push. Allowed for some minutes after a high-priority push; else it does without.
+        runCatching { context.startService(Intent(context, RingService::class.java)) }
     }
 
     /** Always the application's: Android cancels only a vibration started through the same
@@ -420,50 +469,44 @@ object Ringer {
 
     /** The ringtone on the alarm stream at full volume (the volume as it was is kept until the
      *  ringing stops), for [RING_MS] at most.
-     *  shortcut: played by this process without a foreground service, so it stops if Android ends
-     *  the process meanwhile; move it into one if phones turn out to cut it short. */
+     *  shortcut: played by this process with a plain service ([RingService]), not a foreground one, so
+     *  it stops if Android ends the process meanwhile; change that if phones turn out to cut it short. */
     @SuppressLint("ApplySharedPref") // on disk before the volume rises: a process that dies ringing gives it back at its next start (TwogetherApp)
     private fun louden(context: Context, audio: AudioManager, id: String) {
         val prefs = context.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE)
         if (!prefs.contains(KEY_ALARM_VOLUME)) prefs.edit().putInt(KEY_ALARM_VOLUME, audio.getStreamVolume(AudioManager.STREAM_ALARM)).commit()
         runCatching { audio.setStreamVolume(AudioManager.STREAM_ALARM, audio.getStreamMaxVolume(AudioManager.STREAM_ALARM), 0) }
-        synchronized(this) {
-            if (loud?.first == id) return // asked again
-            loud?.second?.stop()
-            // Android falls back to a built-in ringtone when the phone's own can't be played.
-            val ring = RingtoneManager.getRingtone(context, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)) ?: return
-            ring.audioAttributes = attributes(AudioAttributes.USAGE_ALARM)
-            ring.isLooping = true
-            ring.play()
-            loud = id to ring
-        }
+        if (loud?.first == id) return // asked again
+        loud?.second?.stop()
+        // Android falls back to a built-in ringtone when the phone's own can't be played.
+        val ring = RingtoneManager.getRingtone(context, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE)) ?: return
+        loud = id to ring // before it plays: whatever happens, it can be stopped
+        ring.audioAttributes = attributes(AudioAttributes.USAGE_ALARM)
+        ring.isLooping = true
+        ring.play()
+        takeVolumeKeys(context.applicationContext)
         Handler(Looper.getMainLooper()).postDelayed({ if (loud?.first == id) stop(context, id) }, RING_MS)
     }
 
-    /** Stops ringing for [id] and closes its incoming-call screen. */
+    /** Stops ringing for [id], the sound first, and closes its incoming-call screen. */
+    @Synchronized
     fun stop(context: Context, id: String) {
+        if (loud?.first == id) endLoud(context)
         context.getSystemService(NotificationManager::class.java).cancel(id, NOTIFICATION_ID)
         CallerVoice.stop(context, id)
         CallerFlash.stop(context, id)
-        synchronized(this) {
-            if (loud?.first == id) {
-                loud?.second?.stop()
-                loud = null
-            }
-        }
         context.sendBroadcast(Intent(ACTION_STOP).setPackage(context.packageName).putExtra(EXTRA_ID, id))
-        restoreAlarmVolume(context)
+        restoreAlarmVolume(context) // also when no ringtone was found to play
     }
 
     /** [id] is over on this phone (declined, answered, cancelled, missed, or gone from the server): it
      *  stops ringing, and Ring louder for it, which can come late, rings no more ([finished]). */
+    @Synchronized
     fun finish(context: Context, id: String) {
-        val prefs = context.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE)
-        synchronized(this) {
-            prefs.edit().putString(KEY_FINISHED, finishedCalls(prefs.getString(KEY_FINISHED, null), System.currentTimeMillis(), id)).apply()
-            if (here?.first == id) stopHere(context)
-        }
+        if (here?.first == id) stopHere(context)
         stop(context, id)
+        val prefs = context.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE)
+        prefs.edit().putString(KEY_FINISHED, finishedCalls(prefs.getString(KEY_FINISHED, null), System.currentTimeMillis(), id)).apply()
     }
 
     /** Whether [id] is over on this phone ([finish]). */
@@ -548,6 +591,7 @@ class DeclineReceiver : BroadcastReceiver() {
     override fun onReceive(context: Context, intent: Intent) {
         val id = intent.getStringExtra(Ringer.EXTRA_ID) ?: return
         Ringer.finish(context, id)
+        if (intent.action == Ringer.ACTION_GONE) return
         val account = Push.account(context) ?: return
         val done = goAsync()
         thread {
@@ -558,4 +602,11 @@ class DeclineReceiver : BroadcastReceiver() {
             }
         }
     }
+}
+
+/** Keeps the app awake while it rings louder ([Ringer]), so that keys and timers can end it. */
+class RingService : Service() {
+    override fun onBind(intent: Intent?) = null
+
+    override fun onStartCommand(intent: Intent?, flags: Int, startId: Int) = START_NOT_STICKY
 }

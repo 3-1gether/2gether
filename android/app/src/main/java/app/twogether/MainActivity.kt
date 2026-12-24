@@ -735,7 +735,7 @@ class MainActivity : ComponentActivity() {
 
         /** Rings for a call the page shows (Ringer.ringHere); what the caller is told, as JSON. */
         @JavascriptInterface
-        fun ring(id: String): String = if (fromServer()) Ringer.ringHere(this@MainActivity, id, false) else ""
+        fun ring(id: String): String = if (fromServer()) Ringer.ringHere(this@MainActivity, id, false).orEmpty() else ""
 
         /** Says who calls, for the call [ring] rings for, if that's switched on: [name] as they chose it, or "", [from] their username. */
         @JavascriptInterface
