@@ -2,7 +2,7 @@
 [package]
 name = "twogether"
 # The Android app's versionName (a test compares them); the back office shows it.
-version = "1.9.10"
+version = "1.9.11"
 edition = "2024"
 license = "MIT"
 

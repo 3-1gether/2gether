@@ -215,7 +215,7 @@ try {
     await boss.goto(OFFICE);
     await boss.waitFor(`${visible('#office')} && !!${row(PAT)}`, 'still signed in after a reload');
     // The server's version in the title and the tab; not before signing in, where anyone could read it.
-    await boss.waitFor(`/^\\d+\\.\\d+\\.\\d+$/.test(${text('#office-version')}) && document.title === 'Back office · 2gether ' + ${text('#office-version')}`, 'version in the title');
+    await boss.waitFor(`/^\\d+\\.\\d+\\.\\d+ \\([\\w+-]+\\)$/.test(${text('#office-version')}) && document.title === 'Back office · 2gether ' + ${text('#office-version')}`, 'version in the title');
     await boss.shot('office');
   });
 
@@ -515,8 +515,10 @@ try {
     if (sw > iw) throw new Error(`scrolls sideways: ${w}`);
     for (const width of [390, 340]) {
       await boss.phone(width);
-      const header = await boss.ev(`(() => { const y = (s) => { const r = document.querySelector(s).getBoundingClientRect(); return r.top + r.height / 2; }; return [Math.abs(y('#office-version') - y('#signout')), document.querySelector('#office .logo').getBoundingClientRect().width]; })()`);
-      if (header[0] > 4 || header[1] < 20) throw new Error(`title on more than one line at ${width}px: ${header}`);
+      const h = await boss.ev(`(() => { const r = (s) => { const { left, top, bottom, right } = document.querySelector(s).getBoundingClientRect(); return { left, top, bottom, right, y: (top + bottom) / 2 }; };
+        return { name: r('#office .brand'), pill: r('#office .pill'), version: r('#office-version'), out: r('#signout'), wide: document.documentElement.scrollWidth - innerWidth }; })()`);
+      if (!(Math.abs(h.name.y - h.pill.y) < 3 && h.pill.right < h.out.left && h.version.top >= h.name.bottom && h.version.bottom - h.version.top < 24 && h.wide <= 0))
+        throw new Error(`not the name and "Back office", then the version, at ${width}px: ${JSON.stringify(h)}`);
     }
     await boss.phone();
     await boss.shot('office-phone');

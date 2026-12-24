@@ -84,6 +84,10 @@ fun spokenCaller(call: Incoming, ui: String, speaks: (String) -> Boolean): Pair<
     return ("en" to readable).takeIf { speaks("en") }
 }
 
+/** How often [text] fits into [ringing] ms with pauses of [gap] ms, for [CallerVoice], by how long it takes to say:
+ *  "Mom is calling." took 1.1 s. */
+fun spokenTimes(text: String, ringing: Long, gap: Long) = (ringing / (gap + text.length * 80L)).toInt().coerceAtLeast(1)
+
 /** Same scheme, host and port (default ports filled in); false if either isn't a URL. */
 fun sameOrigin(a: String?, b: String?): Boolean {
     val origin = origin(a)

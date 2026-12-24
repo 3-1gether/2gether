@@ -13,7 +13,7 @@ import android.speech.tts.UtteranceProgressListener
 import java.util.Locale
 
 /**
- * Says who is calling ("Mom is calling") while the phone rings, for someone who doesn't see well: a
+ * Says who is calling ("Mom is calling") about every 3 seconds while the phone rings, for someone who doesn't see well: a
  * switch in the calls settings, off by default. By the phone's own text-to-speech, offline, at the
  * ring volume, or at the alarm volume with Ring louder.
  */
@@ -23,9 +23,7 @@ object CallerVoice {
     private const val GAP = "gap"
     /** The ringtone alone first, so that the voice doesn't startle; then a pause between two. */
     private const val FIRST_MS = 1500L
-    private const val GAP_MS = 5000L
-    /** With the pauses, less than the 45 seconds a call rings. */
-    private const val TIMES = 5
+    private const val GAP_MS = 2000L
 
     /** The call it speaks for, and its voice. */
     private var speaking: Pair<Incoming, TextToSpeech>? = null
@@ -87,7 +85,7 @@ object CallerVoice {
             @Deprecated("Deprecated in Java")
             override fun onError(id: String) = lower(app, call, false)
         })
-        repeat(TIMES) {
+        repeat(spokenTimes(text, Ringer.RING_MS - FIRST_MS, GAP_MS)) {
             tts.playSilentUtterance(if (it == 0) FIRST_MS else GAP_MS, TextToSpeech.QUEUE_ADD, GAP)
             tts.speak(text, TextToSpeech.QUEUE_ADD, null, SAY)
         }

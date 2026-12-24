@@ -18,6 +18,19 @@ use rust_embed::RustEmbed;
 #[folder = "web/"]
 struct Assets;
 
+/// The commit this server was built from (build.rs). The apps keep a page open for days: it has the
+/// commit it came with from `/version.js`, gets the server's from `GET me`, and starts again when
+/// they differ.
+const COMMIT: &str = env!("TWOGETHER_COMMIT");
+
+/// The version and the commit, for the log and the back office.
+const VERSION: &str = concat!(
+    env!("CARGO_PKG_VERSION"),
+    " (",
+    env!("TWOGETHER_COMMIT"),
+    ")"
+);
+
 fn app() -> galene::App {
     galene::App {
         name: "twogether",
@@ -29,6 +42,7 @@ fn app() -> galene::App {
         // Only a call's room: the accounts group holds passwords to try, and nothing to join.
         joinable: calls::is_call_group,
         init: |s| {
+            log::info!("2gether {VERSION}");
             calls::init(&s.data_dir, &s.groups_dir);
             calls::first_run(&s.data_dir);
         },
@@ -41,6 +55,7 @@ fn routes() -> Router {
         .route("/calls", get(|| async { Redirect::permanent("/calls/") }))
         .route("/calls/", get(calls_page))
         .route("/admin/", get(admin_page))
+        .route("/version.js", get(version))
         .route(
             "/calls.html",
             get(|q: RawQuery| async { to_page("/calls/", q) }),
@@ -55,6 +70,17 @@ fn routes() -> Router {
 /// The calls app.
 async fn calls_page(req: Request) -> Response {
     page("calls.html", req).await
+}
+
+/// The commit ([`COMMIT`]), for the page that loads it.
+async fn version() -> impl IntoResponse {
+    (
+        [
+            (header::CONTENT_TYPE, "text/javascript"),
+            (header::CACHE_CONTROL, "no-cache"),
+        ],
+        format!("window.COMMIT = '{COMMIT}';\n"),
+    )
 }
 
 /// The back office.

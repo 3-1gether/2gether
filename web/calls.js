@@ -504,13 +504,9 @@ $('photo-remove').onclick = async () => {
 
 /* ---------- settings ---------- */
 
-// In the Android or iOS app (1.9.2+): its version, faint at the bottom of Settings, before the links.
+// Faint at the bottom of Settings, before the links: the app's version (1.9.2+), and the commit these pages are from.
 try {
-    let v = window.TwogetherNative?.appVersion?.();
-    if(v) {
-        $('app-version').textContent = `2gether ${v}`;
-        $('app-version').hidden = false;
-    }
+    $('app-version').textContent = ['2gether', window.TwogetherNative?.appVersion?.(), window.COMMIT].filter(Boolean).join(' ');
 } catch(e) {
     console.warn('TwogetherNative.appVersion:', e);
 }
@@ -910,6 +906,8 @@ function openEvents() {
         api('GET', 'me').then(r => {
             applySettings(r.settings);
             setServerName(r.server);
+            newCommit = r.commit === window.COMMIT ? null : r.commit;
+            renewPage();
         }, () => {});
         // For our contacts: the time where we are. Each time we connect, as phones travel.
         api('PUT', 'timezone', {timezone: Intl.DateTimeFormat().resolvedOptions().timeZone}).catch(() => {});
@@ -954,7 +952,28 @@ window.addEventListener('online', reconnectNow);
 document.addEventListener('visibilitychange', () => {
     if(!document.hidden)
         reconnectNow();
+    renewPage();
 });
+
+/** The server's commit, when it isn't this page's: the server was updated. */
+let newCommit = null;
+
+/** Starts the page again with the server's new pages: the apps keep it open for days. Only when it
+ *  interrupts nothing (else when the app is next left or opened), and once for each version. */
+function renewPage() {
+    if(!newCommit || current || incoming.size || events?.readyState !== WebSocket.OPEN ||
+       document.querySelector('dialog[open]') ||
+       !document.hidden && ($('home').hidden || document.activeElement?.matches('input')))
+        return;
+    try {
+        if(sessionStorage.getItem('commit') === newCommit)
+            return;
+        sessionStorage.setItem('commit', newCommit);
+    } catch(e) {
+        return; // it could go on for ever
+    }
+    location.reload();
+}
 
 const ENDED = {
     declined: {out: t('Call declined'), in: t('Call declined')},

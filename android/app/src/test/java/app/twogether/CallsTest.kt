@@ -67,6 +67,13 @@ class CallsTest {
     }
 
     @Test
+    fun saysTheCallerUntilTheRingingEnds() {
+        assertEquals(13, spokenTimes("Mom is calling.", 43_500, 2000)) // about every 3 seconds
+        assertTrue(spokenTimes("Grandmother Maryam from Shiraz is calling.", 43_500, 2000) in 7..9) // longer to say
+        assertEquals(1, spokenTimes("a".repeat(1000), 43_500, 2000))
+    }
+
+    @Test
     fun volumeKeysSetTheVolumeTheCallIsHeardAt() {
         val call = AudioAttributes.USAGE_VOICE_COMMUNICATION
         val media = AudioAttributes.USAGE_MEDIA

@@ -2,7 +2,9 @@
 FROM rust:1-trixie AS build
 WORKDIR /src
 COPY . .
-RUN cargo build --release -p twogether && cp target/release/twogether /twogether
+# The commit shown as the server's version; without it, the time of the build.
+ARG COMMIT=
+RUN TWOGETHER_COMMIT=$COMMIT cargo build --release -p twogether && cp target/release/twogether /twogether
 
 FROM debian:trixie-slim
 # The server's own user; its files are in /var/lib/twogether (data/ and groups/, as volumes).

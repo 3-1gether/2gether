@@ -226,7 +226,7 @@ async fn sessions() {
         (code, v),
         (
             StatusCode::OK,
-            json!({"username": "alice", "name": "", "avatar": 0, "settings": {"simple": false, "lang": "", "voice": false}, "server": ""})
+            json!({"username": "alice", "name": "", "avatar": 0, "settings": {"simple": false, "lang": "", "voice": false}, "server": "", "commit": crate::COMMIT})
         )
     );
     let (code, _) = api("GET", "me", "", Value::Null).await;
@@ -2279,7 +2279,7 @@ async fn server_name() {
         api("GET", "admin/server", &a, Value::Null).await,
         (
             StatusCode::OK,
-            json!({"name": "", "version": env!("CARGO_PKG_VERSION")})
+            json!({"name": "", "version": crate::VERSION})
         )
     );
     // The server and the app carry one version (CHANGELOG.md).
@@ -2333,13 +2333,13 @@ async fn server_name() {
     );
     assert_eq!(
         api("GET", "admin/server", &a, Value::Null).await.1,
-        json!({"name": "Home server", "version": env!("CARGO_PKG_VERSION")})
+        json!({"name": "Home server", "version": crate::VERSION})
     );
     // Kept across a restart.
     init(env.data.path(), env._groups.path());
     assert_eq!(
         api("GET", "admin/server", &a, Value::Null).await.1,
-        json!({"name": "Home server", "version": env!("CARGO_PKG_VERSION")})
+        json!({"name": "Home server", "version": crate::VERSION})
     );
 }
 
@@ -4147,6 +4147,21 @@ async fn page_files_lead_to_their_routes() {
             "{file}"
         );
     }
+}
+
+#[tokio::test]
+async fn the_calls_page_knows_its_version() {
+    let _serial = galene::SERIAL.lock().await;
+    let _env = setup(false);
+    let res = get_page("/version.js").await;
+    assert_eq!(res.headers()["cache-control"], "no-cache");
+    assert_eq!(res.headers()["content-type"], "text/javascript");
+    let body = body::to_bytes(res.into_body(), 1024).await.unwrap();
+    // The same as in GET me, or every page would start again.
+    assert_eq!(body, format!("window.COMMIT = '{}';\n", crate::COMMIT));
+    let page = crate::Assets::get("calls.html").unwrap().data;
+    let page = str::from_utf8(&page).unwrap();
+    assert!(page.contains(r#"<script src="/version.js" defer>"#));
 }
 
 #[tokio::test]

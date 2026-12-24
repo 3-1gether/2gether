@@ -154,7 +154,7 @@ memory, never stored or logged.
 | `POST claim` (no auth) | `{"username", "code", "password"}` → `{"session", "username", "name", "avatar"}`: the holder of an invite code chooses the password of an account that has none, and is signed in. The code then stops working. 410 if the code is wrong, expired or used, or the account has a password; 400 for a bad password (the code still works). |
 | `POST login` (no auth) | `{"username", "password"}` → `{"session", "username", "name", "avatar"}` |
 | `POST logout` | → 204 (this session only) |
-| `GET me` | → `{"username", "name", "avatar", "settings": {"simple": bool, "lang": ""\|"system"\|"en"\|"fa", "voice": bool}, "server"}`: `server` is the server's name, set in the back office (`GET admin/server`; "" until then), which the app shows in its settings |
+| `GET me` | → `{"username", "name", "avatar", "settings": {"simple": bool, "lang": ""\|"system"\|"en"\|"fa", "voice": bool}, "server", "commit"}`: `server` is the server's name, set in the back office (`GET admin/server`; "" until then), which the app shows in its settings; `commit` is what the server was built from (Web app, below) |
 | `PUT settings` | `{"simple"?: bool, "lang"?: "system"\|"en"\|"fa", "voice"?: bool}` → 204 (400 for another language): the account's settings, which the back office can change too. `simple` is simple mode (the home screen is big photos of the contacts, in the order added; one tap starts a video call, or a voice call with `voice`; no Recent, no adding, the settings open when their button is held). `lang` is empty until chosen in the app or the back office; until then each device keeps its own. Sends a `settings` event. |
 | `PUT timezone` | `{"timezone"}` → 204: the IANA name of the time zone the device is in, such as `Asia/Tehran` (400 for anything that can't be one); the page sends it whenever it connects for events. Contacts who have each other see it (`GET contacts`); those online get a `contacts` event when it changes. |
 | `PUT name` | `{"name"}` → 204. Trimmed; at most 64 characters, no control characters or bidirectional overrides (400 otherwise); empty clears it. 409 `this name is taken` if it is another account's name or username (Username and name, above). Sends a `profile` event. |
@@ -199,7 +199,7 @@ page, since a browser sends Basic credentials it has cached with any site's requ
 | `PUT admin/contacts/<username>/<contact>`, `DELETE admin/contacts/<username>/<contact>` | as `PUT contacts/<contact>` and `DELETE contacts/<contact>`, for `<username>`. These four answer 404 if there is no such account. |
 | `PUT admin/roles/<username>` | `{"admin": bool}` → 204: gives or takes the `admin` permission (the account's other permissions stay) |
 | `DELETE admin/accounts/<username>` | → 204: the account, its sessions, invite, data and picture |
-| `GET admin/server` | → `{"name", "version"}`: the server's name ("" until set; `data/var/call-server.json`) and its version, which the back office shows in its title. The back office asks for one until it has it. |
+| `GET admin/server` | → `{"name", "version"}`: the server's name ("" until set; `data/var/call-server.json`) and its version with the commit (`"1.9.10 (17ff52e)"`; a `+` after it if files differed from the commit), which the back office shows in its title. The back office asks for one until it has it. |
 | `PUT admin/server` | `{"name"}` → 204: renames the server (trimmed; 1 to 64 characters, no control characters, else 400). Every open event socket gets a `server` event; apps that aren't open read it from `GET me` when they next open. |
 | `GET admin/calls` | → `[{"id", "caller", "callee", "added": [{"username", "state"}], "video", "answered", "people": [{"username", "up", "down"}]}]`: the calls ringing (`answered` null) or going on; `up` is what the server receives from that person and `down` what it sends them, each `{"bitrate"` (bit/s), `"loss"` (0–1, the worst track), `"jitter"`, `"rtt"` (ms, 0 if not measured), `"codecs"` (video first, e.g. `["AV1", "opus"]`)`}` or null. `rtt` is the round trip of the connection's ICE consent checks. |
 | `GET admin/history?limit=` | → past calls, newest first (`limit` default 100, at most the 1000 kept): `[{"id", "caller", "callee", "added": [{"username", "by", "state": "joined"\|"left"\|"declined"\|"missed"}], "video", "started", "answered" (null if never), "ended", "status": "completed"\|"missed"\|"declined"\|"cancelled"\|"busy", "quality": [{"username", "codecs", "loss", "maxLoss", "rtt", "jitter", "up", "down"}]}]` (times RFC 3339). `quality` is sampled every 5 s while an answered call goes on, from what `GET admin/calls` shows: per person the averages of `loss` (0–1) and `rtt` and `jitter` (ms, null if never measured), each the worse of the two directions, the worst loss, and the average bit rates it sent (`up`) and got (`down`). Whether someone went through the TURN relay isn't known: with the built-in TURN server behind a NAT, relayed packets reach the server from a local address. Calls going on when the server stops are not kept. |
@@ -360,6 +360,13 @@ links keep only an invite's `#u=…`; an https intent needs the app's own secret
 could otherwise make the page call someone, or answer, with the camera on. Under the call, the
 page names anyone in the call's group the server doesn't count in the call ("… is listening
 in"), which only a call's tokens could let in.
+
+**Server updates**: the apps keep the page open for days. It has the commit it came with from
+`/version.js` (`window.COMMIT`, public like the pages themselves; build.rs), and compares it with
+`commit` in `GET me` each time its event socket connects, so also after the restart that an update
+brings. If they differ it starts again: once for each commit, and not during a call, under an open
+dialog, while typing or outside the home screen; then when the app is next left or opened. Settings
+shows the page's commit after the app's version.
 
 Both pages come with one Content-Security-Policy of their own: scripts only from the server
 and no `eval`, connections only to it (`connect-src 'self' ws://<host> wss://<host>`, the host as

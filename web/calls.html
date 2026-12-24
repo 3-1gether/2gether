@@ -10,6 +10,7 @@
 <link rel="icon" href="/favicon.svg" type="image/svg+xml">
 <link rel="stylesheet" href="/common.css">
 <link rel="stylesheet" href="/calls.css">
+<script src="/version.js" defer></script>
 <script src="/protocol.js" defer></script>
 <script src="/photo.js" defer></script>
 <script src="/password.js" defer></script>
@@ -88,7 +89,7 @@
       <button id="check-button" class="settings-row" type="button" aria-haspopup="dialog"><svg data-icon="volume-2"></svg><span>Sound and camera check</span><svg data-icon="chevron-right" class="chevron"></svg></button>
       <label id="say-row" class="settings-row" for="say-toggle" hidden>
         <svg data-icon="bell-ring"></svg>
-        <span class="row-main"><span>Say who is calling</span><span id="say-hint" class="row-hint">Your phone reads the name aloud while it rings</span></span>
+        <span class="row-main"><span>Say who is calling</span><span id="say-hint" class="row-hint">Your phone reads the name aloud every 3 seconds while it rings</span></span>
         <input id="say-toggle" class="switch" type="checkbox" role="switch" aria-describedby="say-hint">
       </label>
       <label id="flash-row" class="settings-row" for="flash-toggle" hidden>
@@ -116,7 +117,7 @@
       <button id="signout" class="settings-row danger" type="button"><svg data-icon="log-out"></svg><span>Sign out</span></button>
     </div>
   </section>
-  <p class="app-footer"><span id="app-version" dir="ltr" hidden></span><span class="sep" aria-hidden="true">·</span><a href="https://3-1gether.github.io/2gether/" target="_blank" rel="noopener">Website</a><span class="sep" aria-hidden="true">·</span><a href="/privacy.html">Privacy policy</a></p>
+  <p class="app-footer"><span id="app-version" dir="ltr">2gether</span><span class="sep" aria-hidden="true">·</span><a href="https://3-1gether.github.io/2gether/" target="_blank" rel="noopener">Website</a><span class="sep" aria-hidden="true">·</span><a href="/privacy.html">Privacy policy</a></p>
 </main>
 
 <section id="incoming" class="incoming theme-dark" role="alertdialog" aria-modal="true" aria-labelledby="incoming-name" aria-describedby="incoming-kind" hidden>

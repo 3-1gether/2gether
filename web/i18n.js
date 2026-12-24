@@ -193,7 +193,7 @@ const FA = {
     'Blink while it rings': 'چشمک زدن هنگام زنگ',
     'The camera light blinks when someone calls, on silent too': 'وقتی کسی تماس می‌گیرد، چراغ دوربین چشمک می‌زند، حتی در حالت بی‌صدا',
     'Say who is calling': 'گفتن نام تماس‌گیرنده',
-    'Your phone reads the name aloud while it rings': 'گوشی هنگام زنگ خوردن نام را بلند می‌خواند',
+    'Your phone reads the name aloud every 3 seconds while it rings': 'گوشی هنگام زنگ خوردن، هر ۳ ثانیه نام را بلند می‌خواند',
     'Simple mode': 'حالت ساده',
     'Big photos; one tap starts a call': 'عکس‌های بزرگ؛ با یک لمس، تماس',
     'Tapping a photo starts': 'لمس عکس شروع می‌کند',

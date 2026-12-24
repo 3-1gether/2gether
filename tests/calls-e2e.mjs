@@ -1619,6 +1619,8 @@ try {
     await device('en-US,en');
     await bob.goto(APP);
     await bob.waitFor(`${visible('#home')} && document.documentElement.dir === 'ltr' && ${contactsTab} === 'Contacts'`, 'back to English');
+    // The account's language (English, chosen above) comes from the server then, and starts the page once more.
+    await bob.waitFor(`localStorage.getItem('twogether-lang') === 'en' && ${visible('#home')} && events?.readyState === 1`, "the account's language");
   });
 
   await step('the other side goes offline', async () => {
@@ -1693,6 +1695,17 @@ try {
     if (r.old !== 0 || r.bad !== 'closed') throw new Error(JSON.stringify(r));
   });
 
+  await step('the server was updated: the page starts again by itself, not under an open dialog, and once', async () => {
+    const reconnected = async () => { await alice.waitFor(`events?.readyState === 1`, 'connected', 35000); await alice.ev(`window.was = events; events.close(); true`); await alice.waitFor(`events && events !== window.was && events.readyState === 1`, 'connected again', 8000); await sleep(700); };
+    await alice.ev(`window.old = true; true`); await reconnected();
+    if (!await alice.ev(`window.old === true`)) throw new Error('started again without an update');
+    await alice.ev(`window.COMMIT = 'older'; document.getElementById('lang-dialog').showModal(); true`); await reconnected();
+    if (!await alice.ev(`window.old === true`)) throw new Error('started again under an open dialog');
+    await alice.ev(`document.getElementById('lang-dialog').close(); document.dispatchEvent(new Event('visibilitychange')); true`);
+    await alice.waitFor(`!window.old && ${visible('#home')} && window.COMMIT !== 'older' && events?.readyState === 1`, 'the new page', 8000);
+    await alice.ev(`window.old = true; window.COMMIT = 'older'; true`); await reconnected();
+    if (!await alice.ev(`window.old === true`)) throw new Error('started again twice for the same version');
+  });
   await step("contacts: a person's card, to call or remove them (no remove button in the list)", async () => {
     if (await alice.ev(`!!${contactRow(CAROL)}.querySelector('.remove')`)) throw new Error('a remove button in the list');
     await alice.ev(`${contactRow(CAROL)}.querySelector('.row-open').click(); true`, true);
@@ -1712,7 +1725,9 @@ try {
   });
 
   await step('no script errors', async () => {
-    const bad = tabs.flatMap((t) => t.logs.filter((l) => l.startsWith('EXCEPTION')).map((l) => `${t.name}: ${l}`));
+    // Not: the server's answer for a stream closed a moment before, which protocol.js (Galène's) drops with an error.
+    const late = /^EXCEPTION Error: unknown (up )?stream\n\s+at ServerConnection\.(gotAnswer|gotRemoteIce) /;
+    const bad = tabs.flatMap((t) => t.logs.filter((l) => l.startsWith('EXCEPTION') && !late.test(l)).map((l) => `${t.name}: ${l}`));
     if (bad.length) throw new Error(bad.join('\n'));
   });
 } catch (e) {

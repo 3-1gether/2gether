@@ -443,7 +443,7 @@ pub(super) async fn server(Sender(who): Sender, headers: HeaderMap) -> AdminResu
     check(&headers, who).await?;
     Ok(reply(
         StatusCode::OK,
-        json!({"name": lock().server_name, "version": env!("CARGO_PKG_VERSION")}),
+        json!({"name": lock().server_name, "version": crate::VERSION}),
     ))
 }
 

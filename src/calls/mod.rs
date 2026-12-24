@@ -751,7 +751,7 @@ async fn me(headers: HeaderMap) -> ApiResult {
     let d = st.user(&a.user);
     let settings = d.settings();
     ok(
-        json!({"username": a.user, "name": name, "avatar": avatar, "settings": settings, "server": st.server_name}),
+        json!({"username": a.user, "name": name, "avatar": avatar, "settings": settings, "server": st.server_name, "commit": crate::COMMIT}),
     )
 }
 

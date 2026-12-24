@@ -5,7 +5,7 @@ and on the server (the calls app and back office come from the server, so a serv
 every phone without a new app). The iOS app is source only, not built or released yet; it carries
 the same version.
 
-## Unreleased
+## 1.9.11 (2026-12-24)
 
 - **Video stays sharp**: on a good connection, the picture could get coarse and stay that way,
   because the receiving side wrongly took its connection for a slow one. And when a connection
@@ -14,6 +14,14 @@ the same version.
 - **Lips and sound stay together** on shaky connections. When a connection suddenly got slow, the
   sound could come up to a second and a half after the picture, for a quarter of a minute. Now
   it is half a second or so, and gone after five to seven seconds. (On the server.)
+- **Server updates reach open apps**: the app stays open in the background for days, and showed the
+  old pages until it was closed. Now it notices an update when it reconnects, and starts its page
+  again when that interrupts nothing. (On the server.)
+- **Which commit runs** shows beside the version in the back office's title and the server's log,
+  and at the bottom of the app's Settings for the pages it has open. On a phone, the back office's
+  title has two lines: the name, and the version under it. (On the server.)
+- Android: **Say who is calling** says the name every 3 seconds until the ringing ends. It paused
+  for 5 seconds between two, so whoever answered soon heard it once. (Needs this version.)
 - A camera sends at most 1 Mbit/s, enough for a face in 720p: less mobile data. (On the server.)
 - **Ask to see their screen** shows that it waits for an answer, and says when the question didn't
   arrive or nobody answered for a minute. Someone who said no is asked again the next time; only
