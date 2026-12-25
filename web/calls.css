@@ -70,7 +70,7 @@ a.settings-row { text-decoration: none; }
   border: 1px solid var(--border); border-radius: 22px; background: var(--surface); color: var(--text); cursor: pointer;
 }
 .big-contact { display: flex; } /* as tall as the one beside it */
-.big-contact .there { font-size: 15px; }
+.big-contact .there, #contact-there .there { font-size: 13px; }
 .big-missed { color: var(--danger-text); font-weight: 600; font-size: 15px; }
 .big-missed svg { display: inline; width: 18px; height: 18px; vertical-align: -4px; margin-inline-end: 4px; }
 .big-contact button:active { background: var(--surface-2); }
@@ -119,9 +119,9 @@ label.settings-row, .settings-row label { cursor: pointer; color: var(--text); f
 .row-sub span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .row-sub svg { width: 14px; height: 14px; }
 .row-sub.online { color: var(--ok); }
-.row.missed .row-title, .row.missed .row-sub { color: var(--danger-text); }
+.row.missed .row-title, .row-sub.missed { color: var(--danger-text); }
 /* What time it is where they are, if that isn't the time here. */
-.there { color: var(--muted); font-size: 13px; }
+.there { color: var(--violet); font-size: 12px; }
 .there:empty { display: none; }
 /* Recent: a heading a day; the time beside the name, so that a long line can't push it out. */
 .day h2 { margin: 0; padding: 18px 16px 6px; color: var(--muted); font-size: 13px; font-weight: 600; }
@@ -132,6 +132,7 @@ label.settings-row, .settings-row label { cursor: pointer; color: var(--text); f
 .row-count { unicode-bidi: isolate; margin-inline-start: 6px; }
 .row-more { display: flex; flex-direction: column; gap: 2px; }
 .row-more .row-when { margin-inline-start: auto; }
+.row-more .status { white-space: normal; } /* beside its time: two lines rather than cut */
 button.row-main { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
 /* No account yet: grey, nothing to call */
 .not-joined .avatar { filter: grayscale(1); opacity: .5; }

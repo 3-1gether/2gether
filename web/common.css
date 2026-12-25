@@ -25,6 +25,7 @@
   --danger-bg: rgb(239 68 88 / .14);
   --warn: #e0b341;
   --warn-bg: rgb(224 179 65 / .12);
+  --violet: #b8a2ff;
   --ok: #3ddc97;
   --ok-bg: rgb(61 220 151 / .12);
   --hover: rgb(255 255 255 / .025);
@@ -54,6 +55,7 @@
   --danger-bg: rgb(217 45 68 / .1);
   --warn: #9a6a00;
   --warn-bg: rgb(224 179 65 / .18);
+  --violet: #6d43c9;
   --ok: #10865a;
   --ok-bg: rgb(16 134 90 / .1);
   --hover: rgb(0 0 0 / .03);

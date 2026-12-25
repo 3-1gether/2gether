@@ -5,6 +5,14 @@ and on the server (the calls app and back office come from the server, so a serv
 every phone without a new app). The iOS app is source only, not built or released yet; it carries
 the same version.
 
+## Unreleased
+
+- **Recent merges all calls with the same person** that follow each other on one day: incoming,
+  outgoing and missed together, "Alice (3)". A tap shows each, the missed ones in red. Group calls
+  keep their own row. (On the server.)
+- **The time where a contact lives** has its own colour, violet, instead of the grey of "last
+  seen", and is a little smaller. (On the server.)
+
 ## 1.9.12 (2026-12-24)
 
 - **The ringing always stops**: with "Say who is calling" switched on, declining or answering just

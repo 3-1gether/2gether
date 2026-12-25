@@ -1403,14 +1403,14 @@ function describe(h) {
     }
 }
 
-/** Recent's rows: calls with one person after another, on one day, one way, and all missed or
- *  none, share a row. Not group calls: each names who was in it. */
+/** Recent's rows: calls with one person after another on one day share a row. Not group calls:
+ *  each names who was in it. */
 function historyRows() {
     let rows = [];
     for(let h of historyEntries) {
         let last = rows.at(-1)?.at(-1);
-        if(last && last.peer === h.peer && last.direction === h.direction && isMissed(last) === isMissed(h) &&
-           !last.with?.length && !h.with?.length && new Date(last.started).toDateString() === new Date(h.started).toDateString())
+        if(last && last.peer === h.peer && !last.with?.length && !h.with?.length &&
+           new Date(last.started).toDateString() === new Date(h.started).toDateString())
             rows.at(-1).push(h);
         else
             rows.push([h]);
@@ -1436,7 +1436,7 @@ function renderHistory() {
         li.dataset.id = h.id;
         li.dataset.username = h.peer;
         let line = h => {
-            let sub = el('span', 'row-sub');
+            let sub = el('span', 'row-sub' + (isMissed(h) ? ' missed' : ''));
             sub.append(icon(h.direction === 'in' ? 'arrow-in' : 'arrow-out'), el('span', 'status', describe(h)));
             return sub;
         };

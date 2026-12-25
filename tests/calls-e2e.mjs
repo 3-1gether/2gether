@@ -1203,8 +1203,8 @@ try {
   await step('history: missed calls highlighted, call back', async () => {
     await bob.waitFor(`${visible('#missed-badge')} && Number(${text('#missed-badge')}) >= 2`, 'missed badge');
     await bob.click('#tab-history');
-    await bob.waitFor(visible('#history') + ` && document.querySelectorAll('#history .row').length >= 6`, 'history listed');
-    const rows = await bob.ev(`[...document.querySelectorAll('#history .row')].map((r) => ({ missed: r.classList.contains('missed'), text: r.querySelector('.status').textContent, peer: r.querySelector('.row-title').textContent }))`);
+    await bob.waitFor(visible('#history') + ` && document.querySelectorAll('#history .status').length >= 6`, 'history listed');
+    const rows = await bob.ev(`[...document.querySelectorAll('#history .row-sub')].map((r) => ({ missed: r.classList.contains('missed'), text: r.querySelector('.status').textContent, peer: r.closest('.row').querySelector('.row-title').textContent }))`);
     const missed = rows.filter((r) => r.missed);
     if (missed.length < 2 || !missed.every((r) => r.text.startsWith('Missed'))) throw new Error(JSON.stringify(rows));
     if (!rows.some((r) => !r.missed && r.text.startsWith('Incoming video call, '))) throw new Error(`no completed call: ${JSON.stringify(rows)}`);
@@ -1216,19 +1216,21 @@ try {
         cut: all.flatMap((r) => [...r.querySelectorAll('.row-when, .status')]).filter((e) => e.scrollWidth > e.clientWidth && e.clientWidth).map((e) => e.textContent) }; })()`);
     if (list.first !== 'Today' || list.shown !== list.calls || list.cut.length) throw new Error(JSON.stringify(list));
     await bob.shot('history-phone');
-    // Calls after one another on one day, one way, share a row; a tap shows each.
+    // Calls with one person after one another on one day share a row, whichever way and missed or
+    // not, but a group call never does; a tap shows each, the missed ones in red.
     const at = (day, hour) => `new Date(2026, 5, ${day}, ${hour}, 5).toISOString()`;
     const entry = (id, day, hour, more = '') => `{ id: '${id}', peer: 'mia', name: 'Mia', avatar: 0, direction: 'in', status: 'missed', video: false, started: ${at(`${day}`, hour)}${more} }`;
     const grouped = await bob.ev(`(() => { window.realHistory = historyEntries;
-      historyEntries = [${entry('a', 9, 15)}, ${entry('b', 9, 14, ', video: true')}, ${entry('c', 9, 13)}, ${entry('d', 9, 12, ", direction: 'out'")}, ${entry('e', 8, 12, ", direction: 'out'")}];
+      historyEntries = [${entry('a', 9, 15)}, ${entry('b', 9, 14, ', video: true')}, ${entry('c', 9, 13)}, ${entry('d', 9, 12, ", direction: 'out'")}, ${entry('e', 8, 12, ", direction: 'out'")}, ${entry('f', 8, 11, ", with: [{ username: 'sam', name: 'Sam' }]")}];
       renderHistory();
       const row = document.querySelector('#history .row'), main = row.querySelector('button.row-main'), more = row.querySelector('.row-more');
       const before = [document.querySelectorAll('#history .row').length, document.querySelectorAll('#history .day').length, row.querySelector('.row-count').textContent, more.hidden, main.getAttribute('aria-expanded')].join();
       main.click(); renderHistory(); // stays open when the list is drawn again
       const now = document.querySelector('#history .row .row-more');
       return [before, now.hidden, now.querySelectorAll('.status').length, now.querySelector('.status').textContent,
+        [...document.querySelectorAll('#history .row:has(.row-count) .row-sub')].map((e) => +e.classList.contains('missed')).join(''),
         [...now.querySelectorAll('.row-when, .status')].filter((e) => !e.clientWidth || e.scrollWidth > e.clientWidth).length].join(); })()`);
-    if (grouped !== '3,2,(3),true,false,false,2,Missed video call,0') throw new Error(`grouped: ${grouped}`);
+    if (grouped !== '3,2,(4),true,false,false,3,Missed video call,1110,0') throw new Error(`grouped: ${grouped}`);
     await bob.shot('history-grouped');
     // Simple mode has no Recent: a missed call is on the photo, until the next call between them.
     const onPhoto = `document.querySelector('#contacts .big-missed')?.textContent ?? ''`;
