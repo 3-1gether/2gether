@@ -64,21 +64,30 @@ a.settings-row { text-decoration: none; }
 .fab svg { width: 26px; height: 26px; }
 #contacts-panel { padding-bottom: 96px; }
 
-/* Simple mode: two big photos a row; one tap calls. */
+/* Simple mode: big photos, one tap calls. Two a row on a phone; one or two people have the screen
+   to themselves, and a tablet's width is used too (--n: how many people). */
+#home.simple { width: 100%; }
 #home.simple .tabs, #home.simple #add-open { display: none; }
 #home.simple #contacts-panel { padding-bottom: 0; }
-#home.simple #contacts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; padding: 16px 16px calc(env(safe-area-inset-bottom) + 16px); }
+#home.simple #contacts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; width: 100%; max-width: min(var(--n) * 440px, 1240px); margin-inline: auto; padding: 16px 16px calc(env(safe-area-inset-bottom) + 16px); }
+@media (max-width: 599px) and (min-height: 700px) {
+  #home.simple #contacts:not(:has(> :nth-child(3))) { grid-template-columns: 1fr; }
+  .big-contact:nth-child(2):last-child, .big-contact:first-child:nth-last-child(2) { --tall: calc(50dvh - 196px); }
+}
+@media (min-width: 600px) { #home.simple #contacts { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); } }
+@media (min-width: 600px) and (orientation: portrait) { #home.simple #contacts:not(:has(> :nth-child(5))) { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
+#home.simple #contacts:not(:has(> :nth-child(2))) { grid-template-columns: 1fr; }
 .big-contact button {
   width: 100%; display: flex; flex-direction: column; align-items: center; gap: 10px; padding: 18px 8px 14px;
   border: 1px solid var(--border); border-radius: 22px; background: var(--surface); color: var(--text); cursor: pointer;
 }
-.big-contact { display: flex; } /* as tall as the one beside it */
+.big-contact { display: flex; container-type: inline-size; --photo: min(77cqw, var(--tall, 40dvh), 340px); } /* as tall as the one beside it */
 .big-contact .there, #contact-there .there { font-size: 13px; }
 .big-missed { color: var(--danger-text); font-weight: 600; font-size: 15px; }
 .big-missed svg { display: inline; width: 18px; height: 18px; vertical-align: -4px; margin-inline-end: 4px; }
 .big-contact button:active { background: var(--surface-2); }
-.big-contact .avatar { width: min(34vw, 150px); height: min(34vw, 150px); font-size: 56px; }
-.big-contact .dot { width: 26px; height: 26px; border-width: 3px; inset-inline-end: 4px; bottom: 4px; }
+.big-contact .avatar { width: var(--photo); height: var(--photo); font-size: calc(var(--photo) * .42); }
+.big-contact .dot { --dot: min(var(--photo) * .19, 36px); width: var(--dot); height: var(--dot); border-width: 3px; inset-inline-end: calc(var(--photo) * .13 - var(--dot) / 2); bottom: calc(var(--photo) * .13 - var(--dot) / 2); }
 /* Looks like a button, at the bottom of every card; the whole card is one. */
 .big-hint {
   display: flex; align-items: center; justify-content: center; gap: 8px; align-self: stretch; min-height: 48px; margin-top: auto; padding: 4px 6px;
@@ -201,6 +210,14 @@ button.row-main { padding: 0; border: 0; background: none; color: inherit; font:
 .round.ok { background: #1fa463; }
 .round.ok:hover { background: #26b872; }
 .incoming .round { width: 70px; height: 70px; }
+/* Simple mode: a wide button with its word on it, beside Decline. */
+.incoming.simple .round { width: 84px; height: 84px; }
+.incoming.simple .round svg { width: 32px; height: 32px; }
+.incoming.simple .ring-actions { gap: 20px; max-width: 440px; }
+.incoming.simple .ring-action:has(.ok) { flex: 1; }
+.incoming.simple .round.ok { width: 100%; border-radius: 99px; display: flex; align-items: center; justify-content: center; gap: 14px; }
+.incoming.simple .round.ok::after { content: attr(aria-label); font-size: 24px; font-weight: 700; }
+.incoming.simple .round.ok + span { display: none; }
 /* The caller's picture full screen; the name and buttons at the bottom, over a shade. */
 .incoming.photo {
   justify-content: flex-end; gap: 48px;
@@ -296,8 +313,8 @@ button.row-main { padding: 0; border: 0; background: none; color: inherit; font:
 @keyframes breathe { 50% { box-shadow: 0 0 0 12px rgb(255 255 255 / .08), 0 0 0 26px rgb(255 255 255 / .03), 0 20px 80px -6px hsl(var(--h) 65% 55% / .85); } }
 @media (prefers-reduced-motion: reduce) { .call.peer-camera-off #call-avatar { animation: none; } }
 .camera-off { display: none; }
-/* Beside the timer, never over video (there is none): a light chip shows on the dark background. */
-.call.peer-camera-off .camera-off { display: inline-flex; align-items: center; gap: 8px; margin-top: 10px; padding: 6px 14px; border-radius: 99px; background: rgb(255 255 255 / .14); color: #fff; font-size: 16px; }
+/* Under the timer, never over video (there is none): a light chip shows on the dark background. */
+.call.peer-camera-off .camera-off { display: flex; width: fit-content; align-items: center; gap: 8px; margin: 10px auto 0; padding: 6px 14px; border-radius: 99px; background: rgb(255 255 255 / .14); color: #fff; font-size: 16px; }
 .camera-off svg { flex: none; width: 20px; height: 20px; }
 .call-info, .call-controls, .call-top { transition: opacity .25s, visibility .25s, translate .3s ease-out; }
 /* A tap hides the buttons and brings them back: they sink away, and spring back one after the
@@ -344,12 +361,12 @@ button.row-main { padding: 0; border: 0; background: none; color: inherit; font:
 /* After hanging up: one tap calls again. Over the add button, for a few seconds. */
 .again {
   position: fixed; z-index: 30; inset-inline: 12px; bottom: calc(env(safe-area-inset-bottom) + 16px); max-width: 480px; margin-inline: auto;
-  display: flex; align-items: center; gap: 12px; padding: 12px 8px 12px 14px;
+  display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px; padding: 12px 8px 12px 14px;
   border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-3); box-shadow: var(--shadow);
 }
 .again[hidden] { display: none; }
-#again-text { flex: 1; min-width: 0; font-size: 14px; overflow-wrap: anywhere; white-space: pre-line; }
-#again-call { flex: none; display: inline-flex; align-items: center; gap: 8px; min-height: 48px; }
+#again-text { min-width: 0; font-size: 15px; overflow-wrap: anywhere; white-space: pre-line; }
+#again-call { grid-row: 2; grid-column: 1 / -1; display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; margin-inline-end: 6px; }
 
 /* ---------- toast ---------- */
 
@@ -359,6 +376,8 @@ button.row-main { padding: 0; border: 0; background: none; color: inherit; font:
   background: var(--surface-3); color: var(--text); box-shadow: var(--shadow); font-size: 14px;
 }
 .call:not([hidden]) ~ .toast { bottom: calc(env(safe-area-inset-bottom) + 136px); }
+.again:not([hidden]) ~ .toast { bottom: calc(env(safe-area-inset-bottom) + 112px); }
+.again:not([hidden]):has(#again-call:not([hidden])) ~ .toast { bottom: calc(env(safe-area-inset-bottom) + 172px); }
 /* Not over the buttons that answer a call. */
 .incoming:not([hidden]) ~ .toast { bottom: auto; top: calc(env(safe-area-inset-top) + 16px); }
 
@@ -391,6 +410,9 @@ button.row-main { padding: 0; border: 0; background: none; color: inherit; font:
 .tile.no-video video { opacity: 0; }
 .tile.no-video .tile-avatar { display: grid; box-shadow: 0 0 0 6px rgb(255 255 255 / .06), 0 14px 40px -8px hsl(var(--h) 65% 50% / .7); }
 .tile.ringing .tile-avatar { animation: breathe 2s ease-in-out infinite; }
+/* Who is talking. */
+.tile::after { content: ""; position: absolute; inset: 0; border-radius: inherit; box-shadow: inset 0 0 0 3px #4ade80; opacity: 0; transition: opacity .25s; pointer-events: none; }
+.tile.talking::after { opacity: 1; }
 .tile-name {
   position: absolute; inset-inline-start: 10px; bottom: 8px; max-width: calc(100% - 20px);
   padding: 2px 10px; border-radius: 99px; background: rgb(0 0 0 / .45); color: #fff; font-size: 13px;

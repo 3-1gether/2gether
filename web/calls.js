@@ -175,12 +175,16 @@ function iconButton(name, label, onclick) {
 }
 
 let toastTimer = null;
+function hideToast() {
+    clearTimeout(toastTimer);
+    $('toast').hidden = true;
+}
 function toast(message) {
     let t = $('toast');
     t.textContent = message;
     t.hidden = false;
     clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { t.hidden = true; }, 4000);
+    toastTimer = setTimeout(hideToast, 4000);
 }
 
 function announce(message) {
@@ -196,13 +200,15 @@ function duration(seconds) {
     return digits((h ? h + ':' : '') + mm + ':' + String(s).padStart(2, '0'));
 }
 
-/** How long a call took: "45 sec", "12 min", "1 hr 5 min" ("12:00" would look like a time). */
-function took(seconds) {
-    let unit = (n, unit) => n.toLocaleString(LANG === 'fa' ? 'fa-IR' : 'en', {style: 'unit', unit, unitDisplay: 'short'});
+/** How long a call took: "45 sec", "12 min", "1 hr 5 min" ("12:00" would look like a time), or
+ *  'long': "1 hour and 5 minutes". */
+function took(seconds, unitDisplay = 'short') {
+    let locale = LANG === 'fa' ? 'fa-IR' : 'en', unit = (n, unit) => n.toLocaleString(locale, {style: 'unit', unit, unitDisplay});
     let s = Math.max(0, Math.round(seconds)), m = Math.round(s / 60), h = Math.floor(m / 60);
     if(s < 60)
         return unit(s, 'second');
-    return [h && unit(h, 'hour'), m % 60 && unit(m % 60, 'minute')].filter(Boolean).join(' ');
+    let parts = [h && unit(h, 'hour'), m % 60 && unit(m % 60, 'minute')].filter(Boolean);
+    return unitDisplay === 'long' ? new Intl.ListFormat(locale).format(parts) : parts.join(' ');
 }
 
 const DAY_MS = 86400000;
@@ -827,8 +833,10 @@ function setSimple(on) {
     $('tap-button').hidden = !on;
     $('settings-button').setAttribute('aria-label', t(on ? 'Settings (touch and hold)' : 'Settings'));
     $('settings-button').title = $('settings-button').getAttribute('aria-label');
-    if(on)
+    if(on) {
         selectTab('contacts');
+        $('contact-dialog').close(); // no cards here, so no removing: the back office can switch while one is open
+    }
     renderContacts();
 }
 
@@ -1103,6 +1111,7 @@ function renderContacts() {
     // Those without an account yet always last; simple mode: where they were put, never moving.
     let sorted = [...contacts].sort((a, b) => (joined(b) - joined(a)) || (simple ? 0 :
         (called(b) - called(a)) || shown(a.name, a.username).localeCompare(shown(b.name, b.username))));
+    ul.style.setProperty('--n', sorted.length);
     for(let c of sorted) {
         let label = shown(c.name, c.username);
         if(simple) {
@@ -1323,7 +1332,7 @@ function confirmDialog(title, text, ok, safe = false) {
     $('confirm-ok').className = 'btn ' + (safe ? 'primary' : 'danger'); // red for what can't be undone
     d.returnValue = '';
     d.showModal();
-    d.querySelector('.dialog-close').focus(); // nothing happens unless chosen
+    $('confirm-no').focus(); // nothing happens unless chosen
     return closing(d).then(v => v === 'ok');
 }
 
@@ -1758,9 +1767,13 @@ function showIncoming(call) {
         t(call.video ? 'Incoming video call' : 'Incoming voice call');
     $('incoming-with').hidden = !others.length;
     $('incoming-with').textContent = others.length ? t('with {names}', {names: others.map(o => shown(o.name, o.username)).join(', ')}) : '';
+    // Simple mode: one large button, which answers as they called; nothing to choose while it rings.
+    $('incoming').classList.toggle('simple', simple);
+    $('accept-voice-wrap').hidden = simple && call.video;
     $('accept-video-wrap').hidden = !call.video;
-    $('accept-voice').setAttribute('aria-label', t(call.video ? 'Accept as a voice call' : 'Accept'));
+    $('accept-voice').setAttribute('aria-label', t(simple ? 'Answer' : call.video ? 'Accept as a voice call' : 'Accept'));
     $('accept-voice-label').textContent = t(call.video ? 'Voice' : 'Accept');
+    $('accept-video').setAttribute('aria-label', t(simple ? 'Answer' : 'Accept with video'));
     $('incoming').hidden = false;
     document.title = t('{name} is calling…', {name: label});
     announce(t(call.video ? 'Incoming video call from {name}' : 'Incoming voice call from {name}', {name: label}));
@@ -2395,14 +2408,15 @@ function gotRemote(s) {
  *  catches up; Chrome does the rest. Never the sound: that would make people talk over each other. */
 function keepLipSync(c, s) {
     const MARGIN = 60, FAR = 150;
-    let held = 0, before = null, aheadBefore = 0, busy = false, wait = 0;
+    let held = 0, before = null, heard = null, aheadBefore = 0, busy = false, wait = 0;
     let timer = setInterval(async () => {
         if(current !== c || !c.remotes || c.remotes.get(s.id) !== s) {
             clearInterval(timer);
             return;
         }
         let receiver = s.pc && s.pc.getReceivers().find(r => r.track && r.track.kind === 'video');
-        if(!receiver || !('jitterBufferTarget' in receiver) || busy)
+        let sync = receiver && 'jitterBufferTarget' in receiver, group = $('call').classList.contains('group');
+        if(!sync && !group || busy)
             return;
         busy = true;
         let playing = {};
@@ -2416,6 +2430,11 @@ function keepLipSync(c, s) {
         }
         busy = false;
         let {audio, video} = playing;
+        if(group)
+            showTalking(s, heard, audio);
+        heard = audio;
+        if(!sync)
+            return;
         // When what is seen and heard now was recorded: the picture later than the sound is ahead.
         let ahead = video && audio ? video.estimatedPlayoutTimestamp - audio.estimatedPlayoutTimestamp : NaN;
         let last = before;
@@ -2441,6 +2460,16 @@ function keepLipSync(c, s) {
             held = 0;
         receiver.jitterBufferTarget = held || null;
     }, 500);
+}
+
+/** A ring around whoever is talking in a call of more people: how loud they were between two
+ *  readings, kept over the pauses between words. */
+function showTalking(s, before, now) {
+    const LOUD = .01, PAUSE = 900;
+    if(Math.sqrt((now?.totalAudioEnergy - before?.totalAudioEnergy) / (now?.totalSamplesDuration - before?.totalSamplesDuration)) > LOUD)
+        s.talked = Date.now();
+    let tile = [...$('grid').children].find(x => x.dataset.key === 's:' + s.id);
+    tile?.classList.toggle('talking', Date.now() - s.talked < PAUSE && s.label !== 'screenshare');
 }
 
 /**
@@ -2690,6 +2719,7 @@ function endCall(reason) {
     let c = current;
     if(!c)
         return;
+    hideToast(); // about the call
     stopScreenShare();
     clearInterval(c.statusTimer);
     c.state = 'ended';
@@ -2752,7 +2782,9 @@ function showOver(c, again) {
     hideAgain();
     let label = shown(c.name, c.peer);
     setAvatar($('again-avatar'), label, c.peer, c.avatar);
-    $('again-text').textContent = `${t('Call ended')}\n${took((Date.now() - c.since) / 1000)}`;
+    let seconds = (Date.now() - c.since) / 1000;
+    $('again-text').textContent = seconds < 60 ? `${t('Call ended')}\n${took(seconds)}` :
+        t('You talked for {time}', {time: took(seconds, 'long')});
     setIcon($('again-call').querySelector('svg'), c.video ? 'video' : 'phone');
     $('again-call').hidden = !again;
     $('again-call').onclick = again;
@@ -2761,9 +2793,13 @@ function showOver(c, again) {
     againTimer = setTimeout(hideAgain, again ? AGAIN_MS : OVER_MS);
 }
 
+/** The call's buttons are felt when pressed (Android). */
+const felt = () => navigator.vibrate?.(25);
+
 $('hangup').onclick = () => {
     let c = current;
     let over = hangup();
+    felt(); // after it: the end of a call stops all vibrating
     // Not from a call of more people: it goes on without us, and this would be another one.
     if(!c || !c.since || c.wasGroup || !$('incoming').hidden)
         return;
@@ -2907,6 +2943,7 @@ draggable($('local-video'), notPreview, nextSelfSize, $('self-icon'));
 draggable($('self-icon'), notPreview, nextSelfSize, $('local-video'));
 
 $('mute').onclick = () => {
+    felt();
     let t = localStream && localStream.getAudioTracks()[0];
     if(t)
         t.enabled = !t.enabled;
@@ -2938,6 +2975,7 @@ function lookForTorch() {
 }
 
 $('camera').onclick = async () => {
+    felt();
     let v = localStream && localStream.getVideoTracks()[0];
     if(v?.torch)
         await setTorch(false); // it would stay on with the camera only paused

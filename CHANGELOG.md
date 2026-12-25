@@ -22,8 +22,16 @@ the same version.
 - **The last calls on a contact's card**, which a tap on the photo in Recent opens too. (On the
   server.)
 - **A swipe** changes between Contacts and Recent. (On the server.)
-- When a call ends, both see the other's photo and how long it took, "Call ended, 12 min". (On the
-  server.)
+- When a call ends, both see the other's photo and how long it took: "You talked for 12 minutes".
+  Messages about the call go with it, instead of covering that. (On the server.)
+- **Simple mode, bigger**: one or two people fill a phone's screen, and a tablet's whole width is
+  used. An incoming call has one wide "Answer" button, which answers a video call with video. A
+  contact's card, where they can be removed, closes when simple mode is turned on from the back
+  office; it can't be opened there. (On the server.)
+- **Who is talking** in a group call has a green ring around their picture. (On the server.)
+- **Mute, Camera and End are felt**: a short vibration when pressed, on Android. (On the server.)
+- Questions such as "Call Alice now?" have a "Not now" button beside the ✕. (On the server.)
+- "Camera off" is on its own line under the call's time. (On the server.)
 - Quieter lists: a contact's username shows on their card, and in the lists only when two contacts
   go by one name, or for someone who isn't a contact. Calls took "12 min", not "12:00"; times are
   "8:06 AM", not "08:06 AM". (On the server.)

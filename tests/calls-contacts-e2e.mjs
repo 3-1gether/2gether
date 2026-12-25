@@ -118,7 +118,7 @@ try {
     await waitFor(visible('#contact-dialog'), "the person's card");
     await ev(`document.getElementById('contact-remove').click(); true`);
     await waitFor(`document.getElementById('confirm-dialog').open && ${text('#confirm-title')}.includes(${JSON.stringify(B)})`, 'confirmation');
-    if (!(await ev(`document.activeElement.matches('#confirm-dialog .dialog-close')`))) throw new Error('the ✕ is not focused');
+    if (!(await ev(`document.activeElement.id === 'confirm-no'`))) throw new Error('"Not now" is not focused');
     await ev(`document.querySelector('#confirm-dialog .dialog-close').click(); true`);
     await waitFor(`!document.getElementById('confirm-dialog').open`, 'dialog closed');
     await sleep(500);

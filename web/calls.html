@@ -143,7 +143,7 @@
   </div>
   <div class="ring-actions">
     <div class="ring-action"><button id="decline" class="round danger" type="button" aria-label="Decline"><svg data-icon="phone-off"></svg></button><span aria-hidden="true">Decline</span></div>
-    <div class="ring-action"><button id="accept-voice" class="round ok" type="button" aria-label="Accept as a voice call"><svg data-icon="phone"></svg></button><span id="accept-voice-label" aria-hidden="true">Voice</span></div>
+    <div class="ring-action" id="accept-voice-wrap"><button id="accept-voice" class="round ok" type="button" aria-label="Accept as a voice call"><svg data-icon="phone"></svg></button><span id="accept-voice-label" aria-hidden="true">Voice</span></div>
     <div class="ring-action" id="accept-video-wrap"><button id="accept-video" class="round ok" type="button" aria-label="Accept with video"><svg data-icon="video"></svg></button><span aria-hidden="true">Video</span></div>
   </div>
 </section>
@@ -334,6 +334,7 @@
     <h2 id="confirm-title"></h2>
     <p id="confirm-text"></p>
     <div class="dialog-actions">
+      <button type="button" class="btn" id="confirm-no" data-close>Not now</button>
       <button value="ok" class="btn danger" id="confirm-ok">Remove</button>
     </div>
   </form>

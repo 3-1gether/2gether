@@ -617,14 +617,18 @@ try {
     const words = `[...document.querySelectorAll('.call-controls .control')].filter((c) => c.offsetWidth).map((c) => { const w = c.lastElementChild, r = w.getBoundingClientRect(), b = c.firstElementChild.getBoundingClientRect();
       return w.scrollWidth <= Math.ceil(r.width) && r.top >= b.bottom && r.bottom <= innerHeight && r.left >= 0 && r.right <= innerWidth ? w.textContent : 'cut: ' + w.textContent; }).join()`;
     await alice.waitFor(`${words} === 'Mute,Camera,Flip,End'`, 'words under the buttons');
+    await alice.ev(`window.felt_ = []; Object.defineProperty(navigator, 'vibrate', { configurable: true, value: (n) => { felt_.push(n); return true; } }); true`);
     await alice.click('#mute');
     await alice.waitFor(`document.getElementById('mute').getAttribute('aria-pressed') === 'true' && !localStream.getAudioTracks()[0].enabled && ${words} === 'Unmute,Camera,Flip,End'`, 'muted');
     await alice.click('#mute');
     await alice.click('#camera');
     await alice.waitFor(`document.getElementById('camera').getAttribute('aria-pressed') === 'true' && !localStream.getVideoTracks()[0].enabled && !${visible('#local-video')}`, 'camera off');
+    if (await alice.ev(`felt_.join()`) !== '25,25,25') throw new Error(`mute, unmute and camera, felt: ${await alice.ev(`felt_.join()`)}`);
     // Bob sees alice's picture, not black video, and is told her camera is off.
     const call = (cls) => `document.getElementById('call').classList.contains('${cls}')`;
     await bob.waitFor(`${call('peer-camera-off')} && !${call('remote-video')} && ${visible('#call-avatar')} && ${visible('#call-camera-off')} && ${text('#call-camera-off')} === 'Camera off'`, 'bob sees her picture');
+    const [timer, chip, mid] = await bob.ev(`[...['#call-timer', '#call-camera-off'].map((s) => document.querySelector(s).getBoundingClientRect().toJSON()), innerWidth / 2]`);
+    if (!(chip.top >= timer.bottom && [timer, chip].every((r) => Math.abs((r.left + r.right) / 2 - mid) < 1))) throw new Error(`"Camera off" not under the timer: ${JSON.stringify([timer, chip])}`);
     await bob.shot('peer-camera-off-phone');
     await alice.click('#camera');
     await alice.waitFor(`localStream.getVideoTracks()[0].enabled && ${visible('#local-video')}`, 'camera on');
@@ -694,10 +698,14 @@ try {
   });
 
   await step('end: both sides leave, history says completed', async () => {
+    await bob.ev(`toast('about the call'); true`);
     await alice.click('#hangup');
     await alice.waitFor(idle, 'alice idle');
+    if (await alice.ev(`felt_.at(-1)`) !== 25) throw new Error('the end button is not felt'); // the end of a call stops all vibrating first
     const over = `${visible('#again')} && /^Call ended\\n(\\d+ hr )?\\d+ (sec|min)$/.test(${text('#again-text')})`;
     await bob.waitFor(`${idle} && ${over} && !${visible('#again-call')}`, 'bob told, with how long it took');
+    if (await bob.ev(visible('#toast'))) throw new Error('a message about the call outlived it');
+    if (!await bob.ev(`(() => { toast('new'); const a = $('toast').getBoundingClientRect(), b = $('again').getBoundingClientRect(); hideToast(); return a.height > 0 && a.bottom <= b.top; })()`)) throw new Error('a message over the "Call ended" card');
     await bob.shot('call-over-phone');
     for (const t of [alice, bob]) {
       const h = (await history(t))[0];
@@ -721,8 +729,15 @@ try {
     await alice.shot('call-again-phone');
     await bob.waitFor(idle, 'bob idle');
     if (await bob.ev(offered)) throw new Error('offered to the other side');
+    // Bob is in simple mode now: one large button to answer, with video as she called.
+    await bob.ev(`setSimple(true); true`);
+    await bob.phone();
     await alice.click('#again-call');
     await bob.waitFor(`${ringingFrom(ALICE)} && ${text('#incoming-kind')} === 'Incoming video call'`, 'bob rings again');
+    const answers = await bob.ev(`[...document.querySelectorAll('.incoming .round.ok')].filter((b) => b.offsetWidth).map((b) => [b.id, getComputedStyle(b, '::after').content, b.nextElementSibling.offsetWidth, b.offsetWidth > 200, ${tappable('#accept-video')}].join()).join('|')`);
+    if (answers !== 'accept-video,"Answer",0,true,true') throw new Error(`simple mode's buttons: ${answers}`);
+    await bob.shot('incoming-simple-phone');
+    await bob.ev(`setSimple(false); true`);
     if (await alice.ev(offered)) throw new Error('still offered in the call');
     await alice.click('#hangup'); // not answered yet
     for (const t of [alice, bob]) await t.waitFor(idle, `${t.name} idle`);
@@ -869,7 +884,13 @@ try {
     const names = await carol.ev(`[...document.querySelectorAll('#grid .tile-name')].map((n) => n.textContent).sort().join()`);
     if (names !== [ALICE, BOB].sort().join()) throw new Error(`carol's tiles: ${names}`);
     if (await carol.ev(text('#call-name')) !== [ALICE, BOB].join(', ') && await carol.ev(text('#call-name')) !== [BOB, ALICE].join(', ')) throw new Error('call title');
+    // A ring around who is talking (the test's microphones beep), none for who is muted.
+    const talking = (name) => `[...document.querySelectorAll('#grid .tile')].find((x) => x.querySelector('.tile-name').textContent === ${JSON.stringify(name)}).classList.contains('talking')`;
+    await carol.waitFor(`${talking(ALICE)} && ${talking(BOB)}`, 'carol sees both talking', 8000);
     await alice.shot('group-call-phone');
+    await bob.click('#mute');
+    await carol.waitFor(`${talking(ALICE)} && !${talking(BOB)}`, 'carol sees only alice talking', 8000);
+    await bob.click('#mute');
   });
 
   await step('adding people: one leaves and the others go on; an add declined; hanging up ends it', async () => {
@@ -1239,9 +1260,23 @@ try {
     // Simple mode has no Recent: a missed call is on the photo, until the next call between them.
     const onPhoto = `document.querySelector('#contacts .big-missed')?.textContent ?? ''`;
     const call = (status, direction) => `{ id: 'x', peer: ${JSON.stringify(ALICE)}, name: '', avatar: 0, direction: '${direction}', status: '${status}', video: true, started: new Date().toISOString() }`;
+    // Contacts' cards, where they can be removed, are not in simple mode, not even one open when it starts.
+    await bob.ev(`showContact(${JSON.stringify(ALICE)}); true`);
+    await bob.waitFor(visible('#contact-remove'), "alice's card");
     await bob.ev(`historyEntries = [${call('missed', 'in')}]; setSimple(true); true`);
+    if (await bob.ev(visible('#contact-dialog'))) throw new Error('a card still open in simple mode');
     if (!/^Called you at \d?\d:\d\d/.test(await bob.ev(onPhoto))) throw new Error(`missed, in simple mode: ${await bob.ev(onPhoto)}`);
     await bob.shot('simple-missed');
+    // The photos fill the screen: [people, width, height] => how many a row, and the least width of a photo.
+    for (const [n, width, height, columns, least] of [[1, 390, 844, 1, 270], [2, 390, 844, 1, 210], [2, 360, 640, 2, 115], [4, 390, 844, 2, 125], [4, 800, 1280, 2, 280], [4, 1280, 800, 4, 210], [6, 800, 1280, 3, 180]]) {
+      await bob.page.call('Emulation.setDeviceMetricsOverride', { width, height, deviceScaleFactor: 1, mobile: true });
+      const r = await bob.ev(`(() => { const saved = contacts; contacts = Array.from({ length: ${n} }, (_, i) => ({ ...saved[0], username: 'u' + i, name: 'Mia' })); renderContacts();
+        const b = [...document.querySelectorAll('#contacts .big-contact')].map((x) => x.getBoundingClientRect()), p = document.querySelector('.big-contact .avatar').getBoundingClientRect(), d = document.querySelector('.big-contact .dot').getBoundingClientRect();
+        const edge = Math.hypot(d.x + d.width / 2 - p.x - p.width / 2, d.y + d.height / 2 - p.y - p.height / 2) / (p.width / 2);
+        const r = { columns: b.filter((x) => x.top === b[0].top).length, photo: p.width, bottom: b.at(-1).bottom, wide: document.documentElement.scrollWidth, edge }; contacts = saved; renderContacts(); return r; })()`);
+      if (r.columns !== columns || r.photo < least || r.bottom > height || r.wide > width || Math.abs(r.edge - 1) > .1) throw new Error(`simple mode, ${n} on ${width}x${height}: ${JSON.stringify(r)}`);
+    }
+    await bob.phone();
     await bob.ev(`historyEntries.unshift(${call('completed', 'out')}); renderContacts(); true`);
     if (await bob.ev(onPhoto)) throw new Error('still "Called you" after a call back');
     await bob.ev(`historyEntries = realHistory; setSimple(false); selectTab('history'); renderHistory(); true`);
@@ -1279,8 +1314,9 @@ try {
     const call = `${contactButton(BOB, 'call-voice')}.click(); true`, asked = `${visible('#confirm-dialog')} && ${text('#confirm-text')}.includes('asleep')`;
     await alice.ev(`historyEntries = []; ${call}`, true);
     await alice.waitFor(asked, 'asked');
+    if (await alice.ev(`document.activeElement.textContent`) !== 'Not now') throw new Error('"Not now" is not what Enter presses');
     await alice.shot('night-asked');
-    await alice.click('#confirm-dialog .dialog-close');
+    await alice.click('#confirm-no');
     await sleep(300);
     if (!await alice.ev(idle)) throw new Error('called all the same');
     await alice.ev(`historyEntries = []; ${call}`, true);
@@ -1299,14 +1335,22 @@ try {
   });
 
   await step('how long calls took, in words; a photo in Recent opens the card with the last calls; a swipe changes the tab', async () => {
-    const words = await alice.ev(`[0, 45, 59.6, 720, 3590, 3900].map(took).join('|')`);
+    const words = await alice.ev(`[0, 45, 59.6, 720, 3590, 3900].map((s) => took(s)).join('|')`);
     if (words !== '0 sec|45 sec|1 min|12 min|1 hr|1 hr 5 min') throw new Error(words);
+    const over = await alice.ev(`[8, 60, 2520, 3900].map((s) => { showOver({ peer: ${JSON.stringify(BOB)}, since: Date.now() - s * 1000 }); return $('again-text').textContent; }).join('|')`);
+    if (over !== 'Call ended\n8 sec|You talked for 1 minute|You talked for 42 minutes|You talked for 1 hour and 5 minutes') throw new Error(over);
+    await alice.shot('call-over-long');
+    await alice.ev(`hideAgain(); true`);
     const swipe = async (from, to, dy = 0) => {
       const at = (type, x, y) => alice.page.call('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
       await at('touchStart', from, 500); await at('touchMove', (from + to) / 2, 500 + dy / 2); await at('touchMove', to, 500 + dy); await at('touchEnd');
     };
     const recent = visible('#history-panel');
     await alice.phone();
+    // With "Call again" too: the words on one line, the button under them, a message above it all.
+    const card = await alice.ev(`(() => { showOver({ peer: ${JSON.stringify(BOB)}, since: Date.now() - 3900000 }, () => {}); toast('new'); const r = (id) => $(id).getBoundingClientRect();
+      const x = [r('again-text').height < 30, r('again-call').top >= r('again-text').bottom, r('again-close').top < r('again-call').top, r('toast').bottom <= r('again').top, r('again').right <= innerWidth].join(); hideAgain(); hideToast(); return x; })()`);
+    if (card !== 'true,true,true,true,true') throw new Error(`the card with "Call again": ${card}`);
     await swipe(200, 170);
     await swipe(300, 200, 90);
     await swipe(5, 200);
@@ -1642,6 +1686,8 @@ try {
     })()`);
     if (!(gap >= 4)) throw new Error(`name and username gap in Persian: ${gap}px`);
     await bob.shot('home-persian-phone');
+    const over = await bob.ev(`(() => { showOver({ peer: 'ladan', since: Date.now() - 3900000 }); const s = $('again-text').textContent.replace(/[\\u2068\\u2069]/g, ''); hideAgain(); return s; })()`);
+    if (over !== '۱ ساعت و ۵ دقیقه با هم حرف زدید') throw new Error(`a call that ended, in Persian: ${over}`);
     await bob.click('#settings-button');
     await bob.waitFor(`${visible('#settings')} && document.getElementById('lang-value').textContent === 'مانند دستگاه' && document.getElementById('settings-title').textContent === 'تنظیمات'`, 'settings in Persian, following the device');
     await bob.shot('settings-persian-phone');
