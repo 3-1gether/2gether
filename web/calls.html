@@ -53,13 +53,26 @@
 
   <section id="contacts-panel" role="tabpanel" aria-labelledby="tab-contacts">
     <ul id="contacts" class="list" aria-label="Contacts"></ul>
-    <p id="contacts-empty" class="empty muted" hidden>No contacts yet. Add someone by their exact username.</p>
+    <div id="contacts-empty" class="empty muted" hidden>
+      <svg class="empty-art" viewBox="0 -3 120 74" aria-hidden="true">
+        <g id="two-friends" fill="none" stroke="#fff" stroke-width="3" stroke-linecap="round">
+          <path d="M50 15q10-8 20 0M42 6q18-13 36 0" stroke="currentColor"/>
+          <circle cx="34" cy="45" r="25" fill="#7c93ff" stroke="none"/><path d="M26 41v.1M42 41v.1" stroke-width="5"/><path d="M26 50q8 8 16 0"/>
+          <circle cx="86" cy="45" r="25" fill="#9b7bff" stroke="none"/><path d="M78 41v.1M94 41v.1" stroke-width="5"/><path d="M78 50q8 8 16 0"/>
+        </g>
+      </svg>
+      <p id="contacts-empty-text">No contacts yet. Add someone by their exact username.</p>
+      <button id="empty-add" class="btn primary" type="button" aria-haspopup="dialog">Add a contact</button>
+    </div>
     <button id="add-open" class="fab" type="button" aria-haspopup="dialog" aria-label="Add a contact" title="Add a contact"><svg data-icon="user-plus"></svg></button>
   </section>
 
   <section id="history-panel" role="tabpanel" aria-labelledby="tab-history" hidden>
     <ul id="history" class="list" aria-label="Recent calls"></ul>
-    <p id="history-empty" class="empty muted" hidden>No calls yet.</p>
+    <div id="history-empty" class="empty muted" hidden>
+      <svg class="empty-art" viewBox="0 -3 120 74" aria-hidden="true"><use href="#two-friends"/></svg>
+      <p>No calls yet.</p>
+    </div>
   </section>
 </main>
 
@@ -238,6 +251,7 @@
       <button id="contact-voice" type="button" class="btn"><svg data-icon="phone"></svg><span>Voice call</span></button>
       <button id="contact-video" type="button" class="btn primary"><svg data-icon="video"></svg><span>Video call</span></button>
     </div>
+    <ul id="contact-calls" class="card-calls" aria-label="Recent calls"></ul>
     <button id="contact-remove" type="button" class="btn ghost danger-text">Remove from contacts</button>
   </form>
 </dialog>
@@ -341,7 +355,7 @@
 </dialog>
 
 <div id="again" class="again" role="status" hidden>
-  <span id="again-avatar" class="avatar small" aria-hidden="true"></span>
+  <span id="again-avatar" class="avatar" aria-hidden="true"></span>
   <span id="again-text"></span>
   <button id="again-call" class="btn primary" type="button"><svg data-icon="phone"></svg><span>Call again</span></button>
   <button id="again-close" class="icon-btn subtle" type="button" aria-label="Close" title="Close"><svg data-icon="x"></svg></button>

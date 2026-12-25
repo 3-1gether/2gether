@@ -1475,7 +1475,7 @@ async fn adding_people() {
         act(&b, &id, "add", json!({"to": "carol"})).await.0,
         StatusCode::NO_CONTENT
     );
-    let with = json!([{"username": "alice", "name": ""}]);
+    let with = json!([{"username": "alice", "name": "", "avatar": 0}]);
     assert_eq!(
         ec.pending(),
         vec![
@@ -1538,7 +1538,7 @@ async fn adding_people() {
     let entry = |h: Vec<Value>| h.into_iter().find(|e| e["id"] == id.as_str()).unwrap();
     assert_eq!(
         entry(history(&a).await)["with"],
-        json!([{"username": "carol", "name": ""}])
+        json!([{"username": "carol", "name": "", "avatar": 0}])
     );
     assert_eq!(history(&c).await[0]["status"], "active");
 

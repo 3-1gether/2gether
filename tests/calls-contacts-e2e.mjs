@@ -105,8 +105,8 @@ try {
     await fill('#auth-username', A);
     await fill('#auth-password', PW);
     await ev(`document.getElementById('auth-form').requestSubmit(); true`);
-    await waitFor(visible('#add-open'), 'contacts screen');
-    await ev(`document.getElementById('add-open').click(); true`);
+    await waitFor(visible('#empty-add'), 'contacts screen, empty');
+    await ev(`document.getElementById('empty-add').click(); true`);
     await waitFor(visible('#add-form'), 'add dialog');
     await fill('#add-username', B);
     await ev(`document.getElementById('add-form').requestSubmit(); true`);

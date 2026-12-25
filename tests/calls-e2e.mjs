@@ -418,23 +418,24 @@ try {
     if (got !== 'none,none,text,text') throw new Error(got);
   });
   await step('contacts by exact username, with presence', async () => {
-    await alice.waitFor(`${visible('#contacts-empty')}`, 'no contacts yet');
-    // The round button at the bottom corner asks for the username.
-    const fab = await alice.ev(`(() => { const r = document.getElementById('add-open').getBoundingClientRect(); return r.bottom > innerHeight - 100 && r.right > innerWidth / 2; })()`);
-    if (!fab) throw new Error('the add button is not at the bottom right');
-    await alice.click('#add-open');
+    // With none yet, a button in the middle asks for the username; then a round one at the bottom corner.
+    await alice.waitFor(`${visible('#contacts-empty')} && ${visible('#empty-add')} && !${visible('#add-open')}`, 'no contacts yet');
+    await alice.shot('no-contacts');
+    await alice.click('#empty-add');
     await alice.fill('#add-username', `nobody-${RUN}`);
     await alice.ev(`document.getElementById('add-form').requestSubmit(); true`, true);
     await alice.waitFor(`${text('#add-error')}.includes('There is no user') && document.getElementById('add-dialog').open`, 'unknown user refused');
     await alice.click('#add-dialog .dialog-close');
     await addContact(alice, BOB);
+    const fab = await alice.ev(`(() => { const r = document.getElementById('add-open').getBoundingClientRect(); return !${visible('#contacts-empty')} && r.bottom > innerHeight - 100 && r.right > innerWidth / 2; })()`);
+    if (!fab) throw new Error('the add button is not at the bottom right');
     await alice.waitFor(`${contactRow(BOB)}.querySelector('.row-sub').textContent === 'Online' && !!${contactRow(BOB)}.querySelector('.dot.online')`, 'bob online');
     await addContact(bob, ALICE);
     await addContact(carol, BOB);
     await addContact(alice, CAROL);
     // presence follows the event socket
     await carol.goto('about:blank');
-    await alice.waitFor(`/^Seen \\d\\d:\\d\\d/.test(${contactRow(CAROL)}.querySelector('.row-sub').textContent)`, 'carol offline');
+    await alice.waitFor(`/^Seen \\d?\\d:\\d\\d/.test(${contactRow(CAROL)}.querySelector('.row-sub').textContent)`, 'carol offline');
     await carol.goto(APP);
     await alice.waitFor(`${contactRow(CAROL)}.querySelector('.row-sub').textContent === 'Online'`, 'carol back online');
     const labels = await alice.ev(`[...${contactRow(BOB)}.querySelectorAll('button')].map((b) => b.getAttribute('aria-label'))`);
@@ -695,7 +696,9 @@ try {
   await step('end: both sides leave, history says completed', async () => {
     await alice.click('#hangup');
     await alice.waitFor(idle, 'alice idle');
-    await bob.waitFor(idle + ` && ${toast('Call ended')}`, 'bob told');
+    const over = `${visible('#again')} && /^Call ended\\n(\\d+ hr )?\\d+ (sec|min)$/.test(${text('#again-text')})`;
+    await bob.waitFor(`${idle} && ${over} && !${visible('#again-call')}`, 'bob told, with how long it took');
+    await bob.shot('call-over-phone');
     for (const t of [alice, bob]) {
       const h = (await history(t))[0];
       if (h.id !== videoCallId || h.status !== 'completed' || !h.answered || !h.ended || !h.video) throw new Error(`${t.name}: ${JSON.stringify(h)}`);
@@ -706,7 +709,7 @@ try {
   });
 
   await step('call again: offered to who hung up, for a while; not to the other side, nor after a call that was never answered', async () => {
-    const offered = visible('#again');
+    const offered = visible('#again-call');
     await alice.ev(`${contactButton(BOB, 'call-video')}.click(); true`, true);
     await bob.waitFor(ringingFrom(ALICE), 'bob rings');
     await bob.click('#accept-video');
@@ -726,7 +729,7 @@ try {
     if (await alice.ev(offered)) throw new Error('offered for a call nobody answered');
     // It goes by itself.
     await alice.ev(`$('again').hidden = false; againTimer = setTimeout(hideAgain, 300); true`);
-    await alice.waitFor(`!${offered}`, 'gone');
+    await alice.waitFor(`!${visible('#again')}`, 'gone');
     await alice.page.call('Emulation.clearDeviceMetricsOverride');
   });
 
@@ -1229,14 +1232,15 @@ try {
       const now = document.querySelector('#history .row .row-more');
       return [before, now.hidden, now.querySelectorAll('.status').length, now.querySelector('.status').textContent,
         [...document.querySelectorAll('#history .row:has(.row-count) .row-sub')].map((e) => +e.classList.contains('missed')).join(''),
+        document.querySelectorAll('#history .pair .avatar').length, document.querySelectorAll('#history .photo-open').length,
         [...now.querySelectorAll('.row-when, .status')].filter((e) => !e.clientWidth || e.scrollWidth > e.clientWidth).length].join(); })()`);
-    if (grouped !== '3,2,(4),true,false,false,3,Missed video call,1110,0') throw new Error(`grouped: ${grouped}`);
+    if (grouped !== '3,2,(4),true,false,false,3,Missed video call,1110,2,0,0') throw new Error(`grouped: ${grouped}`);
     await bob.shot('history-grouped');
     // Simple mode has no Recent: a missed call is on the photo, until the next call between them.
     const onPhoto = `document.querySelector('#contacts .big-missed')?.textContent ?? ''`;
     const call = (status, direction) => `{ id: 'x', peer: ${JSON.stringify(ALICE)}, name: '', avatar: 0, direction: '${direction}', status: '${status}', video: true, started: new Date().toISOString() }`;
     await bob.ev(`historyEntries = [${call('missed', 'in')}]; setSimple(true); true`);
-    if (!/^Called you at \d\d:\d\d/.test(await bob.ev(onPhoto))) throw new Error(`missed, in simple mode: ${await bob.ev(onPhoto)}`);
+    if (!/^Called you at \d?\d:\d\d/.test(await bob.ev(onPhoto))) throw new Error(`missed, in simple mode: ${await bob.ev(onPhoto)}`);
     await bob.shot('simple-missed');
     await bob.ev(`historyEntries.unshift(${call('completed', 'out')}); renderContacts(); true`);
     if (await bob.ev(onPhoto)) throw new Error('still "Called you" after a call back');
@@ -1257,10 +1261,68 @@ try {
     const there = `${contactRow(BOB)}.querySelector('.there').textContent`;
     if (await alice.ev(there)) throw new Error('a local time in the same time zone');
     await bob.ev(`api('PUT', 'timezone', { timezone: 'Pacific/Kiritimati' }).then(() => true)`);
-    await alice.waitFor(`/\\d\\d:\\d\\d.* there$/.test(${there}) && ${there} === timeThere('Pacific/Kiritimati')`, "the time where bob is");
+    await alice.waitFor(`/\\d?\\d:\\d\\d.* there$/.test(${there}) && ${there} === timeThere('Pacific/Kiritimati')`, "the time where bob is");
     await alice.shot('time-there');
     await bob.ev(`api('PUT', 'timezone', { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }).then(() => true)`);
     await alice.waitFor(`${there} === ''`, 'bob back in the same time zone');
+  });
+
+  await step('night where they are: a moon, and it asks before calling, unless they were just in touch', async () => {
+    const zoneAt = (hour) => { const off = ((hour - new Date().getUTCHours() + 36) % 24) - 12; return `Etc/GMT${off > 0 ? '-' : '+'}${Math.abs(off)}`; };
+    const here = await bob.ev(`Intl.DateTimeFormat().resolvedOptions().timeZone`), moon = `${contactRow(BOB)}.querySelector('.there [data-icon=moon]')`;
+    const [day, night] = await alice.ev(`[${JSON.stringify([12, 13].map(zoneAt))}, ${JSON.stringify([3, 4].map(zoneAt))}].map((z) => z.find(timeThere))`);
+    const move = (zone) => bob.ev(`api('PUT', 'timezone', { timezone: ${JSON.stringify(zone)} }).then(() => true)`);
+    await move(day);
+    await alice.waitFor(`${contactRow(BOB)}.querySelector('.there').textContent && !${moon}`, 'day there');
+    await move(night);
+    await alice.waitFor(`!!${moon}`, 'the moon');
+    const call = `${contactButton(BOB, 'call-voice')}.click(); true`, asked = `${visible('#confirm-dialog')} && ${text('#confirm-text')}.includes('asleep')`;
+    await alice.ev(`historyEntries = []; ${call}`, true);
+    await alice.waitFor(asked, 'asked');
+    await alice.shot('night-asked');
+    await alice.click('#confirm-dialog .dialog-close');
+    await sleep(300);
+    if (!await alice.ev(idle)) throw new Error('called all the same');
+    await alice.ev(`historyEntries = []; ${call}`, true);
+    await alice.waitFor(asked, 'asked again');
+    await alice.click('#confirm-ok');
+    await bob.waitFor(`${ringingFrom(ALICE)} && document.getElementById('incoming-avatar').getBoundingClientRect().width >= 200`, 'bob rings, her initial large');
+    await alice.click('#hangup');
+    for (const t of [alice, bob]) await t.waitFor(idle, `${t.name} idle`);
+    // He called a moment ago: awake.
+    await alice.ev(`historyEntries = [{ id: 'x', peer: ${JSON.stringify(BOB)}, direction: 'in', status: 'missed', started: new Date().toISOString() }]; ${call}`, true);
+    await bob.waitFor(ringingFrom(ALICE), 'bob rings without a question');
+    await alice.click('#hangup');
+    for (const t of [alice, bob]) await t.waitFor(idle, `${t.name} idle`);
+    await move(here);
+    await alice.waitFor(`${contactRow(BOB)}.querySelector('.there').textContent === ''`, 'bob back');
+  });
+
+  await step('how long calls took, in words; a photo in Recent opens the card with the last calls; a swipe changes the tab', async () => {
+    const words = await alice.ev(`[0, 45, 59.6, 720, 3590, 3900].map(took).join('|')`);
+    if (words !== '0 sec|45 sec|1 min|12 min|1 hr|1 hr 5 min') throw new Error(words);
+    const swipe = async (from, to, dy = 0) => {
+      const at = (type, x, y) => alice.page.call('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
+      await at('touchStart', from, 500); await at('touchMove', (from + to) / 2, 500 + dy / 2); await at('touchMove', to, 500 + dy); await at('touchEnd');
+    };
+    const recent = visible('#history-panel');
+    await alice.phone();
+    await swipe(200, 170);
+    await swipe(300, 200, 90);
+    await swipe(5, 200);
+    if (await alice.ev(recent)) throw new Error('a short, slanted or edge swipe changed the tab');
+    await swipe(300, 120);
+    await alice.waitFor(recent, 'Recent after a swipe');
+    await alice.ev(`document.querySelector('#history .photo-open').click(); true`, true);
+    await alice.waitFor(`${visible('#contact-dialog')} && document.querySelectorAll('#contact-calls li').length === Math.min(3, historyEntries.filter((h) => h.peer === document.getElementById('contact-dialog').dataset.username).length)`, 'the card with the last calls');
+    await alice.shot('card-from-recent-phone');
+    await alice.click('#contact-dialog .dialog-close');
+    await swipe(120, 300);
+    await alice.waitFor(`!${recent}`, 'Contacts after a swipe back');
+    await swipe(120, 300); // not the browser's way back
+    await sleep(500);
+    if (!await alice.ev(visible('#home'))) throw new Error('a swipe left the page');
+    await alice.page.call('Emulation.clearDeviceMetricsOverride');
   });
 
   await step('deep links: #accept=<id> and #decline=<id>', async () => {
@@ -1326,8 +1388,13 @@ try {
     await alice.shot('named-phone');
     await alice.click('#settings-back');
     await alice.waitFor(visible('#home'), 'back home');
-    // Bob has alice as a contact: he sees it at once, with her username kept visible.
-    await bob.waitFor(`${aliceRow('title')} === ${JSON.stringify(NAME + ALICE)} && ${aliceRow('username')} === ${JSON.stringify(ALICE)} && ${aliceRow('sub')} === 'Online'`, 'bob sees the name, then the username');
+    // Bob has alice as a contact: he sees it at once, and her username too once another contact goes
+    // by that name, or in Recent for someone who isn't a contact (anyone can pick any name).
+    await bob.waitFor(`${aliceRow('title')} === ${JSON.stringify(NAME)} && ${aliceRow('sub')} === 'Online'`, 'bob sees the name');
+    const named = await bob.ev(`(() => { const real = contacts, title = (n) => rowTitle(${JSON.stringify(NAME)}, n).textContent;
+      contacts = [...real, { username: 'mallory', name: ${JSON.stringify(` ${NAME.toUpperCase()}`)} }];
+      const two = title(${JSON.stringify(ALICE)}); contacts = real; return [two, title('mallory')].join('|'); })()`);
+    if (named !== `${NAME}${ALICE}|${NAME}mallory`) throw new Error(`who goes by that name: ${named}`);
     await alice.ev(`${contactButton(BOB, 'call-voice')}.click(); true`, true);
     await bob.waitFor(ringingFrom(NAME) + ` && ${visible('#incoming-username')} && ${text('#incoming-username')} === ${JSON.stringify(ALICE)}`, 'bob rings with the name');
     await bob.shot('incoming-named-phone');
@@ -1565,7 +1632,7 @@ try {
     // A Latin name and username stay apart, the name first (on the right).
     const gap = await bob.ev(`(() => {
       const saved = contacts;
-      contacts = [{username: 'ladan.a', name: 'Ladan', avatar: 0, online: false, seen: 0}];
+      contacts = ['ladan.a', 'ladan.b'].map((username) => ({username, name: 'Ladan', avatar: 0, online: false, seen: 0}));
       renderContacts();
       const title = document.querySelector('#contacts .row-title');
       const r = document.createRange(); r.selectNodeContents(title.firstChild);
@@ -1639,7 +1706,7 @@ try {
     await bob.waitFor(visible('#auth-form') + ` && bridgeCalls.at(-1)[0] === 'signedOut'`, 'bob signed out, the app told');
     const bridge = await bob.ev(`bridgeCalls.map((c) => c.join(':'))`);
     if (bridge.at(-2) !== 'unregisterPush:200') throw new Error(`unregisterPush must come before logout: ${bridge}`);
-    await alice.waitFor(`/^Seen \\d\\d:\\d\\d/.test(${contactRow(BOB)}.querySelector('.row-sub').textContent)`, 'bob offline');
+    await alice.waitFor(`/^Seen \\d?\\d:\\d\\d/.test(${contactRow(BOB)}.querySelector('.row-sub').textContent)`, 'bob offline');
   });
 
   await step('phone layout: no horizontal scrolling', async () => {

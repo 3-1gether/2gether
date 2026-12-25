@@ -196,8 +196,17 @@ function duration(seconds) {
     return digits((h ? h + ':' : '') + mm + ':' + String(s).padStart(2, '0'));
 }
 
+/** How long a call took: "45 sec", "12 min", "1 hr 5 min" ("12:00" would look like a time). */
+function took(seconds) {
+    let unit = (n, unit) => n.toLocaleString(LANG === 'fa' ? 'fa-IR' : 'en', {style: 'unit', unit, unitDisplay: 'short'});
+    let s = Math.max(0, Math.round(seconds)), m = Math.round(s / 60), h = Math.floor(m / 60);
+    if(s < 60)
+        return unit(s, 'second');
+    return [h && unit(h, 'hour'), m % 60 && unit(m % 60, 'minute')].filter(Boolean).join(' ');
+}
+
 const DAY_MS = 86400000;
-const clock = (d, timeZone) => d.toLocaleTimeString(LOCALE, {hour: '2-digit', minute: '2-digit', timeZone});
+const clock = (d, timeZone) => d.toLocaleTimeString(LOCALE, {hour: 'numeric', minute: '2-digit', timeZone});
 const isToday = d => d.toDateString() === new Date().toDateString();
 const isYesterday = d => d.toDateString() === new Date(Date.now() - DAY_MS).toDateString();
 
@@ -223,15 +232,26 @@ function timeThere(timeZone) {
     }
 }
 
+/** Whether it's night where someone is (22:00 to 7:00), if their clock differs from ours. */
+function nightThere(timeZone) {
+    if(!timeThere(timeZone))
+        return false;
+    let hour = Number(new Date().toLocaleString('en', {timeZone, hour: 'numeric', hourCycle: 'h23'}));
+    return hour >= 22 || hour < 7;
+}
+
+/** The time there, with a moon at night. */
+function fillThere(e) {
+    e.replaceChildren(...(nightThere(e.dataset.zone) ? [icon('moon')] : []), timeThere(e.dataset.zone));
+}
+
 function thereLabel(timeZone) {
-    let e = el('span', 'there', timeThere(timeZone));
+    let e = el('span', 'there');
     e.dataset.zone = timeZone || '';
+    fillThere(e);
     return e;
 }
-setInterval(() => {
-    for(let e of document.querySelectorAll('.there'))
-        e.textContent = timeThere(e.dataset.zone);
-}, 10000);
+setInterval(() => document.querySelectorAll('.there').forEach(fillThere), 10000);
 
 /** The Android or iOS app's bridge (window.TwogetherNative), when running in one. */
 function native(fn, ...args) {
@@ -1028,6 +1048,7 @@ function handleEvent(ev) {
     case 'members':
         if(current && current.id === ev.id) {
             current.members = ev.members;
+            current.wasGroup ||= ev.members.some(m => m.state === 'joined' && m.username !== me && m.username !== current.peer);
             renderStage();
             renderAlerts();
         }
@@ -1132,8 +1153,10 @@ function renderContacts() {
         video.classList.add('call-video');
         li.append(voice, video);
     }
-    $('contacts-empty').hidden = contacts.length > 0;
-    $('contacts-empty').textContent = t(simple ? 'No contacts yet.' : 'No contacts yet. Add someone by their exact username.');
+    $('contacts-empty').hidden = contacts.length > 0 || !contactsLoaded;
+    $('contacts-empty-text').textContent = t(simple ? 'No contacts yet.' : 'No contacts yet. Add someone by their exact username.');
+    $('empty-add').hidden = simple;
+    $('add-open').hidden = !contacts.length; // the button in the middle instead
     let card = $('contact-dialog');
     if(card.open)
         fillContact(card.dataset.username);
@@ -1176,10 +1199,18 @@ function setPresence(username, online, seen) {
     }
 }
 
-/** A row's title: the name, then the username (it stays visible: anyone can pick any name). */
+/** Whether a name says who it is: one of our contacts, and no other contact goes by it. */
+function knownBy(name, username) {
+    let same = s => s.trim().toLowerCase() === name.trim().toLowerCase();
+    return contacts.some(c => c.username === username) &&
+        !contacts.some(c => c.username !== username && (same(c.name || '') || same(c.username)));
+}
+
+/** A row's title: the name, then the username unless the name says who it is (anyone can pick
+ *  any name). */
 function rowTitle(name, username) {
     let title = el('span', 'row-title', shown(name, username));
-    if(name)
+    if(name && !knownBy(name, username))
         title.append(el('span', 'row-username', username));
     return title;
 }
@@ -1217,7 +1248,7 @@ async function addContact(username) {
 }
 
 // The round button at the bottom: a contact by their exact username.
-$('add-open').onclick = () => {
+$('add-open').onclick = $('empty-add').onclick = () => {
     $('add-username').value = '';
     $('add-error').textContent = '';
     $('add-dialog').showModal();
@@ -1297,7 +1328,7 @@ function confirmDialog(title, text, ok, safe = false) {
 }
 
 
-/** A contact's card: a large picture, name, presence; call them or remove them. */
+/** A contact's card: a large picture, name, presence, the last calls; call them or remove them. */
 function showContact(username) {
     if(fillContact(username))
         $('contact-dialog').showModal();
@@ -1323,6 +1354,13 @@ function fillContact(username) {
     $('contact-presence').textContent = presenceText(c);
     $('contact-presence').classList.toggle('online', !!c.online);
     $('contact-there').replaceChildren(thereLabel(c.timezone));
+    $('contact-calls').replaceChildren(...historyEntries.filter(h => h.peer === username).slice(0, 3).map(h => {
+        let li = el('li'), line = callLine(h), d = new Date(h.started);
+        line.append(el('span', 'row-when', isToday(d) ? clock(d) : isYesterday(d) ? t('Yesterday') :
+            d.toLocaleDateString(LOCALE, {day: 'numeric', month: 'short'})));
+        li.append(line);
+        return li;
+    }));
     $('contact-voice').hidden = $('contact-video').hidden = !joined(c);
     $('contact-voice').onclick = () => {
         card.close();
@@ -1392,7 +1430,7 @@ function describe(h) {
         let call = t(`${h.direction === 'in' ? 'Incoming' : 'Outgoing'} ${kind}`);
         if(!h.answered || !h.ended)
             return call;
-        return t('{call}, {duration}', {call, duration: duration((new Date(h.ended) - new Date(h.answered)) / 1000)});
+        return t('{call}, {duration}', {call, duration: took((new Date(h.ended) - new Date(h.answered)) / 1000)});
     }
     case 'missed': return t(h.direction === 'in' ? `Missed ${kind}` : `${Kind}, no answer`);
     case 'cancelled': return t(h.direction === 'in' ? `Missed ${kind}` : `${Kind}, cancelled`);
@@ -1401,6 +1439,13 @@ function describe(h) {
     case 'active': return t(`${Kind} in progress`);
     default: return t(`${Kind}, ringing`);
     }
+}
+
+/** A call in a line: an arrow and what became of it, red if missed. */
+function callLine(h) {
+    let sub = el('span', 'row-sub' + (isMissed(h) ? ' missed' : ''));
+    sub.append(icon(h.direction === 'in' ? 'arrow-in' : 'arrow-out'), el('span', 'status', describe(h)));
+    return sub;
 }
 
 /** Recent's rows: calls with one person after another on one day share a row. Not group calls:
@@ -1435,24 +1480,34 @@ function renderHistory() {
         let li = el('li', 'row' + (isMissed(h) ? ' missed' : ''));
         li.dataset.id = h.id;
         li.dataset.username = h.peer;
-        let line = h => {
-            let sub = el('span', 'row-sub' + (isMissed(h) ? ' missed' : ''));
-            sub.append(icon(h.direction === 'in' ? 'arrow-in' : 'arrow-out'), el('span', 'status', describe(h)));
-            return sub;
-        };
         let label = shown(h.name, h.peer);
         let title = rowTitle(h.name, h.peer);
-        if(h.with && h.with.length)
+        let photo = avatar(label, h.peer, h.avatar);
+        if(h.with?.length) {
+            title.classList.add('names');
             title.append(el('span', 'row-username', '+ ' + h.with.map(w => shown(w.name, w.username)).join(', ')));
+            let pair = el('span', 'pair'), second = h.with[0];
+            pair.append(photo, avatar(shown(second.name, second.username), second.username, second.avatar));
+            photo = pair;
+        }
+        if(contacts.some(c => c.username === h.peer)) { // a tap on the photo: their card
+            let open = el('button', 'photo-open');
+            open.type = 'button';
+            open.setAttribute('aria-haspopup', 'dialog');
+            open.setAttribute('aria-label', label);
+            open.append(photo);
+            open.onclick = () => showContact(h.peer);
+            photo = open;
+        }
         let main = el(calls.length > 1 ? 'button' : 'div', 'row-main'), top = el('span', 'row-top');
         top.append(title, el('span', 'row-when', clock(started)));
-        main.append(top, line(h));
+        main.append(top, callLine(h));
         if(calls.length > 1) {
             // "Alice (3)": a tap shows each of them.
             let key = calls.at(-1).id, more = el('span', 'row-more');
             title.firstChild.after(el('span', 'row-count', `(${digits(calls.length)})`));
             for(let x of calls.slice(1)) {
-                let one = line(x);
+                let one = callLine(x);
                 one.append(el('span', 'row-when', clock(new Date(x.started))));
                 more.append(one);
             }
@@ -1473,7 +1528,7 @@ function renderHistory() {
                               t(h.video ? 'Call {name} back (video)' : 'Call {name} back (voice)', {name: label}),
                               () => startCall(h.peer, h.video, h));
         back.classList.add('call-back');
-        li.append(avatar(label, h.peer, h.avatar), main);
+        li.append(photo, main);
         // Someone who called (or was called) but isn't a contact yet.
         if(contactsLoaded && !contacts.some(c => c.username === h.peer))
             li.append(iconButton('user-plus', t('Add {name} to contacts', {name: label}), () => addContact(h.peer).then(
@@ -1511,6 +1566,25 @@ function selectTab(name) {
 
 $('tab-contacts').onclick = () => selectTab('contacts');
 $('tab-history').onclick = () => selectTab('history');
+
+// A swipe changes between them too; not one from the screen's edge, Android's way back.
+let swipeFrom = null;
+$('home').addEventListener('touchstart', e => {
+    let p = e.touches[0];
+    swipeFrom = e.touches.length === 1 && !simple && p.clientX > 24 && p.clientX < innerWidth - 24 ? p : null;
+}, {passive: true});
+$('home').addEventListener('touchend', e => {
+    if(!swipeFrom)
+        return;
+    let p = e.changedTouches[0], x = p.clientX - swipeFrom.clientX, y = p.clientY - swipeFrom.clientY;
+    swipeFrom = null;
+    let name = (x < 0) === (document.documentElement.dir !== 'rtl') ? 'history' : 'contacts';
+    if(Math.abs(x) < 60 || Math.abs(x) < 2 * Math.abs(y) || !$(name + '-panel').hidden)
+        return;
+    selectTab(name);
+    if(!matchMedia('(prefers-reduced-motion: reduce)').matches)
+        $(name).animate({translate: [`${x < 0 ? 40 : -40}px 0`, '0 0'], opacity: [0, 1]}, {duration: 200, easing: 'ease-out'});
+}, {passive: true});
 for(let t of document.querySelectorAll('[role=tab]')) {
     t.onkeydown = e => {
         if(e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')
@@ -2060,6 +2134,15 @@ function growFrom(username) {
 async function startCall(peer, video, who = {}) {
     if(current)
         return;
+    // At night there it asks first, unless they called or talked to us within the hour.
+    let zone = contacts.find(c => c.username === peer)?.timezone;
+    if(nightThere(zone) && !historyEntries.some(h => h.peer === peer && (h.direction === 'in' || h.answered) &&
+                                                     Date.now() - Date.parse(h.ended || h.started) < 3600000)) {
+        let ok = await confirmDialog(t('Call {name} now?', {name: shown(who.name, peer)}),
+            t("It's {time} where they are. They may be asleep.", {time: clock(new Date(), zone)}), t('Call'), true);
+        if(!ok || current)
+            return;
+    }
     unlockAudio();
     let c = {peer, name: who.name, avatar: who.avatar, video, dir: 'out', state: 'ringing', sendVideo: video};
     current = c;
@@ -2481,7 +2564,7 @@ function clearGrid() {
 }
 
 function startTimer() {
-    let t0 = Date.now();
+    let t0 = current.since = Date.now();
     let tick = () => { $('call-timer').textContent = duration((Date.now() - t0) / 1000); };
     tick();
     $('call-timer').hidden = false;
@@ -2634,7 +2717,9 @@ function endCall(reason) {
     $('call-alerts').hidden = true;
     $('call').hidden = true;
     native('callState', 'idle', !!c.video);
-    if(reason)
+    if(reason === ENDED.ended.in && c.since && !c.wasGroup)
+        showOver(c);
+    else if(reason)
         toast(reason);
     refreshHistory();
     let next = incoming.values().next().value;
@@ -2657,29 +2742,36 @@ function hangup(reason) {
     return over;
 }
 
-/* Hung up by accident? For a while, one tap calls again. */
-const AGAIN_MS = 10000;
+/* After a call between two: their photo and how long it took, for a few seconds. Hung up by
+   accident? For a while, one tap calls again. */
+const OVER_MS = 5000, AGAIN_MS = 10000;
 let againTimer = null;
+
+/** [again]: calls them again, for who hung up. */
+function showOver(c, again) {
+    hideAgain();
+    let label = shown(c.name, c.peer);
+    setAvatar($('again-avatar'), label, c.peer, c.avatar);
+    $('again-text').textContent = `${t('Call ended')}\n${took((Date.now() - c.since) / 1000)}`;
+    setIcon($('again-call').querySelector('svg'), c.video ? 'video' : 'phone');
+    $('again-call').hidden = !again;
+    $('again-call').onclick = again;
+    $('again').hidden = false;
+    wobble($('again'), 'pop-in');
+    againTimer = setTimeout(hideAgain, again ? AGAIN_MS : OVER_MS);
+}
 
 $('hangup').onclick = () => {
     let c = current;
-    // Not from a call of more people: it goes on without us, and this would be another one.
-    let again = c && c.state === 'active' && (c.members || []).filter(m => m.username !== me).length < 2;
     let over = hangup();
-    if(!again || !$('incoming').hidden)
+    // Not from a call of more people: it goes on without us, and this would be another one.
+    if(!c || !c.since || c.wasGroup || !$('incoming').hidden)
         return;
-    let label = shown(c.name, c.peer);
-    setAvatar($('again-avatar'), label, c.peer, c.avatar);
-    $('again-text').textContent = t('Call with {name} ended', {name: label});
-    setIcon($('again-call').querySelector('svg'), c.video ? 'video' : 'phone');
-    $('again-call').onclick = async () => {
+    showOver(c, async () => {
         hideAgain();
         await over; // the server would still find them busy with the old call
         startCall(c.peer, c.video, c);
-    };
-    $('again').hidden = false;
-    wobble($('again'), 'pop-in');
-    againTimer = setTimeout(hideAgain, AGAIN_MS);
+    });
 };
 
 function hideAgain() {

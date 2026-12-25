@@ -12,6 +12,23 @@ the same version.
   keep their own row. (On the server.)
 - **The time where a contact lives** has its own colour, violet, instead of the grey of "last
   seen", and is a little smaller. (On the server.)
+- **Night where they are**: a moon beside the local time from 22:00 to 7:00, and a call asks first
+  ("It's 2:00 AM where they are"), unless they called or talked to you within the hour. (On the
+  server.)
+- **Simple mode has a real button**: "Video call" is wide and green, at the bottom of every card,
+  instead of green words. (On the server.)
+- **A larger circle when someone without a photo calls**; photos fill the screen as before. (On the
+  server.)
+- **The last calls on a contact's card**, which a tap on the photo in Recent opens too. (On the
+  server.)
+- **A swipe** changes between Contacts and Recent. (On the server.)
+- When a call ends, both see the other's photo and how long it took, "Call ended, 12 min". (On the
+  server.)
+- Quieter lists: a contact's username shows on their card, and in the lists only when two contacts
+  go by one name, or for someone who isn't a contact. Calls took "12 min", not "12:00"; times are
+  "8:06 AM", not "08:06 AM". (On the server.)
+- Group calls in Recent show two photos and all names. Lists that are still empty have a drawing
+  and a button to add a contact. (On the server.)
 
 ## 1.9.12 (2026-12-24)
 

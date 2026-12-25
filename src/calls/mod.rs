@@ -1942,7 +1942,10 @@ fn people(st: &mut State, users: &[String]) -> Value {
     json!(
         users
             .iter()
-            .map(|u| json!({"username": u, "name": st.profile(u).name}))
+            .map(|u| {
+                let Profile { name, avatar } = st.profile(u);
+                json!({"username": u, "name": name, "avatar": avatar})
+            })
             .collect::<Vec<_>>()
     )
 }

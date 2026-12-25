@@ -16,7 +16,10 @@ button.link { color: var(--accent); font-weight: 600; padding: 0; text-decoratio
 
 /* ---------- home: contacts and history ---------- */
 
-.home-app { width: min(560px, 100%); margin: 0 auto; min-height: 100dvh; display: flex; flex-direction: column; }
+/* A swipe changes the tab; it isn't the browser's way back too. */
+html, body { overscroll-behavior-x: none; }
+
+.home-app { overflow-x: clip; width: min(560px, 100%); margin: 0 auto; min-height: 100dvh; display: flex; flex-direction: column; }
 .topbar {
   position: sticky; top: 0; z-index: 5;
   display: flex; align-items: center; gap: 8px;
@@ -76,7 +79,11 @@ a.settings-row { text-decoration: none; }
 .big-contact button:active { background: var(--surface-2); }
 .big-contact .avatar { width: min(34vw, 150px); height: min(34vw, 150px); font-size: 56px; }
 .big-contact .dot { width: 26px; height: 26px; border-width: 3px; inset-inline-end: 4px; bottom: 4px; }
-.big-hint { display: inline-flex; align-items: center; gap: 6px; color: var(--ok); font-weight: 600; font-size: 15px; }
+/* Looks like a button, at the bottom of every card; the whole card is one. */
+.big-hint {
+  display: flex; align-items: center; justify-content: center; gap: 8px; align-self: stretch; min-height: 48px; margin-top: auto; padding: 4px 6px;
+  border-radius: 14px; background: #10865a; color: #fff; font-weight: 600; font-size: 16px;
+}
 .big-hint svg { width: 20px; height: 20px; }
 .big-name { font-size: 21px; font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Held in simple mode: a finger drifting while held mustn't turn into a scroll, which cancels the hold. */
@@ -107,7 +114,10 @@ label.settings-row, .settings-row label { cursor: pointer; color: var(--text); f
 .check-actions { display: flex; flex-wrap: wrap; gap: 8px; }
 .check-actions .btn { flex: 1 1 auto; }
 #add-error:empty { display: none; }
-.empty { padding: 24px 16px; text-align: center; margin: 0; }
+.empty { padding: 48px 24px 24px; text-align: center; }
+.empty p { margin: 16px auto 20px; max-width: 280px; }
+.empty-art { width: 150px; height: 90px; margin: 0 auto; }
+#empty-add { min-height: 48px; padding-inline: 24px; }
 
 .list { list-style: none; margin: 4px 0 0; padding: 0 0 calc(env(safe-area-inset-bottom) + 16px); }
 .row { display: flex; align-items: center; gap: 12px; padding: 10px 8px 10px 16px; min-height: 66px; }
@@ -123,6 +133,7 @@ label.settings-row, .settings-row label { cursor: pointer; color: var(--text); f
 /* What time it is where they are, if that isn't the time here. */
 .there { color: var(--violet); font-size: 12px; }
 .there:empty { display: none; }
+.there svg { display: inline; width: 13px; height: 13px; vertical-align: -2px; margin-inline-end: 4px; }
 /* Recent: a heading a day; the time beside the name, so that a long line can't push it out. */
 .day h2 { margin: 0; padding: 18px 16px 6px; color: var(--muted); font-size: 13px; font-weight: 600; }
 .day + .row { border-top: 0; }
@@ -132,13 +143,18 @@ label.settings-row, .settings-row label { cursor: pointer; color: var(--text); f
 .row-count { unicode-bidi: isolate; margin-inline-start: 6px; }
 .row-more { display: flex; flex-direction: column; gap: 2px; }
 .row-more .row-when { margin-inline-start: auto; }
-.row-more .status { white-space: normal; } /* beside its time: two lines rather than cut */
+.row-more .status, .card-calls .status, .row-title.names { white-space: normal; } /* two lines rather than cut */
+/* A group call: two of its photos. */
+.pair { position: relative; flex: none; width: 46px; height: 46px; display: block; }
+.pair .avatar { position: absolute; top: 0; inset-inline-start: 0; width: 31px; height: 31px; font-size: 13px; }
+.pair .avatar + .avatar { top: auto; bottom: 0; inset-inline: auto 0; box-shadow: 0 0 0 2px var(--bg); }
+.photo-open { flex: none; padding: 0; border: 0; border-radius: 50%; background: none; color: inherit; font: inherit; cursor: pointer; }
 button.row-main { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
 /* No account yet: grey, nothing to call */
 .not-joined .avatar { filter: grayscale(1); opacity: .5; }
 .not-joined .row-title, .not-joined .big-name { color: var(--muted); }
 .big-contact.not-joined button { cursor: default; }
-.big-contact.not-joined .big-hint { color: var(--muted); font-weight: 400; }
+.big-contact.not-joined .big-hint { background: none; color: var(--muted); font-weight: 400; }
 
 .icon-btn { width: 44px; height: 44px; border-radius: 50%; display: grid; place-items: center; color: var(--accent); flex: none; }
 .icon-btn:hover { background: var(--surface-2); }
@@ -191,6 +207,7 @@ button.row-main { padding: 0; border: 0; background: none; color: inherit; font:
   background: linear-gradient(rgb(0 0 0 / .25), transparent 30%, transparent 45%, rgb(0 0 0 / .85)), var(--caller-photo) center / cover, #07080c;
 }
 .incoming.photo #incoming-avatar { display: none; }
+.incoming #incoming-avatar { width: min(60vw, 34vh, 260px); height: min(60vw, 34vh, 260px); font-size: min(24vw, 14vh, 104px); }
 .incoming.photo .incoming-who { text-shadow: 0 1px 10px rgb(0 0 0 / .7); }
 .incoming.photo .muted, .incoming.photo .ring-action { color: rgb(255 255 255 / .85); }
 
@@ -331,7 +348,7 @@ button.row-main { padding: 0; border: 0; background: none; color: inherit; font:
   border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-3); box-shadow: var(--shadow);
 }
 .again[hidden] { display: none; }
-#again-text { flex: 1; min-width: 0; font-size: 14px; overflow-wrap: anywhere; }
+#again-text { flex: 1; min-width: 0; font-size: 14px; overflow-wrap: anywhere; white-space: pre-line; }
 #again-call { flex: none; display: inline-flex; align-items: center; gap: 8px; min-height: 48px; }
 
 /* ---------- toast ---------- */
@@ -437,6 +454,9 @@ button.row-main { padding: 0; border: 0; background: none; color: inherit; font:
 #contact-presence.online { color: var(--ok); }
 .card-actions { display: flex; gap: 10px; justify-content: center; margin-top: 14px; width: 100%; }
 .card-actions .btn { flex: 1; display: inline-flex; align-items: center; justify-content: center; gap: 8px; }
+.card-calls { list-style: none; width: 100%; margin: 14px 0 0; padding: 10px 0 0; border-top: 1px solid var(--border); display: flex; flex-direction: column; gap: 6px; text-align: start; }
+.card-calls:empty { display: none; }
+.card-calls .row-when { margin-inline-start: auto; flex: none; }
 .danger-text { color: var(--danger-text) !important; }
 
 /* Picking someone to add, or where the sound goes. */
