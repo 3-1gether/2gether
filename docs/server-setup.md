@@ -4,7 +4,7 @@ The 2gether app has no central server. Calls go through a server that you, or so
 run for your family and friends. The app asks for that server's address the first time it opens.
 This guide sets one up.
 
-1. [What you need](#what-you-need)
+1. [What you need](#what-you-need), and [which ports to open or forward](#ports)
 2. Install it, one of:
    [Docker Compose](#docker-compose) ·
    [Without Docker](#without-docker-linux-raspberry-pi) ·
@@ -23,20 +23,46 @@ This guide sets one up.
   certificate: the apps connect only to a server whose certificate the phone trusts (from
   Let's Encrypt, for example), never to a self-signed one. At home, where the address can
   change, a dynamic DNS service gives you a name that follows it.
-- **Open ports** (in the machine's firewall, and at home also forwarded by the router to the
-  machine):
+- **Open ports**, and at home a router that forwards them: [below](#ports).
 
-  | Port | For |
-  |---|---|
-  | TCP 443 and 80 | the apps and the certificate (Caddy, below); or TCP 8443 if the server does HTTPS itself |
-  | TCP and UDP 1194 | the relay that carries calls to phones on networks that block direct connections |
+## Ports
 
-  Sound and video also try UDP ports of the server's own choosing first; where a firewall blocks
-  them, calls go through the relay on 1194.
-- **Behind a home router** (or in a cloud that gives the machine only a private address), the
-  relay must announce the public address: start the server with `-turn <public address>:1194`,
-  where the address is the public IP or your DNS name (looked up when the server starts, so
-  restart it when the address changes).
+Open these in the machine's firewall. At home, also forward each of them in the router, to the
+same port on the machine:
+
+| Port | Protocol | For | Without it |
+|---|---|---|---|
+| 443 | TCP | the apps, the web pages and the back office, with Caddy or nginx in front | nobody can connect |
+| 80 | TCP | getting and renewing the Let's Encrypt certificate (Caddy, certbot) | the certificate can fail to renew; the apps then refuse the server |
+| 8443 | TCP | instead of 443, if the server does HTTPS itself | nobody can connect |
+| 1194 | UDP | the relay, for phones that no direct connection reaches | some calls have no picture or sound |
+| 1194 | **TCP** | the same relay, for networks that let no UDP through | calls from those networks have no picture or sound |
+
+**Forward 1194 for both UDP and TCP**, with two rules if your router makes one per protocol. With
+TCP missing, most calls work, but from some networks a call rings, is answered, and then nothing
+is seen or heard.
+
+**Behind a home router** (or in a cloud that gives the machine only a private address), the relay
+must also announce the public address: start the server with `-turn <public address>:1194`, where
+the address is the public IP or your DNS name (looked up when the server starts, so restart it
+when the address changes). Without it the server has no relay there: its log says
+`TURN: no public addresses`, and port 1194 stays closed.
+
+Not to forward:
+
+- **Other UDP ports.** Sound and video try ports of the server's own choosing first, for a direct
+  connection. The server opens those from the inside; where that fails, calls use the relay.
+- **8444**, plain http for the Caddy or nginx beside the server. Keep it closed to the internet.
+  On Kubernetes it listens on the node's address, so close it in the node's firewall.
+
+The server itself must reach the internet on TCP 443, to ring closed apps (Google, Apple).
+
+To check TCP 1194, run this on another network, such as a phone's mobile data. It should say that
+the port is open. (UDP can't be checked this way: the relay doesn't answer what `nc` sends.)
+
+```sh
+nc -vz calls.example.com 1194
+```
 
 ## Docker Compose
 
@@ -61,7 +87,8 @@ sudo chown -R 10001:10001 data groups     # the server's user in the image
 Then put your DNS name in place of `calls.example.com` in `Caddyfile` and `data/config.json`
 (`proxyURL` tells the server its public address; `writableGroups` lets the back office add
 accounts). Behind a home router, add `"-turn", "<public address>:1194"` to `command` in
-`docker-compose.yml`. Start it:
+`docker-compose.yml`, and forward the [ports](#ports) in the router: 443 and 80 (TCP), and 1194
+(UDP and TCP). Start it:
 
 ```sh
 docker compose up -d
@@ -69,8 +96,9 @@ docker compose logs twogether | grep administrator    # the first administrator'
 ```
 
 The containers use the host's network (`network_mode: host`): calls need UDP ports that Docker's
-port mapping can't announce to phones. Use a Linux machine: this setup isn't made for Docker
-Desktop on macOS or Windows, which runs containers in a virtual machine.
+port mapping can't announce to phones. So there is no `ports:` list to fill in: the server opens
+its ports, 1194 for UDP and TCP among them, on the machine itself. Use a Linux machine: this setup
+isn't made for Docker Desktop on macOS or Windows, which runs containers in a virtual machine.
 
 ## Without Docker (Linux, Raspberry Pi)
 
@@ -114,8 +142,8 @@ HTTPS, one of:
   password makes only themselves wait, not the account's owner. The server only compares that
   address; it never stores or logs it.
 
-Behind a home router, add `-turn <public address>:1194` to `ExecStart`. The other flags are
-in the [README](../README.md#run).
+Behind a home router, add `-turn <public address>:1194` to `ExecStart`, and forward the
+[ports](#ports) in the router. The other flags are in the [README](../README.md#run).
 
 ## Kubernetes
 
@@ -129,7 +157,7 @@ kubectl apply -f deploy/kubernetes.yaml
 kubectl logs deploy/twogether | grep administrator    # the first administrator's link, below
 ```
 
-The node needs the ports above open; if it has only a private address, add
+The node needs the [ports](#ports) open; if it has only a private address, add
 `"-turn", "<public address>:1194"` to `args`. Pin the pod to one node if the relay's address is
 a node's.
 

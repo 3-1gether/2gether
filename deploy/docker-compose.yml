@@ -9,7 +9,8 @@ services:
       - ./data:/var/lib/twogether/data
       - ./groups:/var/lib/twogether/groups
     # Plain http on this machine only; Caddy does HTTPS. Behind a home router (or a cloud that gives
-    # the machine only a private address), add "-turn", "<public address>:1194".
+    # the machine only a private address), add "-turn", "<public address>:1194", and forward 443 and
+    # 80 (TCP) and 1194 (UDP and TCP) to this machine: docs/server-setup.md, "Ports".
     command: ["-insecure", "-http", "127.0.0.1:8444"]
 
   caddy:
