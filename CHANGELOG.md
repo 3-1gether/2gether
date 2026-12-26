@@ -9,6 +9,8 @@ the same version.
 
 - In the dark theme, "Connect" and "Try again" on the app's own screens have dark text on their light
   blue button, which is easier to read. (Needs the next version.)
+- "Couldn't reach the server" always offers "Change server". Whoever mistyped the address and closed
+  the app was stuck there, with "Try again" only. (Needs the next version.)
 
 ## 1.9.14 (2026-12-26)
 

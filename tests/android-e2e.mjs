@@ -109,6 +109,7 @@ const chrome = spawn(process.env.CHROMIUM || '/usr/bin/chromium', [
   '--disable-background-timer-throttling', '--disable-renderer-backgrounding', '--window-size=1280,800', 'about:blank',
 ], { stdio: ['ignore', 'ignore', 'pipe'] });
 running.push(chrome);
+const closed = new Promise((r) => chrome.on('exit', r));
 const devtools = await new Promise((resolve, reject) => {
   let out = '';
   setTimeout(() => reject(new Error('Chromium did not start')), 20000).unref();
@@ -259,6 +260,6 @@ const test = spawn(command, args, { stdio: 'inherit', env: { ...process.env, AND
 const code = await new Promise((r) => test.on('exit', r));
 execFileSync('adb', ['-s', SERIAL, 'reverse', '--remove-all']);
 chrome.kill();
-await sleep(300);
+await closed; // until then it writes to its folder
 rmSync(profile, { recursive: true, force: true, maxRetries: 5 });
 process.exit(code ?? 1);

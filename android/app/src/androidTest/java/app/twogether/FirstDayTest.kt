@@ -83,9 +83,26 @@ class FirstDayTest : Grandma() {
     @Test
     fun linkBeforeAnyServer() {
         Phone.openLink("twogether://localhost:8543/calls/")
+        allowsNotifications()
         Phone.sees("Connect to localhost:8543?")
         Phone.tap("Cancel")
         Phone.sees("Paste the invite link")
+    }
+
+    /** The address she typed was wrong, and she closed the app before trying another. */
+    @Test
+    fun correctsAWrongAddressTheNextDay() {
+        opensTheApp()
+        connectsTo("localhost:8549")
+        Phone.sees("Couldn't reach the server")
+        Phone.closeApp()
+        Phone.openApp()
+        Phone.sees("Try again")
+        Phone.tap("Change server")
+        Phone.sees("localhost:8549")
+        connectsTo(Computer.ask("/link"))
+        Phone.tap("Sign in")
+        Phone.sees("Sam")
     }
 
     /** Her server's certificate stops being valid: no way around it, but she can choose another server. */

@@ -35,10 +35,14 @@ abstract class Grandma {
 
     private fun granted(permission: String) = Phone.context.checkSelfPermission(permission) == PackageManager.PERMISSION_GRANTED
 
-    /** Opens the app; the very first time, Android asks about notifications. */
+    /** The very first time the app opens, Android asks about notifications. */
+    fun allowsNotifications() {
+        if (!granted(Manifest.permission.POST_NOTIFICATIONS)) Phone.tap("Allow")
+    }
+
     fun opensTheApp() {
         Phone.openApp()
-        if (!granted(Manifest.permission.POST_NOTIFICATIONS)) Phone.tap("Allow")
+        allowsNotifications()
     }
 
     /** Signs in with the message someone in the family sent, as pasted into the app. */
