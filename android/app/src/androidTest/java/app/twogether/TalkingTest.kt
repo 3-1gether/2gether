@@ -54,14 +54,14 @@ class TalkingTest : Grandma() {
         Sam.hearsAndSeesGrandma()
     }
 
-    /** She closes the whole app in the middle of the call: Sam's waits a while, in case she comes back. */
+    /** She closes the whole app in the middle of the call: it ends for Sam too, or waits a while for her if her page couldn't say so any more. */
     @Test
     fun closesTheAppDuringTheCall() {
         talksWithSam()
         Phone.home()
         Phone.wait("the small window") { Phone.smallWindow() }
         Phone.closeApp()
-        Sam.sees("Reconnecting")
+        Sam.sees("Seen |Reconnecting")
         Phone.openApp()
         Phone.sees("Sam")
     }

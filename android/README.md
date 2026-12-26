@@ -25,11 +25,11 @@ tab lacks on a phone:
 - file pickers work;
 - only https, with a certificate the phone trusts: an invalid one (self-signed, expired, for
   another name) is refused, with no way to trust it anyway, since on a fake Wi-Fi that one tap
-  would hand over the calls; the page ends under this or any other error screen, and a call in it
-  too, and every error screen offers "Change server"; debug builds also allow plain http, for a
+  would hand over the calls ("Change server" then offers the picker); the page ends under this
+  or any other error screen, and a call in it too; debug builds also allow plain http, for a
   local test server;
 - opens `twogether://host:port/…` links (as `https://host:port/…`), asking first when the link
-  names a server other than the saved one; https links stay in the browser;
+  names a server other than the saved one, if there is one; https links stay in the browser;
 - shows the caller's name and picture on the incoming-call screen and notification;
 - back from the server's front page returns to the server picker.
 

@@ -343,7 +343,7 @@ class MainActivity : ComponentActivity() {
     private fun load(url: String) {
         // Release builds are https only (network_security_config.xml): say so, not the WebView's error code.
         if (URLUtil.isHttpUrl(url) && !NetworkSecurityPolicy.getInstance().isCleartextTrafficPermitted) {
-            return loadFailed(url, getString(R.string.https_only))
+            return loadFailed(url, getString(R.string.https_only), unusable = true)
         }
         setup.visibility = View.GONE
         offline.visibility = View.GONE
@@ -351,11 +351,12 @@ class MainActivity : ComponentActivity() {
         web.loadUrl(url)
     }
 
-    /** The page at [url] (null: retry opens the calls page) couldn't be loaded: the picker while connecting from it, else a retry screen,
-     *  with the picker too: the address may be a mistyped one that never worked. */
-    private fun loadFailed(url: String?, message: String) {
+    /** The page at [url] (null: retry opens the calls page) couldn't be loaded: the picker while connecting from it, else a retry screen;
+     *  for an [unusable] server (an invalid certificate, plain http), whose retry can't help, the picker too. */
+    private fun loadFailed(url: String?, message: String, unusable: Boolean = false) {
         if (fromPicker) {
             fromPicker = false
+            prefs.edit().remove(KEY_SERVER).apply() // maybe mistyped: the next start asks again, instead of only trying it again
             showSetup(message)
             return
         }
@@ -365,6 +366,7 @@ class MainActivity : ComponentActivity() {
         web.visibility = View.GONE
         offline.visibility = View.VISIBLE
         findViewById<TextView>(R.id.offline_text).text = message
+        findViewById<View>(R.id.change_server).visibility = if (unusable) View.VISIBLE else View.GONE
     }
 
     private fun showSetup(error: String?) {
@@ -638,7 +640,7 @@ class MainActivity : ComponentActivity() {
             override fun onReceivedSslError(view: WebView, handler: SslErrorHandler, error: SslError) {
                 handler.cancel()
                 // No address to retry: this comes for a picture or a request of the page too, and Android doesn't say which.
-                loadFailed(null, getString(R.string.certificate_rejected))
+                loadFailed(null, getString(R.string.certificate_rejected), unusable = true)
             }
         }
 

@@ -130,6 +130,7 @@
             android:textColor="@color/on_accent"
             android:textSize="16sp" />
 
+        <!-- Only when trying again can't help (an invalid certificate, plain http): the picker. -->
         <TextView
             android:id="@+id/change_server"
             android:layout_width="match_parent"
@@ -140,6 +141,7 @@
             android:minHeight="48dp"
             android:text="@string/change_server"
             android:textColor="@color/accent"
-            android:textSize="15sp" />
+            android:textSize="15sp"
+            android:visibility="gone" />
     </LinearLayout>
 </FrameLayout>

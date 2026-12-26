@@ -234,7 +234,8 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         place(setup)
     }
 
-    /// The server couldn't be reached: try again, or choose another server.
+    /// The server couldn't be reached: not the server picker, which is only for signing out (and
+    /// after an invalid certificate, which trying again can't fix).
     private func buildOffline() {
         offlineLabel.numberOfLines = 0
         offlineLabel.textAlignment = .center
@@ -244,6 +245,7 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         plain.title = L("change_server")
         changeServer.configuration = plain
         changeServer.addAction(UIAction { [weak self] _ in self?.showSetup(nil) }, for: .touchUpInside)
+        changeServer.isHidden = true
         offline.addArrangedSubview(changeServer)
         place(offline)
     }
@@ -337,11 +339,12 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         web.load(URLRequest(url: url))
     }
 
-    /// The page couldn't be loaded: the picker while connecting from it, else a retry screen,
-    /// with the picker too: the address may be a mistyped one that never worked.
-    private func loadFailed(_ url: URL?, _ message: String) {
+    /// The page couldn't be loaded: the picker while connecting from it, else a retry screen; after an
+    /// invalid `certificate` that also offers the picker.
+    private func loadFailed(_ url: URL?, _ message: String, certificate: Bool = false) {
         if fromPicker {
             fromPicker = false
+            defaults.removeObject(forKey: Self.keyServer) // maybe mistyped: the next start asks again
             return showSetup(message)
         }
         failedUrl = url
@@ -350,6 +353,7 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         setup.isHidden = true
         offline.isHidden = false
         offlineLabel.text = message
+        changeServer.isHidden = !certificate
     }
 
     private func showSetup(_ error: String?) {
@@ -546,7 +550,7 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         // trying again can't help, another server may.
         if e.domain == NSURLErrorDomain,
            (NSURLErrorServerCertificateNotYetValid...NSURLErrorServerCertificateHasBadDate).contains(e.code) {
-            return loadFailed(url, L("certificate_rejected"))
+            return loadFailed(url, L("certificate_rejected"), certificate: true)
         }
         loadFailed(url, L("cannot_reach", e.localizedDescription))
     }

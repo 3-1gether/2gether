@@ -59,6 +59,7 @@ class FirstDayTest : Grandma() {
         Computer.ask("/network", "off")
         Phone.openApp()
         Phone.sees("Couldn't reach the server")
+        assertFalse("offered another server", Phone.nowSees("Change server"))
         Phone.tap("Try again")
         Phone.sees("Couldn't reach the server")
         Computer.ask("/network", "on")
@@ -106,9 +107,7 @@ class FirstDayTest : Grandma() {
         Phone.sees("Couldn't reach the server")
         Phone.closeApp()
         Phone.openApp()
-        Phone.sees("Try again")
-        Phone.tap("Change server")
-        Phone.sees("localhost:8549")
+        Phone.sees("Paste the invite link")
         connectsTo(Computer.ask("/link"))
         Phone.sees("Sam")
     }
@@ -116,11 +115,8 @@ class FirstDayTest : Grandma() {
     /** Her server's certificate stops being valid: no way around it, but she can choose another server. */
     @Test
     fun certificateNoLongerValid() {
+        Phone.usesServer("https://localhost:8543/")
         opensTheApp()
-        connectsTo("localhost:8543")
-        Phone.sees("certificate isn't valid")
-        Phone.closeApp()
-        Phone.openApp()
         Phone.sees("certificate isn't valid")
         Phone.tap("Change server")
         Phone.sees("Paste the invite link")

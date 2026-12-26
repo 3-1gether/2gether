@@ -6,7 +6,7 @@
 //   POST /reset                    nobody is in a call, nothing waits to be delivered, Sam is at home
 //   POST /link                     → a new sign-in link for Grandma, as the back office gives it
 //   POST /sam/tap <label>          Sam taps what has this text or label (waits for it)
-//   POST /sam/sees <text>          waits until Sam's screen says so; 504 with what it says instead
+//   POST /sam/sees <text>          waits until Sam's screen says so (or one of several: a|b); 504 with what it says instead
 //   POST /sam/hears-and-sees       waits until Grandma's sound and picture arrive; "sound": just the sound
 //   POST /sam/draws                Sam draws a line across the picture
 //   POST /sam/photo                Sam has an orange picture now
@@ -159,7 +159,7 @@ const sam = {
     await mouse('mousePressed', p.x, p.y, 1);
     await mouse('mouseReleased', p.x, p.y);
   },
-  sees: (text) => until(`“${text}”`, () => ev(`document.body.innerText.includes(${quote(text)}) || document.title.includes(${quote(text)})`)),
+  sees: (text) => until(`“${text}”`, () => ev(`${quote(text.split('|'))}.some((s) => document.body.innerText.includes(s) || document.title.includes(s))`)),
   // What arrives, by the browser's own count: the picture's frames and the sound's bytes must go on rising.
   async 'hears-and-sees'(only) {
     const arrived = () => ev(`(async () => { const r = {audio: 0, video: 0};

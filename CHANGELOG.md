@@ -16,8 +16,8 @@ the same version.
   is always there for every account; for someone without a password, it asks you to set one first.
 - In the dark theme, "Connect" and "Try again" on the app's own screens have dark text on their light
   blue button, which is easier to read. (Needs the next version.)
-- "Couldn't reach the server" always offers "Change server". Whoever mistyped the address and closed
-  the app was stuck there, with "Try again" only. (Needs the next version.)
+- An address that never worked isn't remembered. Whoever mistyped it and closed the app was stuck with
+  "Try again" only; now the app asks for the address again. (Needs the next version.)
 - Leaving the app during a call opens the small window even on a slow or busy phone, where it could stay
   away, and the call's picture shrinks into it without the app's icon flashing up first. (Android 12 and
   newer; needs the next version.)

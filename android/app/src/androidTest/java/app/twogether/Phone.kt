@@ -78,10 +78,12 @@ object Phone {
     /** Android's photo chooser: taps the picture, and "Done" where it asks for that. */
     fun choosesTheFirstPhoto() {
         wait("the photos") { ui.currentPackageName != context.packageName }
-        wait("the photo to be chosen") {
+        wait("the photo to be chosen", 40) {
             if (nowSees("Crop the photo")) return@wait true
-            (ui.findObject(By.text("Done")) ?: ui.findObject(By.desc(Pattern.compile("(?i)(photo|image|media item) taken .*"))))?.click()
-            SystemClock.sleep(1000) // its banners come and go, and move the pictures
+            fun next() = ui.findObject(By.text("Done")) ?: ui.findObject(By.desc(Pattern.compile("(?i)(photo|image|media item) taken .*")))
+            val before = next()?.visibleCenter
+            SystemClock.sleep(1000) // it slides in, and its banners come and go: a tap beside a moving picture closes it
+            next()?.takeIf { it.visibleCenter == before }?.click()
             null
         }
     }
@@ -283,6 +285,11 @@ object Phone {
         context.getSystemService(UiModeManager::class.java).setApplicationNightMode(UiModeManager.MODE_NIGHT_AUTO)
         context.getSharedPreferences("twogether", Context.MODE_PRIVATE).edit().clear().commit()
         instrumentation.runOnMainSync { WebStorage.getInstance().deleteAllData() }
+    }
+
+    /** As if the app had worked with this server until now. */
+    fun usesServer(address: String) {
+        context.getSharedPreferences("twogether", Context.MODE_PRIVATE).edit().putString("server", address).commit()
     }
 
     // ---------- Google's part: brings the server's messages to the app, as Android does ----------
