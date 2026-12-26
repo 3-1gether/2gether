@@ -5,6 +5,30 @@ and on the server (the calls app and back office come from the server, so a serv
 every phone without a new app). The iOS app is source only, not built or released yet; it carries
 the same version.
 
+## 1.9.14 (2026-12-26)
+
+- **Leaving the app or locking the phone while a call rings** no longer leaves it ringing with
+  nothing on the screen to answer or decline: the call's notification takes over. (Needs this
+  version.)
+- **A call missed on a locked phone** always leaves its "Missed call" notification. About every other
+  time it didn't, if 2gether was open when the phone was locked. (Needs this version.)
+- After "Ring louder", the alarm clock's volume always goes back to what it was. On some phones
+  Android refused that while 2gether wasn't open, and it stayed at full volume. (Needs this version.)
+- **Notifications and the spoken name use the language chosen in Settings**, as the app's screens
+  do; they followed the phone's language. (Needs this version.)
+- After switching to the dark theme, the screens for the server's address and for "no connection"
+  are dark too, instead of light with a white clock and battery on them. (Needs this version.)
+- **For people who use a screen reader (TalkBack)**: after a call that rang while 2gether was in the
+  background, it found nothing on the page until the app was started again. (On the server.)
+- **Short messages show in front of an open window**, such as "Your photo was changed." or "Couldn't
+  read that picture." in the profile; they were dimmed behind it. (On the server.)
+- **"Website" and "Privacy policy" at the bottom of Settings** are above the phone's navigation bar;
+  a tap there didn't open them. (On the server.)
+- On a server whose accounts are managed in its file, the back office says so when somebody is
+  deleted, invited again or made an admin, instead of "internal server error". (On the server.)
+- galene 0.5.2: whoever starts watching gets the last whole picture at once, instead of waiting for
+  the next one. (On the server.)
+
 ## 1.9.13 (2026-12-26)
 
 - **Recent merges all calls with the same person** that follow each other on one day: incoming,

@@ -937,9 +937,9 @@ dependencies = [
 
 [[package]]
 name = "galene"
-version = "0.5.1"
+version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "bedcd110a6e4508f09cab87c50bbe3cff16d76ad7dce2395c91c9245c24f27a7"
+checksum = "80fbb5d8ac7a5687fc68b1c1b718d4bc953dae13126d0afb72654f757dccb2c9"
 dependencies = [
  "async-trait",
  "axum",
@@ -971,9 +971,9 @@ dependencies = [
 
 [[package]]
 name = "galene-config"
-version = "0.5.1"
+version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "45ae00be929fceef0fa17a330061fd010b62338a47c2fff315ab02cc0b6cfef0"
+checksum = "d36a74ee3f05b7528d4991bff41f805c336c0ce3b6f4e1f7d437653a934f4283"
 dependencies = [
  "base64 0.23.1",
  "bcrypt",
@@ -995,9 +995,9 @@ dependencies = [
 
 [[package]]
 name = "galene-ice"
-version = "0.5.1"
+version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "85cb19de50ac3cab82fc308403ef4d31292d6065436f2c3127f5aef38340b041"
+checksum = "1dbed3a11df433b6b8e2e9fb1004dd4cb7c0dff0a741c23510f21f0e639db673"
 dependencies = [
  "async-trait",
  "base64 0.23.1",
@@ -1014,9 +1014,9 @@ dependencies = [
 
 [[package]]
 name = "galene-rtputil"
-version = "0.5.1"
+version = "0.5.2"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "4a3ecf47d7bc769de18fd509b9d4131d8dc20fe8d6ecd7ff94aaf7fa85933619"
+checksum = "775e112b94ce52d2d051a5070f6a5db1e1a3de3fe0f1759a370b8057edf01bd9"
 dependencies = [
  "parking_lot",
 ]
@@ -3107,7 +3107,7 @@ dependencies = [
 
 [[package]]
 name = "twogether"
-version = "1.9.13"
+version = "1.9.14"
 dependencies = [
  "axum",
  "base64 0.23.1",

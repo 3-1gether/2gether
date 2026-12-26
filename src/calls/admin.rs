@@ -24,10 +24,10 @@ use tokio::time::Instant; // `time` is the time crate
 
 use super::store::{self, AddedState, Call, State, Status};
 use super::{
-    ApiError, FAILED_CHECK, account, add_contact_of, blocking, change_accounts, change_settings,
-    check_password, clean_name, del_contact_of, err, fingerprint, hash_password, in_turn, internal,
-    lock, name_taken, now, parse, random, remove_avatar, rename, reply, session_auth, settings,
-    store_avatar, whole,
+    ApiError, FAILED_CHECK, account, accounts_fixed, add_contact_of, blocking, change_accounts,
+    change_settings, check_password, clean_name, del_contact_of, err, fingerprint, hash_password,
+    in_turn, internal, lock, name_taken, now, parse, random, remove_avatar, rename, reply,
+    session_auth, settings, store_avatar, whole,
 };
 
 type AdminResult = Result<Response, Response>;
@@ -225,12 +225,6 @@ pub(super) async fn create(Sender(who): Sender, headers: HeaderMap, body: Bytes)
     if !super::new_username(&n.username) {
         return Err(fail(err(StatusCode::BAD_REQUEST, "invalid username")));
     }
-    if !config::writable_groups() {
-        return Err(fail(err(
-            StatusCode::FORBIDDEN,
-            "the server's groups are not writable",
-        )));
-    }
     let name = clean_name(&n.name).ok_or_else(|| {
         fail(err(
             StatusCode::BAD_REQUEST,
@@ -301,6 +295,9 @@ pub(super) async fn invite(
             "this account has a password",
         )));
     }
+    if has_password && !config::writable_groups() {
+        return Err(fail(accounts_fixed())); // before a sign-in link sent earlier is replaced
+    }
     let i = {
         let mut st = lock();
         match st.invites.get(&user) {
@@ -344,10 +341,7 @@ pub(super) async fn set_password(
     let p: NewPassword = parse(&body).map_err(fail)?;
     check_password(&p.password).map_err(fail)?;
     if !config::writable_groups() {
-        return Err(fail(err(
-            StatusCode::FORBIDDEN,
-            "the server's groups are not writable",
-        )));
+        return Err(fail(accounts_fixed()));
     }
     let group = settings().group;
     let Some(old) = account(&group, &user).map(|a| fingerprint(&a.password)) else {

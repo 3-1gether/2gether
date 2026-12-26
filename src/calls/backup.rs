@@ -206,4 +206,31 @@ mod tests {
         assert!(backup(&data, &groups, &dir, day, 10).unwrap().is_none());
         fs::remove_dir_all(&root).unwrap();
     }
+
+    /// The disk has a file the server may not read: no half backup stands in for a whole one, and
+    /// yesterday's, which has everything, stays, even with room for one only.
+    #[test]
+    fn a_failed_backup_keeps_yesterdays() {
+        let root = tempfile::tempdir().unwrap();
+        let (data, groups) = (root.path().join("data"), root.path().join("groups"));
+        let dir = data.join("backups");
+        for d in [&data, &groups, &dir] {
+            fs::create_dir_all(d).unwrap();
+        }
+        let photo = data.join("photo.jpg");
+        fs::write(&photo, "photo").unwrap();
+        let day = Date::from_calendar_date(2026, time::Month::December, 15).unwrap();
+        let yesterdays = backup(&data, &groups, &dir, day, 1).unwrap().unwrap();
+
+        fs::set_permissions(&photo, fs::Permissions::from_mode(0o000)).unwrap();
+        if fs::read(&photo).is_ok() {
+            return; // root reads everything
+        }
+        assert!(backup(&data, &groups, &dir, day.next_day().unwrap(), 1).is_err());
+        let left: Vec<_> = fs::read_dir(&dir)
+            .unwrap()
+            .map(|e| e.unwrap().path())
+            .collect();
+        assert_eq!(left, [yesterdays]);
+    }
 }

@@ -204,7 +204,7 @@ class MainActivity : ComponentActivity() {
         if (intent.action == ACTION_STOP_SHARING) screen?.stop() else open(intent)
     }
 
-    /** uiMode changes are handled here, not by a restart, so a call survives a theme change: recolour the system bars. */
+    /** uiMode changes are handled here, not by a restart, so a call survives a theme change: recolour what isn't the page. */
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
         val night = newConfig.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
@@ -216,6 +216,16 @@ class MainActivity : ComponentActivity() {
             isAppearanceLightStatusBars = !night
             isAppearanceLightNavigationBars = !night
         }
+        // The app's own screens keep the colours they were made with.
+        (setup.parent as View).setBackgroundColor(getColor(R.color.bg))
+        for ((id, color) in listOf(
+            R.id.title to R.color.fg, R.id.setup_hint to R.color.muted, R.id.server to R.color.fg, R.id.error to R.color.danger,
+            R.id.setup_guide to R.color.accent, R.id.offline_text to R.color.fg, R.id.change_server to R.color.accent,
+        )) findViewById<TextView>(id).setTextColor(getColor(color))
+        findViewById<EditText>(R.id.server).setHintTextColor(getColor(R.color.muted))
+        for ((id, shape) in listOf(R.id.server to R.drawable.field, R.id.connect to R.drawable.button, R.id.retry to R.drawable.button)) {
+            findViewById<View>(id).background = getDrawable(shape)
+        }
     }
 
     override fun onSaveInstanceState(outState: Bundle) {
@@ -225,6 +235,7 @@ class MainActivity : ComponentActivity() {
 
     override fun onResume() {
         super.onResume()
+        Ringer.restoreAlarmVolume(this)
         showing(if (web.visibility == View.VISIBLE) pageUrl else null)
         web.removeCallbacks(updateTimer)
         updateTimer.run()
@@ -234,6 +245,11 @@ class MainActivity : ComponentActivity() {
         resumedUrl = null
         web.removeCallbacks(updateTimer)
         super.onPause()
+    }
+
+    override fun onStop() {
+        Ringer.leave(this)
+        super.onStop()
     }
 
     override fun onDestroy() {

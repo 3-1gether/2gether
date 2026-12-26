@@ -70,6 +70,8 @@ function el(tag, className, text) {
 
 function toast(message) {
     let e = $('toast');
+    // Into the open window, if any: behind it a message is dimmed, and a screen reader skips it.
+    ([...document.querySelectorAll('dialog[open]')].pop() || document.body).append(e);
     e.textContent = message;
     e.hidden = false;
     clearTimeout(toastTimer);

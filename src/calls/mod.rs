@@ -283,12 +283,23 @@ fn account(group: &str, user: &str) -> Option<UserDescription> {
         .cloned()
 }
 
+/// The accounts are managed in the group's file (no `writableGroups`).
+fn accounts_fixed() -> ApiError {
+    err(
+        StatusCode::FORBIDDEN,
+        "accounts can't be changed on this server",
+    )
+}
+
 /// Changes the accounts (the calls group's file) on another thread, one change at a time, through
 /// a store of its own: Galène's holds its lock while it flushes the file to disk (tens of ms on an
 /// SD card), and every request, and every join, reads accounts through it.
 async fn change_accounts<T: Send + 'static>(
     change: impl FnOnce(&galene_config::GroupStore) -> Result<T, ConfError> + Send + 'static,
 ) -> Result<Result<T, ConfError>, ApiError> {
+    if !config::writable_groups() {
+        return Err(accounts_fixed());
+    }
     static ONE: Mutex<()> = Mutex::new(());
     let (groups, data) = (GROUPS_DIR.read().clone(), data_dir());
     let file = groups.join(format!("{}.json", settings().group));
@@ -1111,10 +1122,7 @@ async fn change_password(Sender(who): Sender, headers: HeaderMap, body: Bytes) -
         .await
         .map_err(|_| err(StatusCode::BAD_REQUEST, "wrong password"))?;
     if !config::writable_groups() {
-        return Err(err(
-            StatusCode::FORBIDDEN,
-            "accounts can't be changed on this server",
-        ));
+        return Err(accounts_fixed());
     }
     let pw = hash_password(p.new).await?;
     let (g, u, pp) = (group, a.user.clone(), pw.clone());

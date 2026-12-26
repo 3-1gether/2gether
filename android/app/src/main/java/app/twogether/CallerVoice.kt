@@ -73,7 +73,7 @@ object CallerVoice {
     /** All of it queued at once: the phone's text-to-speech plays it even if Android freezes this process meanwhile. */
     private fun speak(app: Context, call: Incoming) {
         val tts = speaking?.takeIf { it.first === call }?.second ?: return // over meanwhile
-        val ui = if (app.resources.configuration.locales[0].language == "fa") "fa" else "en"
+        val ui = if (app.inAppLanguage().resources.configuration.locales[0].language == "fa") "fa" else "en"
         val (lang, who) = spokenCaller(call, ui) { tts.isLanguageAvailable(Locale.forLanguageTag(it)) >= TextToSpeech.LANG_AVAILABLE } ?: return
         val locale = Locale.forLanguageTag(lang)
         tts.language = locale

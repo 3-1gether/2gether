@@ -48,7 +48,9 @@ Android Studio (Ladybug or newer) also works: open this `android/` directory, th
 
 Requires Android 10 (API 29) or newer.
 
-`./gradlew testDebugUnitTest` runs the unit tests.
+`./gradlew testDebugUnitTest` runs the unit tests. `make e2e-android` (in the repository's root) uses the app as
+a person does, on a running emulator: signing in, calls that ring on a locked phone, talking, sharing the
+screen, settings. The other person is a real browser, and a stand-in for Google delivers the calls.
 
 ### Ringing while closed (Firebase)
 

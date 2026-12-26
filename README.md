@@ -100,7 +100,7 @@ crates.io as `galene` and its parts; Galène's ported tests live and run there, 
 | `ios/` | The iOS app, the same for iPhone (WKWebView, CallKit); source only, see `ios/README.md` |
 | `deploy/` | Files for running a server: Docker Compose, Caddy, Kubernetes, systemd; and the Raspberry Pi build's linker |
 | `docs/` | Setting up a server, the calls' API, performance; and the website, which GitHub Pages serves from here (German and Persian made by `tools/translate.py`) |
-| `tests/` | Browser end-to-end tests (headless Chromium over CDP) |
+| `tests/` | End-to-end tests: the web pages (headless Chromium over CDP), and the Android app with someone calling it |
 
 ## License
 

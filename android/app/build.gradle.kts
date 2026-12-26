@@ -22,8 +22,9 @@ android {
         minSdk = 29
         targetSdk = 36
         // Raise both for every release (versionName in ../Cargo.toml too): phones and Play only take a higher versionCode.
-        versionCode = 25
-        versionName = "1.9.13"
+        versionCode = 26
+        versionName = "1.9.14"
+        testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
     signingConfigs {
@@ -36,6 +37,11 @@ android {
     }
 
     buildTypes {
+        debug {
+            // -Pcoverage: which lines the tests ran (make e2e-android).
+            enableAndroidTestCoverage = project.hasProperty("coverage")
+            enableUnitTestCoverage = project.hasProperty("coverage")
+        }
         release {
             isMinifyEnabled = false
         }
@@ -76,4 +82,8 @@ dependencies {
         implementation("androidx.fragment:fragment:1.8.5")
     }
     testImplementation("junit:junit:4.13.2")
+    // The phone as a person uses it (src/androidTest).
+    androidTestImplementation("androidx.test:runner:1.7.0")
+    androidTestImplementation("androidx.test.ext:junit:1.3.0")
+    androidTestImplementation("androidx.test.uiautomator:uiautomator:2.3.0")
 }

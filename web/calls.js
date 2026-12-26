@@ -174,6 +174,8 @@ function hideToast() {
 }
 function toast(message) {
     let t = $('toast');
+    // Into the open window, if any: behind it a message is dimmed, and a screen reader skips it.
+    ([...document.querySelectorAll('dialog[open]')].pop() || document.body).append(t);
     t.textContent = message;
     t.hidden = false;
     clearTimeout(toastTimer);
@@ -1906,6 +1908,13 @@ function dismissIncoming(id) {
     if(shownIncoming !== id)
         return;
     shownIncoming = null;
+    // The focus goes to the page first: until something outside it has the focus, Chromium 149 takes the
+    // aria-modal window for open, and a screen reader finds nothing else on the page. blur() isn't enough.
+    if($('incoming').contains(document.activeElement)) {
+        document.body.tabIndex = -1;
+        document.body.focus({preventScroll: true});
+        document.body.removeAttribute('tabindex');
+    }
     $('incoming').hidden = true;
     document.title = TITLE;
     stopTone();

@@ -2,6 +2,8 @@ package app.twogether
 
 import android.Manifest
 import android.annotation.SuppressLint
+import android.app.KeyguardManager
+import android.app.LocaleManager
 import android.app.Notification
 import android.app.NotificationChannel
 import android.app.NotificationManager
@@ -11,6 +13,7 @@ import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
 import android.content.pm.PackageManager
+import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
 import android.media.AudioAttributes
@@ -192,11 +195,13 @@ class CallMessagingService : FirebaseMessagingService() {
                 // push still rings: adding someone to a call again rings them with its ID.
                 if (push.loud && Ringer.finished(this, push.id)) return
                 if (MainActivity.callActive) return // the call's page shows it: call waiting
-                val report = if (isCallsPage(MainActivity.resumedUrl, account.server)) {
-                    // The page shows the call and the app rings for it (Ringer.ringHere): louder, if asked.
-                    if (!push.loud) return
+                val open = { isCallsPage(MainActivity.resumedUrl, account.server) }
+                val report = if (open() && push.loud) {
+                    // The page shows the call and the app rings for it (Ringer.ringHere): louder.
                     Ringer.ringHere(this, push.id, true)?.also { Ringer.sayHere(this, push) } ?: return
                 } else {
+                    Ringer.expect(push)
+                    if (open()) return // its page rings ([Ringer.ringHere]), until it leaves the screen ([Ringer.leave])
                     val picture = Avatars.get(this, account, push.from, push.avatar)
                     Ringer.ring(this, push, account.server, picture) ?: return // or declined or answered while the picture came (up to 2 s)
                 }
@@ -209,7 +214,8 @@ class CallMessagingService : FirebaseMessagingService() {
                 val account = Push.account(this) ?: return
                 if (!sameOrigin(call.server, account.server)) return
                 if (!Push.sentBy(this, message.from, account.server)) return
-                if (isCallsPage(MainActivity.resumedUrl, account.server)) return // the page shows it
+                // The page shows it, unless it's behind the lock screen: there it resumes for a moment as the ringing screen closes.
+                if (isCallsPage(MainActivity.resumedUrl, account.server) && !getSystemService(KeyguardManager::class.java).isKeyguardLocked) return
                 Missed.notify(this, call, account.server, Avatars.get(this, account, call.from, call.avatar))
             }
             null -> {}
@@ -280,6 +286,29 @@ object Ringer {
     /** The call the open app rings for ([ringHere]), and its ringtone (null: Do Not Disturb). */
     @Volatile private var here: Pair<String, Ringtone?>? = null
 
+    /** The latest call to ring for, as its push told it, and until when ([leave]). */
+    @Volatile private var expected: Pair<Incoming, Long>? = null
+
+    fun expect(call: Incoming) {
+        expected = call to SystemClock.elapsedRealtime() + RING_MS
+    }
+
+    /** The app leaves the screen while its page may be ringing ([ringHere]): the notification rings
+     *  instead, to answer or decline from. (With notifications off, the page's ringing goes on.) */
+    fun leave(context: Context) {
+        val (call, until) = expected ?: return
+        if (SystemClock.elapsedRealtime() > until) return
+        val account = Push.account(context) ?: return
+        val app = context.applicationContext
+        if (!app.getSystemService(NotificationManager::class.java).areNotificationsEnabled()) return
+        thread {
+            val picture = Avatars.get(app, account, call.from, call.avatar)
+            if (expected?.first?.id != call.id || MainActivity.resumedUrl != null) return@thread // over meanwhile, or the app is open again
+            val report = ring(app, call.copy(loud = loud?.first == call.id), account.server, picture) ?: return@thread
+            if (account.ringer(call.id, report) == 404) finish(app, call.id)
+        }
+    }
+
     /** Rings for [call] (again, louder, if it's [Incoming.loud]); what the caller is told
      *  ([ringerReport]), or null for a call already ringing, or over before it could ring louder. */
     @Synchronized
@@ -295,9 +324,10 @@ object Ringer {
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return report(true)
+        val words = context.inAppLanguage()
         manager.deleteNotificationChannel(OLD_LOUD_CHANNEL)
         for ((id, name) in listOf(CHANNEL to R.string.ringing_channel, LOUD_CHANNEL to R.string.loud_ringing_channel)) manager.createNotificationChannel(
-            NotificationChannel(id, context.getString(name), NotificationManager.IMPORTANCE_HIGH).apply {
+            NotificationChannel(id, words.getString(name), NotificationManager.IMPORTANCE_HIGH).apply {
                 if (id == CHANNEL) setSound(RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE), attributes(AudioAttributes.USAGE_NOTIFICATION_RINGTONE))
                 else setSound(null, null)
                 enableVibration(true)
@@ -331,9 +361,9 @@ object Ringer {
         val caller = Person.Builder().setName(call.shown).setImportant(true)
             .apply { if (face != null) setIcon(IconCompat.createWithBitmap(face)) }
             .build()
-        val notification = NotificationCompat.Builder(context, channel)
+        val notification = NotificationCompat.Builder(words, channel) // Android may still write its buttons in the phone's language
             .setSmallIcon(R.drawable.ic_call)
-            .setContentText(context.getString(if (call.video) R.string.incoming_video else R.string.incoming_voice))
+            .setContentText(words.getString(if (call.video) R.string.incoming_video else R.string.incoming_voice))
             .setStyle(NotificationCompat.CallStyle.forIncomingCall(caller, decline, accept).setIsVideo(call.video))
             .setCategory(NotificationCompat.CATEGORY_CALL)
             .setPriority(NotificationCompat.PRIORITY_MAX)
@@ -364,6 +394,12 @@ object Ringer {
         val context = screen.applicationContext // the ringing may outlive the screen
         val manager = context.getSystemService(NotificationManager::class.java)
         val audio = context.getSystemService(AudioManager::class.java)
+        val stream = if (loud) AudioManager.STREAM_ALARM else AudioManager.STREAM_RING
+        val report = { ringerReport(false, loud, audio.ringerMode, audio.getStreamVolume(stream), audio.getStreamMaxVolume(stream), manager.currentInterruptionFilter) }
+        if (!loud && MainActivity.resumedUrl == null) { // it left the screen as the call came
+            leave(context)
+            return report()
+        }
         if (here?.first != id) {
             stopHere(context)
             // Do Not Disturb would hold the notification's sound back too.
@@ -384,8 +420,7 @@ object Ringer {
             louden(context, audio, id)
         }
         CallerFlash.start(context, id, loud)
-        val stream = if (loud) AudioManager.STREAM_ALARM else AudioManager.STREAM_RING
-        return ringerReport(false, loud, audio.ringerMode, audio.getStreamVolume(stream), audio.getStreamMaxVolume(stream), manager.currentInterruptionFilter)
+        return report()
     }
 
     /** Says who calls, for the call [ringHere] rings for ([CallerVoice]). */
@@ -503,6 +538,7 @@ object Ringer {
      *  stops ringing, and Ring louder for it, which can come late, rings no more ([finished]). */
     @Synchronized
     fun finish(context: Context, id: String) {
+        if (expected?.first?.id == id) expected = null
         if (here?.first == id) stopHere(context)
         stop(context, id)
         val prefs = context.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE)
@@ -514,14 +550,16 @@ object Ringer {
         context.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE).getString(KEY_FINISHED, null), System.currentTimeMillis(), id,
     )
 
-    /** The alarm volume as it was before a louder ring, unless one is ringing; also at the app's start, for a process that died ringing. */
+    /** The alarm volume as it was before a louder ring, unless one is ringing. Android 17 lets no app out of sight set it,
+     *  so it's kept until that worked: also at the app's start, and whenever it comes to the front. */
     fun restoreAlarmVolume(context: Context) {
         if (loud != null) return // another call's: it gives the volume back when it stops
         val prefs = context.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE)
         val volume = prefs.getInt(KEY_ALARM_VOLUME, -1)
         if (volume >= 0) {
-            runCatching { context.getSystemService(AudioManager::class.java).setStreamVolume(AudioManager.STREAM_ALARM, volume, 0) }
-            prefs.edit().remove(KEY_ALARM_VOLUME).apply()
+            val audio = context.getSystemService(AudioManager::class.java)
+            runCatching { audio.setStreamVolume(AudioManager.STREAM_ALARM, volume, 0) }
+            if (audio.getStreamVolume(AudioManager.STREAM_ALARM) == volume) prefs.edit().remove(KEY_ALARM_VOLUME).apply()
         }
     }
 
@@ -548,6 +586,13 @@ object Ringer {
         Intent(context, DeclineReceiver::class.java).putExtra(EXTRA_ID, id)
 }
 
+/** This in the language chosen in the settings, for notifications and the voice: Android gives it to the app's screens only. */
+fun Context.inAppLanguage(): Context {
+    if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return this
+    val chosen = getSystemService(LocaleManager::class.java).applicationLocales
+    return if (chosen.isEmpty) this else createConfigurationContext(Configuration(resources.configuration).apply { setLocales(chosen) })
+}
+
 /** "Missed voice call" from someone, with "Call back", as phones show for their own calls. */
 object Missed {
     const val EXTRA_ID = "missed"
@@ -559,8 +604,9 @@ object Missed {
             ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
         ) return
         val manager = context.getSystemService(NotificationManager::class.java)
+        val words = context.inAppLanguage()
         manager.createNotificationChannel(
-            NotificationChannel(CHANNEL, context.getString(R.string.missed_channel), NotificationManager.IMPORTANCE_DEFAULT)
+            NotificationChannel(CHANNEL, words.getString(R.string.missed_channel), NotificationManager.IMPORTANCE_DEFAULT)
         )
         val code = call.id.hashCode()
         val flags = PendingIntent.FLAG_IMMUTABLE or PendingIntent.FLAG_UPDATE_CURRENT
@@ -570,13 +616,13 @@ object Missed {
         val back = PendingIntent.getActivity(context, code, Intent(app).setData(Uri.parse(callUrl(server, call.from, call.video))), flags)
         val notification = NotificationCompat.Builder(context, CHANNEL)
             .setSmallIcon(R.drawable.ic_call)
-            .setContentTitle(context.getString(if (call.video) R.string.missed_video else R.string.missed_voice))
+            .setContentTitle(words.getString(if (call.video) R.string.missed_video else R.string.missed_voice))
             .setContentText(call.shown)
             .apply { picture?.let(Avatars::decode)?.let(::setLargeIcon) }
             .setCategory(NotificationCompat.CATEGORY_MISSED_CALL)
             .setContentIntent(open)
             .setAutoCancel(true)
-            .addAction(R.drawable.ic_call, context.getString(R.string.call_back), back)
+            .addAction(R.drawable.ic_call, words.getString(R.string.call_back), back)
             .build()
         manager.notify(call.id, NOTIFICATION_ID, notification)
     }

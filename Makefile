@@ -97,6 +97,11 @@ pi: ## Build the server for a Raspberry Pi (needs zig and `rustup target add aar
 android-test: ## Run the Android app's unit tests.
 	cd android && ./gradlew testDebugUnitTest
 
+.PHONY: e2e-android
+e2e-android: build ## Use the Android app as a person does, with a caller in a browser (needs a running emulator, never a real phone).
+	BIN=$(BIN) node tests/android-e2e.mjs android/gradlew -p android -q -Pcoverage createDebugAndroidTestCoverageReport
+	@echo "Lines covered: android/app/build/reports/coverage/androidTest/debug/connected/index.html"
+
 .PHONY: bundle
 bundle: ## Build the Android bundle for Google Play (needs the upload key, see android/README.md).
 	cd android && ./gradlew bundlePlay

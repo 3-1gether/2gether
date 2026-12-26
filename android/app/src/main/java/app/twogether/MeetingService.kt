@@ -19,6 +19,8 @@ import androidx.core.content.ContextCompat
  * and microphone access for background apps unless a foreground service of that type runs.
  */
 class MeetingService : Service() {
+    override fun attachBaseContext(base: Context) = super.attachBaseContext(base.inAppLanguage())
+
     override fun onBind(intent: Intent?): IBinder? = null
 
     override fun onStartCommand(intent: Intent?, flags: Int, startId: Int): Int {
