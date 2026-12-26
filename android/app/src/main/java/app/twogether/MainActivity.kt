@@ -296,17 +296,13 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun connectFromForm() {
-        var server = findViewById<EditText>(R.id.server).text.toString().trim()
-        if (server.isEmpty()) return
-        if (!server.contains("://")) server = "https://$server"
-        if (!server.endsWith("/")) server += "/"
-        if (!URLUtil.isNetworkUrl(server)) {
-            showSetup(getString(R.string.bad_address))
-            return
-        }
+        val field = findViewById<EditText>(R.id.server)
+        if (field.text.isBlank()) return
+        val url = typedUrl(field.text.toString())
+        val server = url?.let(::linkServer) ?: return showSetup(getString(R.string.bad_address))
         prefs.edit().putString(KEY_SERVER, server).apply()
         fromPicker = true
-        load(server + CALLS)
+        load(url)
     }
 
     /** Back when no dialog of the page is open: never out of a call (only its red button hangs up);
@@ -583,6 +579,8 @@ class MainActivity : ComponentActivity() {
                     // Back never returns to the previous server's pages, nor to the blank one an error screen left ([stopPage]).
                     val afterBlank = pages.currentIndex > 0 && pages.getItemAtIndex(pages.currentIndex - 1).url == BLANK
                     if (fromPicker || afterBlank) view.clearHistory()
+                    // Of a pasted invite, only the server stays in the field: its code works once.
+                    if (fromPicker) findViewById<EditText>(R.id.server).setText(prefs.getString(KEY_SERVER, ""))
                     fromPicker = false
                 }
                 onPageChanged(url)
@@ -840,6 +838,12 @@ class MainActivity : ComponentActivity() {
             val array = FloatArray(n) { xy.optDouble(it, 0.0).toFloat() }
             runOnUiThread { if (screen != null) pointer.draw(array, start) }
             return true
+        }
+
+        /** Simple mode (the calls settings): one large Answer button over the lock screen too. */
+        @JavascriptInterface
+        fun setSimple(on: Boolean) {
+            if (fromServer()) IncomingCallActivity.setSimple(this@MainActivity, on)
         }
 
         /** The language chosen in the calls settings ("en", "fa" or "system") for the app's own screens. */

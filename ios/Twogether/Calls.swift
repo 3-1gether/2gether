@@ -72,6 +72,32 @@ private func trimSlashes(_ s: String) -> String {
 
 func acceptUrl(_ server: String, _ id: String) -> String { "\(trimSlashes(server))/calls/#accept=\(id)" }
 
+/// What was typed or pasted as the server's address, maybe a message pasted whole: the server, and
+/// the page to open there, its calls page or what an invite or sign-in link opens
+/// (docs/calls-api.md, Invite links). Nil if it's no address.
+func typedAddress(_ text: String) -> (server: String, page: String)? {
+    var link = text.trimmingCharacters(in: .whitespacesAndNewlines)
+    if let range = text.range(of: #"(https?|twogether)://[^\s<>"]+"#, options: [.regularExpression, .caseInsensitive]) {
+        link = String(text[range])
+        while let last = link.last, ".,)".contains(last) { link.removeLast() }
+    }
+    if !link.contains("://") { link = "https://" + link }
+    guard !link.contains(where: \.isWhitespace), let c = URLComponents(string: link), let scheme = c.scheme?.lowercased(),
+          ["http", "https", "twogether"].contains(scheme), let host = c.host, !host.isEmpty, c.user == nil, c.password == nil else { return nil }
+    let name = host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host
+    let server = "\(scheme == "http" ? "http" : "https")://\(name)\(c.port.map { ":\($0)" } ?? "")/"
+    let path = c.percentEncodedPath, query = c.percentEncodedQuery ?? "", fragment = c.percentEncodedFragment ?? ""
+    var invite = ""
+    if path.hasPrefix("/invite/") {
+        invite = "u=" + path.dropFirst("/invite/".count).replacingOccurrences(of: "+", with: "%2B") + (query.isEmpty ? "" : "&" + query)
+    } else if query.hasPrefix("u=") {
+        invite = query
+    } else if fragment.hasPrefix("u=") { // never #call=, #accept= or #decline=, which act at once
+        invite = fragment
+    }
+    return (server, server + "calls/" + (invite.isEmpty ? "" : "#" + invite))
+}
+
 /// Calls `user` back from the web app (a missed-call notification).
 func callUrl(_ server: String, _ user: String, _ video: Bool) -> String {
     "\(trimSlashes(server))/calls/#call=\(user.addingPercentEncoding(withAllowedCharacters: .alphanumerics) ?? user)&video=\(video ? 1 : 0)"

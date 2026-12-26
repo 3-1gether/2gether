@@ -20,17 +20,44 @@
     android:id="@+id/content"
     android:layout_width="match_parent"
     android:layout_height="match_parent"
-    android:gravity="center"
+    android:gravity="center_horizontal"
+    android:clipChildren="false"
+    android:clipToPadding="false"
     android:orientation="vertical"
     android:padding="32dp">
 
-    <ImageView
+    <!-- The buttons at the bottom, the caller above the middle, or with their picture (gap gone) just above the buttons. -->
+    <Space
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:layout_weight="1" />
+
+    <!-- As in the web app: a circle in the caller's own colour with their first letter; a ring around it pulses. -->
+    <FrameLayout
         android:id="@+id/avatar"
-        android:layout_width="72dp"
-        android:layout_height="72dp"
-        android:layout_marginBottom="24dp"
-        android:contentDescription="@null"
-        android:src="@drawable/ic_logo" />
+        android:layout_width="wrap_content"
+        android:layout_height="wrap_content"
+        android:layout_marginBottom="22dp"
+        android:clipChildren="false">
+
+        <View
+            android:id="@+id/pulse"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@drawable/circle"
+            android:backgroundTint="@color/call_pulse" />
+
+        <TextView
+            android:id="@+id/initial"
+            android:layout_width="match_parent"
+            android:layout_height="match_parent"
+            android:background="@drawable/circle"
+            android:gravity="center"
+            android:importantForAccessibility="no"
+            android:includeFontPadding="false"
+            android:textColor="@android:color/white"
+            android:textStyle="bold" />
+    </FrameLayout>
 
     <TextView
         android:id="@+id/caller"
@@ -38,6 +65,9 @@
         android:layout_height="wrap_content"
         android:gravity="center"
         android:textColor="@color/call_fg"
+        android:shadowColor="#B3000000"
+        android:shadowDy="1"
+        android:shadowRadius="10"
         android:textSize="32sp"
         android:textStyle="bold" />
 
@@ -46,44 +76,93 @@
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
         android:layout_marginTop="8dp"
-        android:layout_marginBottom="64dp"
+        android:layout_marginBottom="32dp"
         android:gravity="center"
         android:textColor="@color/call_muted"
+        android:shadowColor="#B3000000"
+        android:shadowDy="1"
+        android:shadowRadius="10"
         android:textSize="16sp" />
 
+    <Space
+        android:id="@+id/gap"
+        android:layout_width="0dp"
+        android:layout_height="0dp"
+        android:layout_weight="2" />
+
     <LinearLayout
-        style="?android:attr/buttonBarStyle"
         android:layout_width="match_parent"
         android:layout_height="wrap_content"
+        android:gravity="center_horizontal"
         android:orientation="horizontal">
 
-        <Button
-            android:id="@+id/decline"
-            style="?android:attr/buttonBarButtonStyle"
-            android:layout_width="0dp"
-            android:layout_height="56dp"
-            android:layout_marginEnd="8dp"
-            android:layout_weight="1"
-            android:background="@drawable/button"
-            android:backgroundTint="@color/call_danger"
-            android:text="@string/decline"
-            android:textAllCaps="false"
-            android:textColor="@android:color/white"
-            android:textSize="16sp" />
+        <LinearLayout
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center_horizontal"
+            android:orientation="vertical">
 
+            <ImageButton
+                android:id="@+id/decline"
+                android:layout_width="84dp"
+                android:layout_height="84dp"
+                android:background="@drawable/button_pill"
+                android:backgroundTint="@color/call_danger"
+                android:contentDescription="@string/decline"
+                android:src="@drawable/ic_phone_off" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:importantForAccessibility="no"
+                android:text="@string/decline"
+                android:textColor="@color/call_fg"
+                android:textSize="14sp" />
+        </LinearLayout>
+
+        <LinearLayout
+            android:id="@+id/accept_column"
+            android:layout_marginStart="56dp"
+            android:layout_width="wrap_content"
+            android:layout_height="wrap_content"
+            android:gravity="center_horizontal"
+            android:orientation="vertical">
+
+            <ImageButton
+                android:id="@+id/accept"
+                android:layout_width="84dp"
+                android:layout_height="84dp"
+                android:background="@drawable/button_pill"
+                android:backgroundTint="@color/call_ok"
+                android:contentDescription="@string/accept"
+                android:src="@drawable/ic_phone" />
+
+            <TextView
+                android:layout_width="wrap_content"
+                android:layout_height="wrap_content"
+                android:layout_marginTop="8dp"
+                android:importantForAccessibility="no"
+                android:text="@string/accept"
+                android:textColor="@color/call_fg"
+                android:textSize="14sp" />
+        </LinearLayout>
+
+        <!-- Simple mode: instead of Accept, one wide button with its word on it. -->
         <Button
-            android:id="@+id/accept"
-            style="?android:attr/buttonBarButtonStyle"
+            android:id="@+id/answer"
             android:layout_width="0dp"
-            android:layout_height="56dp"
-            android:layout_marginStart="8dp"
+            android:layout_height="84dp"
+            android:layout_marginStart="20dp"
             android:layout_weight="1"
-            android:background="@drawable/button"
+            android:background="@drawable/button_pill"
             android:backgroundTint="@color/call_ok"
-            android:text="@string/accept"
+            android:text="@string/answer"
             android:textAllCaps="false"
             android:textColor="@android:color/white"
-            android:textSize="16sp" />
+            android:textSize="24sp"
+            android:textStyle="bold"
+            android:visibility="gone" />
     </LinearLayout>
 </LinearLayout>
 </merge>

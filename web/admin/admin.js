@@ -162,10 +162,7 @@ const pictures = new Map();
 function avatar(e, a) {
     let label = shown(a);
     e.textContent = [...label][0] || '?';
-    let h = 0;
-    for(let c of label)
-        h = (h * 31 + c.codePointAt(0)) % 360;
-    e.style.setProperty('--h', h);
+    tint(e, label);
     if(!a.avatar)
         return;
     let key = `${a.username}:${a.avatar}`;

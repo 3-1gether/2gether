@@ -110,13 +110,6 @@ function save(key, value) {
     }
 }
 
-function hue(name) {
-    let h = 0;
-    for(let c of name)
-        h = (h * 31 + c.codePointAt(0)) % 360;
-    return h;
-}
-
 /** What to call a user: their name, or their username if they have none. */
 function shown(name, username) {
     return name || username;
@@ -141,7 +134,7 @@ function picture(username, version) {
 /** The user's picture if they have one (version > 0), over the initial of their label. */
 function setAvatar(e, label, username, version) {
     e.textContent = [...label][0] || '?';
-    e.style.setProperty('--h', hue(label));
+    tint(e, label);
     let key = version ? `${username}:${version}` : '';
     e.dataset.picture = key;
     if(key)
@@ -828,6 +821,7 @@ let voiceTaps = load(VOICE_KEY) === '1';
 function setSimple(on) {
     simple = on;
     save(SIMPLE_KEY, on ? '1' : null);
+    native('setSimple', on); // for calls over the lock screen
     $('home').classList.toggle('simple', on);
     $('simple-toggle').checked = on;
     $('tap-button').hidden = !on;
@@ -1011,15 +1005,16 @@ const ENDED = {
 };
 
 function handleEvent(ev) {
+    // A call we're starting has no ID until the server's reply, which its first events can beat (their
+    // phone reports at once, and calling us at the same moment is an answer): startCall repeats them.
+    if(current && current.dir === 'out' && !current.id && ev.id)
+        (current.early ||= []).push(ev);
     switch(ev.type) {
     case 'incoming':
         gotIncoming(ev.call);
         break;
     case 'ringer':
-        // The callee's phone reports at once: this can beat the reply to POST calls.
-        if(current && current.dir === 'out' && !current.id)
-            current.earlyRinger = ev;
-        else if(current && current.id === ev.id && current.dir === 'out') {
+        if(current && current.id === ev.id && current.dir === 'out') {
             current.ringer = ev.ringer;
             renderAlerts();
         }
@@ -1256,6 +1251,13 @@ async function addContact(username) {
     await refreshContacts();
 }
 
+/** Adds someone we had a call with, and says so. */
+function offerContact(username, label) {
+    addContact(username).then(
+        () => toast(t('{name} added to your contacts.', {name: label})),
+        err => toast(err.status === 404 ? t('{name} no longer has an account.', {name: label}) : err.message));
+}
+
 // The round button at the bottom: a contact by their exact username.
 $('add-open').onclick = $('empty-add').onclick = () => {
     $('add-username').value = '';
@@ -1406,6 +1408,9 @@ async function removeContact(username, label) {
 let historyEntries = [];
 
 async function refreshHistory() {
+    // What rings or starts while the answer is on its way is newer than it: someone who left a call
+    // and is added again at once would lose the ring.
+    let ringing = [...incoming], c = current;
     try {
         historyEntries = await api('GET', 'calls');
     } catch(e) {
@@ -1415,12 +1420,12 @@ async function refreshHistory() {
     renderHistory();
     renderContacts(); // sorted by recent calls too
     // Catch up with what happened while the event socket was down.
-    for(let id of [...incoming.keys()]) {
+    for(let [id, call] of ringing) {
         let h = historyEntries.find(h => h.id === id);
-        if(h && h.status !== 'ringing')
+        if(h && h.status !== 'ringing' && incoming.get(id) === call)
             dismissIncoming(id);
     }
-    if(current && current.id) {
+    if(current && current === c && current.id) {
         let h = historyEntries.find(h => h.id === current.id);
         if(h && !['ringing', 'active'].includes(h.status))
             endCall(ENDED[h.status === 'completed' ? 'ended' : h.status]?.[current.dir] || t('Call ended'));
@@ -1540,9 +1545,7 @@ function renderHistory() {
         li.append(photo, main);
         // Someone who called (or was called) but isn't a contact yet.
         if(contactsLoaded && !contacts.some(c => c.username === h.peer))
-            li.append(iconButton('user-plus', t('Add {name} to contacts', {name: label}), () => addContact(h.peer).then(
-                () => toast(t('{name} added to your contacts.', {name: label})),
-                err => toast(err.status === 404 ? t('{name} no longer has an account.', {name: label}) : err.message))));
+            li.append(iconButton('user-plus', t('Add {name} to contacts', {name: label}), () => offerContact(h.peer, label)));
         li.append(back);
         ul.append(li);
     }
@@ -1576,24 +1579,84 @@ function selectTab(name) {
 $('tab-contacts').onclick = () => selectTab('contacts');
 $('tab-history').onclick = () => selectTab('history');
 
-// A swipe changes between them too; not one from the screen's edge, Android's way back.
-let swipeFrom = null;
+// A finger slides from one to the other; not one from the screen's edge, Android's way back.
+let swipe = null, settled = null;
+
+/** Puts the two lists side by side, `at` between Contacts (0) and Recent (1). */
+function slideTabs(at) {
+    let side = document.documentElement.dir === 'rtl' ? -100 : 100;
+    $('contacts-panel').style.translate = `${-at * side}% 0`;
+    $('history-panel').style.translate = `${(1 - at) * side}% 0`;
+    $('tab-line').style.translate = `${at * side}% 0`;
+    $('add-open').style.opacity = 1 - at;
+}
+
 $('home').addEventListener('touchstart', e => {
     let p = e.touches[0];
-    swipeFrom = e.touches.length === 1 && !simple && p.clientX > 24 && p.clientX < innerWidth - 24 ? p : null;
+    settled?.(); // still sliding from the last swipe
+    endSwipe(true); // a second finger
+    if(e.touches.length === 1 && !simple && p.clientX > 24 && p.clientX < innerWidth - 24)
+        swipe = {x: p.clientX, y: p.clientY};
 }, {passive: true});
-$('home').addEventListener('touchend', e => {
-    if(!swipeFrom)
+
+$('home').addEventListener('touchmove', e => {
+    const SLOP = 10;
+    let s = swipe;
+    if(!s)
         return;
-    let p = e.changedTouches[0], x = p.clientX - swipeFrom.clientX, y = p.clientY - swipeFrom.clientY;
-    swipeFrom = null;
-    let name = (x < 0) === (document.documentElement.dir !== 'rtl') ? 'history' : 'contacts';
-    if(Math.abs(x) < 60 || Math.abs(x) < 2 * Math.abs(y) || !$(name + '-panel').hidden)
-        return;
-    selectTab(name);
-    if(!matchMedia('(prefers-reduced-motion: reduce)').matches)
-        $(name).animate({translate: [`${x < 0 ? 40 : -40}px 0`, '0 0'], opacity: [0, 1]}, {duration: 200, easing: 'ease-out'});
+    let p = e.touches[0], x = p.clientX - s.x, y = Math.abs(p.clientY - s.y);
+    if(document.documentElement.dir === 'rtl')
+        x = -x;
+    if(!s.on) {
+        s.from = $('history-panel').hidden ? 0 : 1;
+        if(y > SLOP && 2 * y > Math.abs(x) || Math.abs(x) > SLOP && (x < 0) === (s.from === 1)) {
+            swipe = null; // up or down, or no list on that side
+            return;
+        }
+        if(Math.abs(x) <= SLOP)
+            return;
+        let home = $('home'), other = $(s.from ? 'contacts-panel' : 'history-panel');
+        Object.assign(s, {on: true, far: 0, width: home.clientWidth});
+        // The other list from its top, however far this one is scrolled.
+        other.style.top = `${$('tab-line').getBoundingClientRect().bottom + 1 - home.getBoundingClientRect().top}px`;
+        other.classList.add('arriving');
+        other.hidden = false;
+        home.classList.add('swiping');
+    }
+    s.moved = Math.min(s.width, Math.max(0, (s.from ? x : -x) - SLOP));
+    s.far = Math.max(s.far, s.moved);
+    slideTabs(Math.abs(s.from - s.moved / s.width));
 }, {passive: true});
+
+$('home').addEventListener('touchend', () => endSwipe(false), {passive: true});
+$('home').addEventListener('touchcancel', () => endSwipe(true), {passive: true});
+
+/** The lists slide on to the other one, or back after a short swipe or one that turned round. */
+function endSwipe(cancelled) {
+    let s = swipe, home = $('home');
+    swipe = null;
+    if(!s?.on)
+        return;
+    let to = !cancelled && s.moved >= 50 && s.far - s.moved < 20 ? 1 - s.from : s.from, timer = null;
+    settled = () => {
+        clearTimeout(timer);
+        settled = null;
+        home.classList.remove('swiping', 'settling');
+        for(let e of [$('contacts-panel'), $('history-panel'), $('tab-line'), $('add-open')]) {
+            e.classList.remove('arriving');
+            e.style.translate = e.style.top = e.style.opacity = '';
+        }
+        selectTab(to ? 'history' : 'contacts');
+        if(to !== s.from)
+            scrollTo(0, 0); // where the arriving list was shown
+    };
+    if(matchMedia('(prefers-reduced-motion: reduce)').matches)
+        return settled();
+    home.classList.add('settling');
+    slideTabs(to);
+    timer = setTimeout(settled, 270);
+}
+
 for(let t of document.querySelectorAll('[role=tab]')) {
     t.onkeydown = e => {
         if(e.key !== 'ArrowLeft' && e.key !== 'ArrowRight')
@@ -1728,6 +1791,8 @@ function gotIncoming(call) {
     if(incoming.has(call.id) || (current && current.id === call.id))
         return;
     incoming.set(call.id, call);
+    if(current && !current.id && current.dir === 'out' && current.peer === call.from)
+        return; // we're calling them at this moment too: startCall answers this
     if(current)
         showWaiting();
     else if(!shownIncoming)
@@ -1997,7 +2062,7 @@ let timer = null;
 function setCallPicture(label, username, version) {
     setAvatar($('call-avatar'), label, username, version);
     let call = $('call');
-    call.style.setProperty('--peer-h', hue(label));
+    call.style.setProperty('--peer-h', nameColour(label)[0]);
     call.style.removeProperty('--peer-photo');
     if(version)
         picture(username, version).then(url => {
@@ -2174,6 +2239,10 @@ async function startCall(peer, video, who = {}) {
     } catch(e) {
         if(current !== c)
             return;
+        if(e.status === 409 && await answerTheirs(c))
+            return;
+        if(current !== c)
+            return;
         if(e.status === 409) {
             setStatus(t('{name} is on another call', {name: shown(c.name, peer)}));
             setTimeout(() => current === c && endCall(), 2500);
@@ -2188,12 +2257,46 @@ async function startCall(peer, video, who = {}) {
         return;
     }
     Object.assign(c, {id: r.id, group: r.group, token: r.token});
-    if(c.earlyRinger && c.earlyRinger.id === r.id) {
-        c.ringer = c.earlyRinger.ringer;
-        renderAlerts();
-    }
     setStatus(t('Ringing…'));
     tone('ringback');
+    for(let ev of c.early || []) {
+        if(ev.id === r.id)
+            handleEvent(ev);
+    }
+    refreshHistory();
+}
+
+/** Busy because they're calling us at the same moment: calling them was our answer, so this call
+ *  becomes theirs. False if they aren't. */
+async function answerTheirs(c) {
+    let theirs = (await api('GET', 'calls').catch(() => [])).find(h => h.peer === c.peer && h.direction === 'in' && h.status === 'ringing');
+    if(!theirs || current !== c)
+        return false;
+    // Whoever chose video shows theirs, as after turning the camera on in a voice call.
+    Object.assign(c, {id: theirs.id, dir: 'in', state: 'connecting', video: c.video || theirs.video});
+    dismissIncoming(c.id);
+    setStatus(t('Connecting…'));
+    $('hangup').setAttribute('aria-label', t('End call'));
+    updateControls();
+    native('callState', 'incall', c.video);
+    await answer(c);
+    return true;
+}
+
+/** Tells the server we answer the call, and joins it. */
+async function answer(c) {
+    try {
+        let r = await api('POST', `calls/${c.id}/accept`);
+        if(current !== c) {
+            api('POST', `calls/${c.id}/end`).catch(() => {});
+            return;
+        }
+        Object.assign(c, {group: r.group, token: r.token});
+        joinCall();
+    } catch(e) {
+        if(current === c)
+            endCall(e.status === 404 || e.status === 409 ? t('This call has already ended.') : e.message);
+    }
     refreshHistory();
 }
 
@@ -2208,18 +2311,13 @@ async function accept(call, video) {
     try {
         if(!await getMedia(c))
             return;
-        let r = await api('POST', `calls/${call.id}/accept`);
-        if(current !== c) {
-            api('POST', `calls/${call.id}/end`).catch(() => {});
-            return;
-        }
-        Object.assign(c, {group: r.group, token: r.token});
-        joinCall();
     } catch(e) {
         if(current === c)
-            endCall(e.status === 404 || e.status === 409 ? t('This call has already ended.') : e.message);
+            endCall(e.message);
+        refreshHistory();
+        return;
     }
-    refreshHistory();
+    await answer(c);
 }
 
 function closeConnection() {
@@ -2408,7 +2506,8 @@ function gotRemote(s) {
  *  catches up; Chrome does the rest. Never the sound: that would make people talk over each other. */
 function keepLipSync(c, s) {
     const MARGIN = 60, FAR = 150;
-    let held = 0, before = null, heard = null, aheadBefore = 0, busy = false, wait = 0;
+    s.movedAt = s.heardAt = Date.now();
+    let held = 0, shownBefore = null, before = null, heard = null, aheadBefore = 0, busy = false, wait = 0;
     let timer = setInterval(async () => {
         if(current !== c || !c.remotes || c.remotes.get(s.id) !== s) {
             clearInterval(timer);
@@ -2416,7 +2515,7 @@ function keepLipSync(c, s) {
         }
         let receiver = s.pc && s.pc.getReceivers().find(r => r.track && r.track.kind === 'video');
         let sync = receiver && 'jitterBufferTarget' in receiver, group = $('call').classList.contains('group');
-        if(!sync && !group || busy)
+        if(!receiver && !group || busy)
             return;
         busy = true;
         let playing = {};
@@ -2430,6 +2529,8 @@ function keepLipSync(c, s) {
         }
         busy = false;
         let {audio, video} = playing;
+        checkStill(c, s, {audio: heard, video: shownBefore}, playing);
+        shownBefore = video;
         if(group)
             showTalking(s, heard, audio);
         heard = audio;
@@ -2460,6 +2561,36 @@ function keepLipSync(c, s) {
             held = 0;
         receiver.jitterBufferTarget = held || null;
     }, 500);
+}
+
+/** Their picture stands still for a few seconds though their camera is on: it's blurred, and says
+ *  why, also while the name and buttons are hidden. Without sound too, it's the connection (ours or
+ *  theirs); with sound, only the picture is missing. Not a shared screen, which may well stand still. */
+function checkStill(c, s, before, now) {
+    const STILL = 2500, SILENT = 1000;
+    let time = Date.now();
+    if(now.audio?.packetsReceived !== before.audio?.packetsReceived)
+        s.heardAt = time;
+    if(now.video?.framesDecoded !== before.video?.framesDecoded || document.hidden || s.label === 'screenshare' ||
+       !s.stream.getVideoTracks().length || c.cameraOff?.get(s.source))
+        s.movedAt = time;
+    let still = time - s.movedAt < STILL ? '' : t(time - s.heardAt < SILENT ? 'Waiting for the picture…' : 'Weak connection…');
+    if(still !== (s.still || '')) {
+        s.still = still;
+        showStill();
+    }
+}
+
+function showStill() {
+    let streams = [...(current?.remotes || new Map()).values()], group = $('call').classList.contains('group');
+    let still = !group && streams[0]?.still || '';
+    $('call').classList.toggle('still', !!still);
+    $('still').textContent = still;
+    for(let tile of $('grid').children) {
+        let s = streams.find(x => tile.dataset.key === 's:' + x.id);
+        tile.classList.toggle('still', !!s?.still);
+        tile.dataset.still = s?.still || '';
+    }
 }
 
 /** A ring around whoever is talking in a call of more people: how loud they were between two
@@ -2508,6 +2639,7 @@ function renderStage() {
         $('call-name').textContent = shown(c.name, c.peer);
         updateControls();
         renderAlerts();
+        showStill();
         return;
     }
     if(v.srcObject)
@@ -2583,6 +2715,7 @@ function renderStage() {
     $('call-name').textContent = names.join(', ') || shown(c.name, c.peer);
     updateControls();
     renderAlerts();
+    showStill();
 }
 
 function clearGrid() {
@@ -2788,9 +2921,16 @@ function showOver(c, again) {
     setIcon($('again-call').querySelector('svg'), c.video ? 'video' : 'phone');
     $('again-call').hidden = !again;
     $('again-call').onclick = again;
+    // Someone who isn't a contact yet. Not in simple mode, where others look after the contacts.
+    let add = !simple && contactsLoaded && !contacts.some(x => x.username === c.peer);
+    $('again-add').hidden = !add;
+    $('again-add').onclick = () => {
+        $('again-add').hidden = true;
+        offerContact(c.peer, label);
+    };
     $('again').hidden = false;
     wobble($('again'), 'pop-in');
-    againTimer = setTimeout(hideAgain, again ? AGAIN_MS : OVER_MS);
+    againTimer = setTimeout(hideAgain, again || add ? AGAIN_MS : OVER_MS);
 }
 
 /** The call's buttons are felt when pressed (Android). */
@@ -3086,16 +3226,33 @@ function routeName(r) {
     return {earpiece: t('Phone'), speaker: t('Speaker'), wired: t('Headphones')}[r.type] || r.name || t('Bluetooth');
 }
 
-/** In the ⋮ menu: the sound's way out now; it opens a choice (phone, speaker, headphones, Bluetooth). */
+/** The sound's way out now. While our camera is off, a button where Flip would be: Speaker, on or
+ *  off, or with more than two ways out (headphones, Bluetooth) the one in use, which opens the choice.
+ *  While it's on, the choice is in the ⋮ menu. */
 function updateAudioButton() {
-    let b = $('audio-route'), s = audioRoutes;
-    b.hidden = !current || !s || s.routes.length < 2;
-    if(!b.hidden) {
+    let b = $('audio-route'), speaker = $('speaker'), s = audioRoutes;
+    let several = !!current && !!s && s.routes.length > 1;
+    speaker.hidden = !several || !$('flip').hidden;
+    b.hidden = !several || !speaker.hidden;
+    if(several) {
         let cur = s.routes.find(r => r.id === s.current) || s.routes[0];
-        b.querySelector('bdi').textContent = t('Audio output: {name}', {name: routeName(cur)});
-        setIcon(b.querySelector('svg'), ROUTE_ICONS[cur.type] || 'volume-2');
+        let label = t('Audio output: {name}', {name: routeName(cur)}), sign = ROUTE_ICONS[cur.type] || 'volume-2';
+        b.querySelector('bdi').textContent = label;
+        setIcon(b.querySelector('svg'), sign);
+        let other = otherRoute();
+        speaker.setAttribute('aria-label', other ? t('Speaker') : label);
+        speaker.removeAttribute(other ? 'aria-haspopup' : 'aria-pressed');
+        speaker.setAttribute(other ? 'aria-pressed' : 'aria-haspopup', other ? cur.type === 'speaker' : 'dialog');
+        setIcon(speaker.querySelector('svg'), other ? 'volume-2' : sign);
+        $('speaker-word').textContent = other ? t('Speaker') : routeName({type: cur.type}); // not a headset's long name
     }
     updateMenu();
+}
+
+/** With only the speaker and one other way out: the one not in use. */
+function otherRoute() {
+    let {routes, current: id} = audioRoutes;
+    return routes.length === 2 && routes.some(r => r.type === 'speaker') ? routes.find(r => r.id !== id) : null;
 }
 
 /** The ⋮ button at the top: there when its menu has something in it. */
@@ -3142,6 +3299,14 @@ $('audio-route').onclick = () => {
         return;
     fillAudioDialog();
     $('audio-dialog').showModal();
+};
+$('speaker').onclick = () => {
+    felt();
+    let other = audioRoutes && otherRoute();
+    if(other)
+        native('setAudioRoute', other.id);
+    else
+        $('audio-route').onclick();
 };
 
 /* ---------- sharing the screen (view only) ---------- */

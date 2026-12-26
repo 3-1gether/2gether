@@ -227,6 +227,34 @@ class CallsTest {
     }
 
     @Test
+    fun coloursNamesAsTheWebAppDoes() {
+        // From nameColour in web/photo.js.
+        for ((name, colour) in mapOf("Sam" to 0xFF7A3DB8, "alice" to 0xFFB83DAD, "مادربزرگ" to 0xFFB83DAD, "😀 Mina" to 0xFF7A3DB8, "Grandma" to 0xFF3D66B8, "" to 0xFFAC5E39))
+            assertEquals(name, colour.toInt(), nameColour(name))
+    }
+
+    @Test
+    fun readsATypedOrPastedAddress() {
+        // An address, however it's typed.
+        for (typed in listOf("family.example", " family.example/ ", "https://family.example", "HTTPS://family.example/calls/", "https://family.example/calls/?x=1"))
+            assertEquals("https://family.example/calls/", typedUrl(typed))
+        assertEquals("https://family.example:8443/calls/", typedUrl("family.example:8443"))
+        assertEquals("http://family.example/calls/", typedUrl("http://family.example")) // refused by load(): says why
+        // The invite and sign-in links people get, alone or in a message.
+        val invite = "https://family.example:8443/calls/#u=alice&code=a-B_1"
+        for (pasted in listOf("https://family.example:8443/invite/alice?code=a-B_1", "Join us:\nhttps://family.example:8443/invite/alice?code=a-B_1. See you!",
+            "family.example:8443/invite/alice?code=a-B_1", invite, "https://family.example:8443/calls/?u=alice&code=a-B_1", "twogether://family.example:8443/calls/#u=alice&code=a-B_1"))
+            assertEquals(invite, typedUrl(pasted))
+        assertEquals("https://family.example/calls/#u=alice&signin=abc", typedUrl("https://family.example/invite/alice?signin=abc"))
+        assertEquals("https://family.example/calls/#u=al%2Bice", typedUrl("https://family.example/invite/al+ice"))
+        // Never one that calls or answers.
+        for (acts in listOf("#call=eve&video=1", "#accept=id1", "#decline=id1"))
+            assertEquals("https://family.example/calls/", typedUrl("https://family.example/calls/$acts"))
+        for (wrong in listOf("", "https://", "my server", "ftp://family.example", "https://family.example@evil.example/"))
+            assertNull(wrong, typedUrl(wrong))
+    }
+
+    @Test
     fun takesPushesOnlyFromTheServersProject() {
         val server = "https://family.example"
         assertTrue(ownPush("123456789012", "123456789012", "https://family.example/", server))

@@ -22,8 +22,8 @@ android {
         minSdk = 29
         targetSdk = 36
         // Raise both for every release (versionName in ../Cargo.toml too): phones and Play only take a higher versionCode.
-        versionCode = 24
-        versionName = "1.9.12"
+        versionCode = 25
+        versionName = "1.9.13"
     }
 
     signingConfigs {

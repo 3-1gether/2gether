@@ -1,0 +1,10 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- The web app's .incoming: a blue glow behind the caller. -->
+<shape xmlns:android="http://schemas.android.com/apk/res/android">
+    <gradient
+        android:centerY="0.25"
+        android:endColor="@color/call_bg"
+        android:gradientRadius="420dp"
+        android:startColor="@color/call_glow"
+        android:type="radial" />
+</shape>

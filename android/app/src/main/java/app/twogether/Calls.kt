@@ -153,6 +153,40 @@ fun linkServer(url: String): String? {
     return if ('@' in authority) null else "$scheme://$authority/"
 }
 
+/** A link, maybe in the middle of a message pasted whole. */
+private val LINK = Regex("""(https?|twogether)://[^\s<>"]+""", RegexOption.IGNORE_CASE)
+
+/**
+ * The page to open for what was typed or pasted as the server's address: its calls page, or what an
+ * invite or sign-in link opens there (docs/calls-api.md, Invite links). Null if it's no address.
+ */
+fun typedUrl(text: String): String? {
+    val link = LINK.find(text)?.value?.trimEnd('.', ',', ')') ?: text.trim()
+    val url = when {
+        "://" !in link -> "https://$link"
+        link.startsWith("twogether:", ignoreCase = true) -> "https" + link.substring("twogether".length)
+        else -> link
+    }
+    val server = linkServer(url) ?: return null
+    if (server.endsWith("///") || server.any(Char::isWhitespace)) return null
+    val page = url.substring(server.length - 1)
+    val path = page.takeWhile { it !in "?#" }
+    val query = page.substringBefore('#').substringAfter('?', "")
+    val invite = when {
+        path.startsWith("/invite/") -> "u=" + path.removePrefix("/invite/").replace("+", "%2B") + if (query.isEmpty()) "" else "&$query"
+        query.startsWith("u=") -> query
+        else -> linkFragment(page.substringAfter('#', "")) ?: return "${server}calls/"
+    }
+    return "${server}calls/#$invite"
+}
+
+/** web/photo.js's colours behind the first letter of someone without a photo. */
+private val NAME_COLOURS = longArrayOf(0xFFAC5E39, 0xFF2B8241, 0xFF2D7E86, 0xFF3D66B8, 0xFF3D3DB8, 0xFF7A3DB8, 0xFFB83DAD, 0xFFB83D66)
+
+/** The same colour for [name] as in the web app (nameColour in web/photo.js). */
+fun nameColour(name: String): Int =
+    NAME_COLOURS[name.codePoints().reduce(0) { h, c -> (h * 31 + c) % 1009 } % NAME_COLOURS.size].toInt()
+
 /** A push counts only from [server]'s own Firebase project, as a server used earlier can name this one: [sender] must be the saved [senderId], fetched from [of] (null: saved by an older version). */
 fun ownPush(sender: String?, senderId: String?, of: String?, server: String): Boolean =
     sender != null && sender == senderId && (of == null || sameOrigin(of, server))

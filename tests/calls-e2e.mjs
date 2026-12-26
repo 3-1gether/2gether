@@ -128,6 +128,7 @@ async function tab(name, { bridge = false } = {}) {
         },
         callState: (s, video) => bridgeCalls.push(['callState', s, video]),
         setTheme: (t) => bridgeCalls.push(['setTheme', t]),
+        setSimple: (on) => { window.appSimple = on; },
         signedOut: () => bridgeCalls.push(['signedOut']),
         // The app rings at the phone's ring volume and says how (1.8+).
         ring: (id) => { bridgeCalls.push(['ring', id]); return JSON.stringify({ ringer: 'sound', volume: 70, dnd: false }); },
@@ -244,6 +245,11 @@ async function galeneJoin(group, username, token) {
   ws.close();
   throw new Error('no answer to a join');
 }
+
+// What one side sends of [kind] stops (as on a bad connection), until it's let go again.
+const holdBack = (t, kind) => t.ev(`(async () => { for (const up of Object.values(sc.up)) for (const s of up.pc.getSenders())
+  if (s.track?.kind === '${kind}') { (window.heldBack ||= []).push([s, s.track]); await s.replaceTrack(null); } return heldBack.length; })()`);
+const letGo = (t) => t.ev(`(async () => { for (const [s, track] of heldBack.splice(0)) await s.replaceTrack(track); return true; })()`);
 
 async function mediaFlows(t, kinds) {
   let first;
@@ -653,6 +659,25 @@ try {
     await alice.waitFor(`${visible('#torch')} && document.getElementById('torch').getAttribute('aria-pressed') === 'false'`, 'camera on, flashlight still off');
     await alice.ev(`current.facing = facingWas; updateControls(); true`);
     await mediaFlows(bob, ['video']);
+    // Her picture stops: after a few seconds it's blurred and bob reads why, with the buttons hidden too.
+    if (await bob.ev(visible('#still'))) throw new Error('a moving picture said to stand still');
+    await holdBack(alice, 'video');
+    await bob.ev(`document.getElementById('call').classList.add('bare'); true`);
+    await bob.waitFor(`${call('still')} && ${visible('#still')} && ${text('#still')} === 'Waiting for the picture…' && getComputedStyle(document.getElementById('remote-video')).filter.includes('blur')`, 'bob told that the picture is missing', 8000);
+    await bob.shot('picture-still-phone');
+    await holdBack(alice, 'audio');
+    await bob.waitFor(`${text('#still')} === 'Weak connection…'`, 'without sound too: the connection', 8000);
+    await letGo(alice);
+    await bob.waitFor(`!${call('still')} && !${visible('#still')}`, 'moving again', 8000);
+    await bob.ev(`document.getElementById('call').classList.remove('bare'); true`);
+    // The app's speaker button: where Flip is while the camera is off; while it's on, the ⋮ menu has it.
+    await bob.ev(`nativeAudio({ routes: [{ id: 'e', type: 'earpiece', name: '' }, { id: 's', type: 'speaker', name: '' }], current: 's' }); true`);
+    await bob.waitFor(`${words} === 'Mute,Camera,Flip,End' && ${inMenu('#audio-route')}`, 'camera on: Flip, and the sound in the menu');
+    await bob.click('#camera');
+    await bob.waitFor(`${words} === 'Mute,Camera,Speaker,End' && !${inMenu('#audio-route')} && document.getElementById('speaker').getAttribute('aria-pressed') === 'true'`, 'camera off: Speaker in its place');
+    await bob.click('#camera');
+    await bob.ev(`nativeAudio(null); true`);
+    await bob.waitFor(`${words} === 'Mute,Camera,Flip,End' && document.getElementById('audio-route').hidden`, 'as before');
   });
 
   await step("a shared screen in a video call: big, the sharer's camera small instead of the self view, in three sizes", async () => {
@@ -737,6 +762,7 @@ try {
     const answers = await bob.ev(`[...document.querySelectorAll('.incoming .round.ok')].filter((b) => b.offsetWidth).map((b) => [b.id, getComputedStyle(b, '::after').content, b.nextElementSibling.offsetWidth, b.offsetWidth > 200, ${tappable('#accept-video')}].join()).join('|')`);
     if (answers !== 'accept-video,"Answer",0,true,true') throw new Error(`simple mode's buttons: ${answers}`);
     await bob.shot('incoming-simple-phone');
+    if (!await bob.ev(`appSimple`)) throw new Error('the app was not told of simple mode');
     await bob.ev(`setSimple(false); true`);
     if (await alice.ev(offered)) throw new Error('still offered in the call');
     await alice.click('#hangup'); // not answered yet
@@ -853,8 +879,24 @@ try {
     await carol.waitFor(idle, 'carol back');
     if ((await history(carol))[0].status !== 'busy') throw new Error('carol history');
     if (await bob.ev(`${text('#incoming-name')}`) !== ALICE) throw new Error('bob rings for someone else');
+    // Bob calls alice at that very moment: that answers her call, with his camera off as he chose voice.
+    await bob.ev(`startCall(${JSON.stringify(ALICE)}, false)`, true);
+    for (const t of [alice, bob]) await t.waitFor(`${inCall} && !${visible('#incoming')} && !${visible('#waiting')}`, `${t.name} in the call`);
+    await mediaFlows(bob, ['audio', 'video']);
+    if (await bob.ev(`localStream.getVideoTracks().length`)) throw new Error("bob's camera on in a voice call");
+    await bob.click('#hangup');
+    for (const t of [alice, bob]) await t.waitFor(idle, `${t.name} idle`);
+    // Both in the same moment: whoever comes second answers, here before the first one's page has the
+    // server's reply to its own call.
+    for (const t of [alice, bob]) await t.ev(`window.realApi = api; api = async (...a) => { const r = await realApi(...a); if (a[0] + a[1] === 'POSTcalls') await new Promise((go) => setTimeout(go, 700)); return r; }; true`);
+    await Promise.all([[alice, BOB], [bob, ALICE]].map(([t, name]) => t.ev(`startCall(${JSON.stringify(name)}, true)`, true)));
+    for (const t of [alice, bob]) await t.waitFor(`${inCall} && !${visible('#incoming')} && !${visible('#waiting')}`, `${t.name} in the call both started`);
+    for (const t of [alice, bob]) await t.ev(`api = realApi; true`);
     await alice.click('#hangup');
-    await bob.waitFor(idle, 'bob stops ringing');
+    for (const t of [alice, bob]) await t.waitFor(idle, `${t.name} idle again`);
+    const [ours, theirs] = [await history(alice), await history(bob)];
+    if ([0, 1].some((i) => ours[i].id !== theirs[i].id || ours[i].status !== 'completed' || theirs[i].status !== 'completed'))
+      throw new Error(`calling each other: ${JSON.stringify([ours.slice(0, 2), theirs.slice(0, 2)])}`);
   });
 
   let groupCallId;
@@ -891,6 +933,13 @@ try {
     await bob.click('#mute');
     await carol.waitFor(`${talking(ALICE)} && !${talking(BOB)}`, 'carol sees only alice talking', 8000);
     await bob.click('#mute');
+    // Bob's picture stops: said on his tile alone.
+    const stills = `[...document.querySelectorAll('#grid .tile')].map((x) => x.querySelector('.tile-name').textContent + ':' + x.dataset.still + ':' + (getComputedStyle(x, '::before').content !== 'none' && x.classList.contains('still'))).sort().join('|')`;
+    await holdBack(bob, 'video');
+    await carol.waitFor(`${stills} === ${JSON.stringify([`${ALICE}::false`, `${BOB}:Waiting for the picture…:true`].sort().join('|'))}`, "bob's tile says so", 8000);
+    await carol.shot('group-picture-still-phone');
+    await letGo(bob);
+    await carol.waitFor(`!document.querySelector('#grid .tile.still')`, 'moving again', 8000);
   });
 
   await step('adding people: one leaves and the others go on; an add declined; hanging up ends it', async () => {
@@ -900,6 +949,8 @@ try {
       handleEvent({type: 'members', id: current.id, members: all.filter((m) => m.username !== ${JSON.stringify(CAROL)})});
       const named = ${text('#call-alerts')}.includes('listening in'); handleEvent({type: 'members', id: current.id, members: all}); Date.now = now; return named; })()`))
       throw new Error('someone who just left was named as listening in');
+    // Carol's list of calls, asked for as she hangs up, comes only once she rings again.
+    await carol.ev(`window.realApi = api; window.late = []; api = async (...a) => { const r = await realApi(...a); if (a.join() === 'GET,calls') await new Promise((go) => late.push(go)); return r; }; true`);
     await carol.click('#hangup');
     await carol.waitFor(idle, 'carol out');
     for (const t of [alice, bob])
@@ -908,6 +959,9 @@ try {
     await alice.waitFor(visible('#add-person-dialog'), 'picker');
     await alice.ev(`document.querySelector('#add-person-list .pick').click(); true`, true);
     await carol.waitFor(visible('#incoming'), 'carol rings again');
+    if (!await carol.ev(`api = realApi; late.forEach((go) => go()); late.length`)) throw new Error('no list was on its way');
+    await sleep(200);
+    if (!await carol.ev(visible('#incoming'))) throw new Error('an old list of calls took the new ring away');
     await carol.click('#decline');
     await alice.waitFor(`${inCall} && !document.getElementById('call').classList.contains('group')`, 'still two after the decline');
     await bob.click('#hangup');
@@ -961,18 +1015,22 @@ try {
     await bob.ev(`${contactButton(ALICE, 'call-voice')}.click(); true`, true);
     await alice.waitFor(ringingFrom(BOB), 'alice rings');
     await alice.click('#accept-voice');
-    await bob.waitFor(`${inCall} && ${inMenu('#audio-route')} && ${text('#audio-route')} === 'Audio output: Phone'`, 'audio output in the menu: the phone');
-    if (await alice.ev(`!document.getElementById('audio-route').hidden`)) throw new Error('a browser without the app has an audio output choice');
-    await fromMenu(bob, '#audio-route');
-    await bob.waitFor(`${visible('#audio-dialog')} && ${routes} === 'Phone:true,Speaker:false'`, 'phone or speaker');
-    await bob.ev(`document.querySelectorAll('#audio-list .pick')[1].click(); true`, true);
-    await bob.waitFor(`!document.getElementById('audio-dialog').open && bridgeCalls.at(-1).join() === 'setAudioRoute,s' && ${text('#audio-route')} === 'Audio output: Speaker'`, 'speaker on');
+    // One tap, on and off.
+    const speaker = (on) => `${visible('#speaker')} && ${text('#speaker-word')} === 'Speaker' && document.getElementById('speaker').getAttribute('aria-pressed') === '${on}'`;
+    await bob.waitFor(`${inCall} && ${speaker(false)} && !${inMenu('#audio-route')}`, 'a speaker button, off');
+    if (await alice.ev(`!document.getElementById('audio-route').hidden || ${visible('#speaker')}`)) throw new Error('a browser without the app has an audio output choice');
+    await bob.click('#speaker');
+    await bob.waitFor(`bridgeCalls.at(-1).join() === 'setAudioRoute,s' && ${speaker(true)}`, 'speaker on');
+    await bob.shot('speaker-phone');
+    await bob.click('#speaker');
+    await bob.waitFor(`bridgeCalls.at(-1).join() === 'setAudioRoute,e' && ${speaker(false)}`, 'speaker off');
+    await bob.click('#speaker');
     // A Bluetooth headset connects: a choice of three.
     await bob.ev(`routeState.routes.push({ id: 'b', type: 'bluetooth', name: 'Buds' }); nativeAudio(routeState); true`);
-    await fromMenu(bob, '#audio-route');
+    await bob.click('#speaker');
     await bob.waitFor(`${visible('#audio-dialog')} && ${routes} === 'Phone:false,Speaker:true,Buds:false'`, 'three routes, the speaker chosen');
     await bob.ev(`document.querySelectorAll('#audio-list .pick')[2].click(); true`, true);
-    await bob.waitFor(`!document.getElementById('audio-dialog').open && bridgeCalls.at(-1).join() === 'setAudioRoute,b' && ${text('#audio-route')} === 'Audio output: Buds'`, 'Bluetooth chosen');
+    await bob.waitFor(`!document.getElementById('audio-dialog').open && bridgeCalls.at(-1).join() === 'setAudioRoute,b' && ${text('#speaker-word')} === 'Bluetooth' && document.getElementById('speaker').getAttribute('aria-label') === 'Audio output: Buds'`, 'Bluetooth chosen');
   });
 
   await step('sharing the screen from the app (view only); a desktop browser can share too', async () => {
@@ -1010,7 +1068,7 @@ try {
     if (!(await alice.ev(inMenu('#share-screen')))) throw new Error('a desktop browser cannot share');
     // Bob's ⋮ menu, everything in it.
     await bob.click('#call-menu-button');
-    await bob.waitFor(`[...document.querySelectorAll('#call-menu .pick')].filter((b) => !b.hidden).map((b) => b.textContent).join() === 'Audio output: Buds,Add someone to the call,Share your screen,Ask to see their screen'`, "bob's menu");
+    await bob.waitFor(`[...document.querySelectorAll('#call-menu .pick')].filter((b) => !b.hidden).map((b) => b.textContent).join() === 'Add someone to the call,Share your screen,Ask to see their screen'`, "bob's menu");
     await sleep(500); // the menu grows out of its button
     await bob.shot('call-menu-phone');
     // It hangs from its button; a tap beside it closes it.
@@ -1117,7 +1175,7 @@ try {
     }
     await bob.click('#hangup');
     for (const t of [alice, bob]) await t.waitFor(idle, `${t.name} idle`);
-    if (await bob.ev(`!document.getElementById('audio-route').hidden || ${visible('#call-menu-button')}`)) throw new Error('audio output after the call');
+    if (await bob.ev(`!document.getElementById('audio-route').hidden || !document.getElementById('speaker').hidden || ${visible('#call-menu-button')}`)) throw new Error('audio output after the call');
   });
 
   await step('asking to see a screen: one question at a time, never over an open dialog; a call takes its dialogs with it', async () => {
@@ -1345,24 +1403,53 @@ try {
       const at = (type, x, y) => alice.page.call('Input.dispatchTouchEvent', { type, touchPoints: type === 'touchEnd' ? [] : [{ x, y }] });
       await at('touchStart', from, 500); await at('touchMove', (from + to) / 2, 500 + dy / 2); await at('touchMove', to, 500 + dy); await at('touchEnd');
     };
-    const recent = visible('#history-panel');
+    const recent = visible('#history-panel'), settled = `!document.querySelector('#home.swiping')`;
     await alice.phone();
     // With "Call again" too: the words on one line, the button under them, a message above it all.
     const card = await alice.ev(`(() => { showOver({ peer: ${JSON.stringify(BOB)}, since: Date.now() - 3900000 }, () => {}); toast('new'); const r = (id) => $(id).getBoundingClientRect();
       const x = [r('again-text').height < 30, r('again-call').top >= r('again-text').bottom, r('again-close').top < r('again-call').top, r('toast').bottom <= r('again').top, r('again').right <= innerWidth].join(); hideAgain(); hideToast(); return x; })()`);
     if (card !== 'true,true,true,true,true') throw new Error(`the card with "Call again": ${card}`);
+    // Someone who isn't a contact: one tap adds them. Not offered for a contact, nor in simple mode.
+    const add = visible('#again-add');
+    await alice.ev(`api('DELETE', 'contacts/' + ${JSON.stringify(CAROL)}).then(refreshContacts)`);
+    const offers = await alice.ev(`(() => { const x = [${JSON.stringify(BOB)}, ${JSON.stringify(CAROL)}].map((peer) => { showOver({ peer, since: Date.now() - 9000 }); return ${add}; });
+      simple = true; showOver({ peer: ${JSON.stringify(CAROL)}, since: Date.now() - 9000 }); x.push(${add}); simple = false;
+      showOver({ peer: ${JSON.stringify(CAROL)}, since: Date.now() - 2520000 }, () => {}); toast('new'); const r = (id) => $(id).getBoundingClientRect();
+      x.push(r('again-add').top >= r('again-call').bottom, r('toast').bottom <= r('again').top); hideToast(); return x.join(); })()`);
+    if (offers !== 'false,true,false,true,true') throw new Error(`add to contacts after a call: ${offers}`);
+    await alice.shot('call-over-add-phone');
+    await alice.click('#again-add');
+    await alice.waitFor(`!!${contactRow(CAROL)} && ${toast(`${CAROL} added to your contacts.`)} && !${add} && ${visible('#again-call')}`, 'carol added');
+    await alice.ev(`hideAgain(); hideToast(); true`);
     await swipe(200, 170);
     await swipe(300, 200, 90);
     await swipe(5, 200);
+    await alice.waitFor(settled, 'slid back');
     if (await alice.ev(recent)) throw new Error('a short, slanted or edge swipe changed the tab');
     await swipe(300, 120);
-    await alice.waitFor(recent, 'Recent after a swipe');
+    await alice.waitFor(`${settled} && ${recent} && !${visible('#contacts-panel')} && !${visible('#add-open')}`, 'Recent after a swipe');
     await alice.ev(`document.querySelector('#history .photo-open').click(); true`, true);
     await alice.waitFor(`${visible('#contact-dialog')} && document.querySelectorAll('#contact-calls li').length === Math.min(3, historyEntries.filter((h) => h.peer === document.getElementById('contact-dialog').dataset.username).length)`, 'the card with the last calls');
     await alice.shot('card-from-recent-phone');
     await alice.click('#contact-dialog .dialog-close');
     await swipe(120, 300);
-    await alice.waitFor(`!${recent}`, 'Contacts after a swipe back');
+    await alice.waitFor(`${settled} && !${recent} && ${visible('#add-open')}`, 'Contacts after a swipe back');
+    // The lists and the line under the tabs move with the finger, the other way round in Persian; the
+    // round button stays where it is. One that turns round changes nothing.
+    const touch = (type, x) => alice.page.call('Input.dispatchTouchEvent', { type, touchPoints: x === undefined ? [] : [{ x, y: 500 }] });
+    for (const dir of ['ltr', 'rtl']) {
+      const x = (n) => dir === 'rtl' ? 390 - n : n, start = 'getBoundingClientRect()', edge = dir === 'rtl' ? 'innerWidth - r.right' : 'r.left';
+      const at = (id) => `(() => { const r = $('${id}').${start}; return Math.round(${edge}); })()`;
+      await alice.ev(`document.documentElement.dir = '${dir}'; window.fabAt = $('add-open').${start}.top; true`);
+      await touch('touchStart', x(330)); await touch('touchMove', x(300)); await touch('touchMove', x(200));
+      await alice.waitFor(`${at('contacts-panel')} === -120`, 'the list under the finger');
+      const held = await alice.ev(`[${at('contacts-panel')}, ${at('history-panel')}, ${at('tab-line')}, $('add-open').${start}.top === fabAt, $('history-panel').${start}.top === $('contacts-panel').${start}.top].join()`);
+      if (held !== '-120,270,60,true,true') throw new Error(`${dir}, under the finger: ${held}`);
+      if (dir === 'ltr') await alice.shot('swipe-phone');
+      await touch('touchMove', x(320)); await touch('touchEnd');
+      await alice.waitFor(`${settled} && !${recent} && ${at('contacts-panel')} === 0`, 'back after turning round');
+    }
+    await alice.ev(`document.documentElement.dir = 'ltr'; true`);
     await swipe(120, 300); // not the browser's way back
     await sleep(500);
     if (!await alice.ev(visible('#home'))) throw new Error('a swipe left the page');

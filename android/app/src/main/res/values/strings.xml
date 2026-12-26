@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
     <string name="app_name" translatable="false">2gether</string>
-    <string name="setup_hint">2gether has no central server: calls go through one that you, or someone you trust, run. Enter its address; whoever invited you can tell you what it is.</string>
+    <string name="setup_hint">2gether has no central server: calls go through one that you, or someone you trust, run. Paste the invite link you got, or enter the server\'s address.</string>
     <string name="setup_guide">How to set up a server</string>
     <string name="server_hint" translatable="false">meet.example.com:8443</string>
     <string name="connect">Connect</string>
@@ -26,6 +26,8 @@
     <!-- Said aloud while the phone rings. -->
     <string name="says_calling">%1$s is calling.</string>
     <string name="accept">Accept</string>
+    <!-- Simple mode's only button to accept a call. -->
+    <string name="answer">Answer</string>
     <string name="decline">Decline</string>
     <string name="full_screen_calls">To show incoming calls on the lock screen, allow 2gether to use full-screen notifications. Without it, calls ring as a notification.</string>
     <string name="open_settings">Open settings</string>

@@ -67,8 +67,11 @@ feature; nothing here changes Galène's protocol, files or API, so Galène clien
   RED (Opus with each packet also carrying the previous one), then Opus.
 - **Busy and call waiting**: a call (or an add) for someone is refused as `busy` while a call
   rings for them (one they haven't answered, or an add still ringing) or while they ring someone
-  (their own call not yet answered), so two never ring at once. Someone in an answered call can
-  still be rung: the new call rings as usual (the apps show it as a waiting call). Accepting it
+  (their own call not yet answered), so two never ring at once. Two who call each other at the same
+  moment: the second is refused too, without a `busy` entry in their history, and the page then
+  answers the first one's call (it finds it in `GET calls`). So `accepted` can reach the first
+  before the reply to their `POST calls`: keep a new call's events until then. Someone in an
+  answered call can still be rung: the new call rings as usual (the apps show it as a waiting call). Accepting it
   takes them out of the call they're in first, as `end` there would (a two-person call ends for
   the other too; a group call goes on without them).
 - **Sessions**: login returns a random bearer token (32 bytes, base64url), valid 180 days,
@@ -427,7 +430,9 @@ app", `intent://<host>/calls/?u=<username>#Intent;scheme=twogether;package=you.m
 other, as the redirect above does, or its Play page if it isn't installed; not on iPhones and
 iPads, which have no app (until 1.9.7, `twogether://<host>/calls/#u=<username>`, there too).
 The app opens it as `https://<host>/calls/?u=<username>`, asking first if that is not the
-server it uses. The back office gives an account's invite link. Links never carry a password.
+server it uses. Since 1.9.13 the app's field for the server's address takes any of these links
+too, also inside a message pasted whole: it uses the link's server and opens
+`/calls/#u=<username>` with its code there. The back office gives an account's invite link. Links never carry a password.
 
 ## App bridge (Android, iOS)
 
@@ -471,6 +476,9 @@ tokens anyway); what has an answer (`appVersion`, `onScreen`, `ring`) the bridge
 - `TwogetherNative.setLanguage(lang)`: `"system"`, `"en"` or `"fa"`, the choice in Settings →
   Language (stored as `twogether-lang`; the web app follows the device's language until then,
   web/i18n.js), so the app's own screens and notifications follow it (Android 13 and later).
+- `TwogetherNative.setSimple(on)` (Android, 1.9.13+): simple mode, at each start of the page and when
+  it changes. The app's incoming-call screen, also over the lock screen, then has one wide **Answer**
+  button beside Decline, instead of a round Accept. On iOS that screen is CallKit's.
 - `TwogetherNative.setTheme(theme)`: `"system"`, `"light"` or `"dark"`, the choice in Settings,
   so the app's own screens follow it (Android 12 and later).
 - `TwogetherNative.audioRoutes()`: in a call, once the microphone is on. The app answers, and
@@ -478,8 +486,9 @@ tokens anyway); what has an answer (`appVersion`, `onScreen`, `ring`) the bridge
   `nativeAudio({"routes": [{"id", "type", "name"}], "current": id})`; `type` is `earpiece`,
   `speaker`, `wired` or `bluetooth`, `name` a Bluetooth device's name. The first request in a
   call picks the default, as WhatsApp does: a headset if connected, else the earpiece for a
-  voice call and the speaker for a video call. The page shows a speaker button, or with three
-  or more routes a choice.
+  voice call and the speaker for a video call. While the user's camera is off, the page shows a
+  speaker button where Flip would be, which with three or more routes opens a choice; while it's
+  on, the choice is in the ⋮ menu.
 - `TwogetherNative.setAudioRoute(id)`: one of those routes.
 - `TwogetherNative.startScreenShare()`: the app asks Android or iOS to capture the
   screen (it asks the user every time), then posts the page a message `"twogether-screen"`

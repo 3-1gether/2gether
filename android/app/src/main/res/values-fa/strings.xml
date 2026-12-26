@@ -1,7 +1,7 @@
 <?xml version="1.0" encoding="utf-8"?>
 <resources>
-    <string name="setup_hint">2gether سرور مرکزی ندارد: تماس‌ها از سروری می‌گذرند که خودتان یا کسی که به او اعتماد دارید اداره می‌کند. نشانی آن را وارد کنید؛ کسی که شما را دعوت کرده نشانی را می‌داند.</string>
-    <string name="setup_guide">راه‌اندازی سرور</string>
+    <string name="setup_hint">\u200F2gether سرور مرکزی ندارد: تماس‌ها از سروری می‌گذرند که خودتان یا کسی که به او اعتماد دارید اداره می‌کند. پیوند دعوتی را که گرفته‌اید بچسبانید یا نشانی سرور را وارد کنید.</string>
+    <string name="setup_guide">راهنمای راه‌اندازی سرور</string>
     <string name="connect">اتصال</string>
     <string name="switch_server_title">اتصال به %1$s؟</string>
     <string name="switch_server">پیوندی از برنامه می‌خواهد از این پس از این سرور استفاده کند. فقط اگر آن را می‌شناسید وصل شوید.</string>
@@ -23,6 +23,7 @@
     <string name="incoming_voice">تماس صوتی ورودی</string>
     <string name="says_calling">%1$s تماس می‌گیرد.</string>
     <string name="accept">پاسخ</string>
+    <string name="answer">پاسخ</string>
     <string name="decline">رد کردن</string>
     <string name="full_screen_calls">برای نمایش تماس‌های ورودی روی صفحهٔ قفل، به 2gether اجازهٔ اعلان‌های تمام‌صفحه بدهید. بدون آن، تماس‌ها فقط به‌صورت اعلان زنگ می‌خورند.</string>
     <string name="open_settings">باز کردن تنظیمات</string>

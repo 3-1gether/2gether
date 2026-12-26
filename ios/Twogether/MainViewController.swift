@@ -304,18 +304,15 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
     }
 
     @objc private func connectFromForm() {
-        var server = serverField.text?.trimmingCharacters(in: .whitespacesAndNewlines) ?? ""
-        if server.isEmpty { return }
-        if !server.contains("://") { server = "https://" + server }
-        if !server.hasSuffix("/") { server += "/" }
-        guard let c = URLComponents(string: server), ["http", "https"].contains(c.scheme?.lowercased() ?? ""),
-              c.host?.isEmpty == false else { return showSetup(L("bad_address")) }
-        if c.scheme?.lowercased() != "https" { return showSetup(L("https_only")) } // App Transport Security: no exceptions
+        let text = serverField.text ?? ""
+        if text.trimmingCharacters(in: .whitespacesAndNewlines).isEmpty { return }
+        guard let (server, page) = typedAddress(text) else { return showSetup(L("bad_address")) }
+        if !server.hasPrefix("https://") { return showSetup(L("https_only")) } // App Transport Security: no exceptions
         serverField.resignFirstResponder()
         defaults.set(server, forKey: Self.keyServer)
         fromPicker = true
         makeWebView() // a fresh history: back never returns to the previous server's pages
-        load(server + Self.calls)
+        load(page)
     }
 
     func textFieldShouldReturn(_ textField: UITextField) -> Bool {
@@ -526,6 +523,7 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
     }
 
     func webView(_ webView: WKWebView, didFinish navigation: WKNavigation!) {
+        if fromPicker { serverField.text = server } // of a pasted invite, only the server: its code works once
         fromPicker = false
         pageChanged()
     }

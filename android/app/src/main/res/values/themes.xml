@@ -12,8 +12,8 @@
 
     <!-- The ringing screen: dark in both themes. -->
     <style name="Theme.Twogether.Call" parent="android:Theme.Material.NoActionBar">
-        <item name="android:windowBackground">@color/call_bg</item>
-        <item name="android:statusBarColor">@color/call_bg</item>
+        <item name="android:windowBackground">@drawable/call_background</item>
+        <item name="android:statusBarColor">@android:color/transparent</item>
         <item name="android:navigationBarColor">@color/call_bg</item>
         <item name="android:colorAccent">@color/accent</item>
     </style>

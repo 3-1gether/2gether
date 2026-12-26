@@ -5,7 +5,7 @@ and on the server (the calls app and back office come from the server, so a serv
 every phone without a new app). The iOS app is source only, not built or released yet; it carries
 the same version.
 
-## Unreleased
+## 1.9.13 (2026-12-26)
 
 - **Recent merges all calls with the same person** that follow each other on one day: incoming,
   outgoing and missed together, "Alice (3)". A tap shows each, the missed ones in red. Group calls
@@ -21,7 +21,8 @@ the same version.
   server.)
 - **The last calls on a contact's card**, which a tap on the photo in Recent opens too. (On the
   server.)
-- **A swipe** changes between Contacts and Recent. (On the server.)
+- **A swipe** changes between Contacts and Recent: both lists follow the finger side by side, and the
+  line under the tabs glides along. (On the server.)
 - When a call ends, both see the other's photo and how long it took: "You talked for 12 minutes".
   Messages about the call go with it, instead of covering that. (On the server.)
 - **Simple mode, bigger**: one or two people fill a phone's screen, and a tablet's whole width is
@@ -37,6 +38,29 @@ the same version.
   "8:06 AM", not "08:06 AM". (On the server.)
 - Group calls in Recent show two photos and all names. Lists that are still empty have a drawing
   and a button to add a contact. (On the server.)
+- **A Speaker button in voice calls**: one tap, beside Camera, instead of three through the ⋮ menu.
+  With headphones or Bluetooth connected it opens the choice. In a video call it's there while the
+  camera is off, in Flip's place. (On the server.)
+- **Two people calling each other at the same moment** are connected, instead of one hearing that
+  the other "is on another call". (On the server.)
+- Someone who leaves a group call and is added again at once always sees it ring; an older list of
+  calls, arriving late, could take the ring away. (On the server.)
+- **A picture that stands still says why**: after a few seconds it's blurred, with "Waiting for the
+  picture…", or "Weak connection…" if the sound stopped too, also while the buttons are hidden. (On
+  the server.)
+- **Add to contacts** after a call with someone who isn't one yet, beside "You talked for 12
+  minutes". Not in simple mode. (On the server.)
+- **Colours for people without a photo**: eight clear ones, instead of any shade, some of them olive
+  or brown. (On the server.)
+- **An invite link can be pasted as the server's address**, also with the message it came in: the
+  app takes the server from it and opens the invite. It took the whole link for the address, and
+  the invite didn't work. (Needs this version.)
+- Android: **the lock screen's incoming call looks like the app's**: a large circle in the caller's
+  colour with their first letter (or their photo, as before), and round buttons at the bottom, no
+  longer in the middle and never under Android's own bar. In simple mode, one wide "Answer" button
+  beside Decline. (Needs this version.)
+- In Persian, the text where the server's address is entered reads in the right order, and the link
+  to the setup guide says that it's a guide. (Needs this version.)
 
 ## 1.9.12 (2026-12-24)
 

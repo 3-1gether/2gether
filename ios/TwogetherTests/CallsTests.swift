@@ -73,6 +73,25 @@ final class CallsTests: XCTestCase {
         XCTAssertFalse(isCallsPage(nil, server))
     }
 
+    func testReadsATypedOrPastedAddress() {
+        for typed in ["family.example", " family.example/ ", "https://family.example", "HTTPS://family.example/calls/", "https://family.example/calls/?x=1"] {
+            XCTAssertEqual(typedAddress(typed)?.server, "https://family.example/")
+            XCTAssertEqual(typedAddress(typed)?.page, "https://family.example/calls/")
+        }
+        let invite = "https://family.example:8443/calls/#u=alice&code=a-B_1"
+        for pasted in ["https://family.example:8443/invite/alice?code=a-B_1", "Join us:\nhttps://family.example:8443/invite/alice?code=a-B_1. See you!",
+                       "family.example:8443/invite/alice?code=a-B_1", invite, "https://family.example:8443/calls/?u=alice&code=a-B_1",
+                       "twogether://family.example:8443/calls/#u=alice&code=a-B_1"] {
+            XCTAssertEqual(typedAddress(pasted)?.server, "https://family.example:8443/")
+            XCTAssertEqual(typedAddress(pasted)?.page, invite)
+        }
+        XCTAssertEqual(typedAddress("https://family.example/invite/al+ice")?.page, "https://family.example/calls/#u=al%2Bice")
+        XCTAssertEqual(typedAddress("https://family.example/calls/#call=eve&video=1")?.page, "https://family.example/calls/")
+        for wrong in ["", "https://", "my server", "ftp://family.example", "https://family.example@evil.example/"] {
+            XCTAssertNil(typedAddress(wrong), wrong)
+        }
+    }
+
     func testBuildsUrls() {
         XCTAssertEqual(acceptUrl("https://host:8443", "id1"), "https://host:8443/calls/#accept=id1")
         XCTAssertEqual(acceptUrl("https://host:8443/", "id1"), "https://host:8443/calls/#accept=id1")

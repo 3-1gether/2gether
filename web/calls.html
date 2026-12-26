@@ -49,6 +49,7 @@
   <div class="tabs" role="tablist" aria-label="Calls">
     <button id="tab-contacts" class="tab" type="button" role="tab" aria-selected="true" aria-controls="contacts-panel">Contacts</button>
     <button id="tab-history" class="tab" type="button" role="tab" aria-selected="false" aria-controls="history-panel" tabindex="-1">Recent<span id="missed-badge" class="badge" hidden></span></button>
+    <span id="tab-line" class="tab-line" role="presentation"></span>
   </div>
 
   <section id="contacts-panel" role="tabpanel" aria-labelledby="tab-contacts">
@@ -64,7 +65,6 @@
       <p id="contacts-empty-text">No contacts yet. Add someone by their exact username.</p>
       <button id="empty-add" class="btn primary" type="button" aria-haspopup="dialog">Add a contact</button>
     </div>
-    <button id="add-open" class="fab" type="button" aria-haspopup="dialog" aria-label="Add a contact" title="Add a contact"><svg data-icon="user-plus"></svg></button>
   </section>
 
   <section id="history-panel" role="tabpanel" aria-labelledby="tab-history" hidden>
@@ -74,6 +74,7 @@
       <p>No calls yet.</p>
     </div>
   </section>
+  <button id="add-open" class="fab" type="button" aria-haspopup="dialog" aria-label="Add a contact" title="Add a contact"><svg data-icon="user-plus"></svg></button>
 </main>
 
 <main id="settings" class="home-app" aria-labelledby="settings-title" hidden>
@@ -150,6 +151,7 @@
 
 <section id="call" class="call theme-dark" aria-label="Call" hidden>
   <video id="remote-video" autoplay playsinline></video>
+  <p id="still" class="still-note"></p>
   <div id="grid" class="grid" aria-label="People in the call"></div>
   <video id="local-video" autoplay playsinline muted aria-label="Your camera"></video>
   <span id="self-icon" class="avatar" role="img" aria-label="Your camera"></span>
@@ -177,6 +179,7 @@
     <div class="control"><button id="mute" class="round" type="button" aria-pressed="false" aria-label="Mute microphone"><svg data-icon="mic"></svg></button><span id="mute-word" aria-hidden="true">Mute</span></div>
     <div class="control"><button id="camera" class="round" type="button" aria-pressed="false" aria-label="Turn camera off"><svg data-icon="video"></svg></button><span aria-hidden="true">Camera</span></div>
     <div class="control"><button id="flip" class="round" type="button" aria-label="Switch between front and back camera"><svg data-icon="switch-camera"></svg></button><span aria-hidden="true">Flip</span></div>
+    <div class="control"><button id="speaker" class="round" type="button" hidden><svg data-icon="volume-2"></svg></button><span id="speaker-word" aria-hidden="true">Speaker</span></div>
     <div class="control"><button id="hangup" class="round danger" type="button" aria-label="End call"><svg data-icon="phone-off"></svg></button><span aria-hidden="true">End</span></div>
   </div>
 </section>
@@ -359,6 +362,7 @@
   <span id="again-avatar" class="avatar" aria-hidden="true"></span>
   <span id="again-text"></span>
   <button id="again-call" class="btn primary" type="button"><svg data-icon="phone"></svg><span>Call again</span></button>
+  <button id="again-add" class="btn" type="button" hidden><svg data-icon="user-plus"></svg><span>Add to contacts</span></button>
   <button id="again-close" class="icon-btn subtle" type="button" aria-label="Close" title="Close"><svg data-icon="x"></svg></button>
 </div>
 

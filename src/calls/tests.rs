@@ -637,6 +637,11 @@ async fn call_accept_end() {
         (&json!("alice"), &json!("in"), &json!("ringing"))
     );
 
+    // Bob calls alice at the same moment: his page answers her call instead, so it isn't a busy one.
+    let (code, v) = api("POST", "calls", &b1, json!({"to": "alice"})).await;
+    assert_eq!((code, v), (StatusCode::CONFLICT, json!({"error": "busy"})));
+    assert_eq!(history(&b1).await.len(), 1);
+
     // Busy: bob is ringing, alice is calling.
     let (code, v) = api("POST", "calls", &c, json!({"to": "bob", "video": false})).await;
     assert_eq!((code, v), (StatusCode::CONFLICT, json!({"error": "busy"})));

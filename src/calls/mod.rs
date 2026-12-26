@@ -1574,7 +1574,12 @@ async fn new_call(headers: HeaderMap, body: Bytes) -> ApiResult {
                     && e.status == Status::Busy
                     && t - e.started < time::Duration::minutes(1)
             });
-            if !again {
+            // Calling each other at the same moment: the page answers their call instead.
+            let theirs = st
+                .calls
+                .values()
+                .any(|x| x.caller == c.to && x.ringing_for(&a.user));
+            if !again && !theirs {
                 st.add_history(&a.user, entry(&c.to, Direction::Out, Status::Busy));
                 admin::log(&mut st, &id, &call, Status::Busy, t);
             }

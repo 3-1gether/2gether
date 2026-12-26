@@ -13,6 +13,8 @@
     <color name="call_bg">#07080C</color>
     <color name="call_fg">#ECEEF5</color>
     <color name="call_muted">#8B90A3</color>
-    <color name="call_danger">#FF6B6B</color>
-    <color name="call_ok">#2EB872</color>
+    <color name="call_glow">#24306A</color>
+    <color name="call_pulse">#8C7C93FF</color>
+    <color name="call_danger">#EF4458</color>
+    <color name="call_ok">#1FA463</color>
 </resources>

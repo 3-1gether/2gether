@@ -5,6 +5,24 @@
 const PHOTO_SIZE = 1024; // shown full screen to the people one calls
 const PHOTO_BYTES = 256 * 1024; // the server's limit
 
+/** [hue, lightness] of the circle behind the initial of someone without a photo: clearly different
+ *  from each other, a white letter readable on each (4.7:1 or more), no olive or brown. */
+const NAME_COLOURS = [[19, 45], [135, 34], [185, 35], [220, 48], [240, 48], [270, 48], [305, 48], [340, 48]];
+
+function nameColour(name) {
+    let h = 0;
+    for(let c of name)
+        h = (h * 31 + c.codePointAt(0)) % 1009;
+    return NAME_COLOURS[h % NAME_COLOURS.length];
+}
+
+/** Colours a circle (.avatar) for a name. */
+function tint(e, name) {
+    let [h, l] = nameColour(name);
+    e.style.setProperty('--h', h);
+    e.style.setProperty('--l', `${l}%`);
+}
+
 /** Asks which square of the picture to keep (the middle one at first): the square as a JPEG,
  *  or null if cancelled. Throws for a file that isn't a picture. */
 async function choosePhoto(file) {

@@ -1,5 +1,5 @@
 /* The app's own screens; the rest is the web app's (web/i18n.js). Same text as Android's strings.xml. */
-"setup_hint" = "2gether has no central server: calls go through one that you, or someone you trust, run. Enter its address; whoever invited you can tell you what it is.";
+"setup_hint" = "2gether has no central server: calls go through one that you, or someone you trust, run. Paste the invite link you got, or enter the server's address.";
 "setup_guide" = "How to set up a server";
 "connect" = "Connect";
 "cancel" = "Cancel";
