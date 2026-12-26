@@ -196,15 +196,22 @@ like.
 
 ## Adding people
 
-In the back office, **Add account** for each person, then send them its invite link (by
-message or email). On their phone, the link opens the 2gether app if it's installed (from
-Google Play), or else a browser, and they choose a password. The back office also sets up their app for them: contacts,
-photo, simple mode for big photos and one-tap calls, and language.
+In the back office, **Add account** for each person, then choose the link to send them (by
+message or email). On their phone, it opens the 2gether app if it's installed (from Google
+Play), or else a browser:
 
-If you set their password yourself (**Set password**), **Invite link** gives a link that only
-fills in their username: send it with the password. **Sign-in link** signs them in without a
-password, once; **Reset password** signs them out everywhere and lets them choose a new one. Each
-link's window says what the person will see.
+- **Invite link**: they choose their own password.
+- **Sign-in link**: you set a password first, and the link signs them in without it: opening it goes
+  straight to their contacts. For anyone who finds passwords hard. It works once, for 24 hours, so
+  install the app on their Android phone first. A mail service that opens links to check them can
+  use it up: then make a new one, and send it another way.
+
+The back office also sets up their app for them: contacts, photo, simple mode for big photos and
+one-tap calls, and language.
+
+Tap a person for a new link at any time. Once they have a password, **Invite link** gives a link
+that only fills in their username: send it with the password. **Reset password** signs them out
+everywhere and lets them choose a new one. Each link's window says what the person will see.
 
 ## Ringing closed apps
 

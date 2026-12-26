@@ -51,7 +51,6 @@ abstract class Grandma {
         Phone.sees("Paste the invite link")
         Phone.write("Hello Grandma, tap this: $link")
         Phone.tap("Connect")
-        Phone.tap("Sign in")
         Phone.tap("Contacts")
         Phone.sees("Sam")
     }

@@ -7,6 +7,13 @@ the same version.
 
 ## Unreleased
 
+- **A sign-in link signs in by itself** and goes straight to the contacts, with no form and no button to
+  tap. Only an Android phone's browser still waits, so the link isn't used up before the app is
+  installed.
+- The first link opened in a newly installed app no longer asks "Connect to …?". A link to another
+  server than the one in use still does. (Needs the next version.)
+- Back office: a new account asks which link to send, an invite link or a sign-in link. "Sign-in link"
+  is always there for every account; for someone without a password, it asks you to set one first.
 - In the dark theme, "Connect" and "Try again" on the app's own screens have dark text on their light
   blue button, which is easier to read. (Needs the next version.)
 - "Couldn't reach the server" always offers "Change server". Whoever mistyped the address and closed

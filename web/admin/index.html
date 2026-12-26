@@ -68,8 +68,8 @@
       <h2 id="accounts-title">Accounts</h2>
       <button id="add-button" class="btn primary small" type="button">Add account</button>
     </div>
-    <p class="muted">Add an account for each person, then send them its invite link: with it they choose a
-      password and sign in, in the 2gether app or a browser.</p>
+    <p class="muted">Add an account for each person, then send them its link: with it they sign in, in the
+      2gether app or a browser.</p>
     <p id="push-off" class="muted" hidden><span id="push-off-text"></span>
       <a href="https://github.com/3-1gether/2gether/blob/main/docs/server-setup.md#ringing-closed-apps" target="_blank" rel="noopener">How to set it up</a></p>
     <ul id="accounts" class="list"></ul>
@@ -120,6 +120,18 @@
     <p id="add-error" class="error" role="alert"></p>
     <div class="dialog-actions">
       <button type="submit" class="btn primary">Add</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="added-dialog" class="dialog" aria-labelledby="added-title">
+  <form class="dialog-form" method="dialog">
+    <button type="button" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+    <h2 id="added-title"></h2>
+    <p class="muted">Which link do you want to send them? You can also do this later.</p>
+    <div class="settings-card">
+      <button id="added-invite" type="button" class="settings-row"><span class="row-main"><span>Invite link</span><span class="row-hint">They choose their own password.</span></span></button>
+      <button id="added-signin" type="button" class="settings-row"><span class="row-main"><span>Sign-in link</span><span class="row-hint">You set a password, and the link signs them in without it.</span></span></button>
     </div>
   </form>
 </dialog>
@@ -229,7 +241,7 @@
     <p><button id="password-suggest" type="button" class="link">Suggest one that's easy to read out</button></p>
     <p id="password-error" class="error" role="alert"></p>
     <div class="dialog-actions">
-      <button type="submit" class="btn primary">Save</button>
+      <button id="password-save" type="submit" class="btn primary"></button>
     </div>
   </form>
 </dialog>

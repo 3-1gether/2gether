@@ -41,7 +41,6 @@ class FirstDayTest : Grandma() {
         opensTheApp()
         Phone.write(link)
         Phone.tap("Connect")
-        Phone.tap("Sign in")
         Phone.sees("This sign-in link has expired or was already used.")
     }
 
@@ -81,12 +80,22 @@ class FirstDayTest : Grandma() {
     }
 
     @Test
+    fun linkToAnotherServerOpensTheClosedApp() {
+        signsIn()
+        Phone.closeApp()
+        Phone.openLink("twogether://localhost:8543/calls/")
+        Phone.sees("Connect to localhost:8543?")
+        Phone.tap("Cancel")
+        Phone.sees("Sam")
+    }
+
+    /** Her first link, right after installing the app: no question about a server she can't know. */
+    @Test
     fun linkBeforeAnyServer() {
         Phone.openLink("twogether://localhost:8543/calls/")
         allowsNotifications()
-        Phone.sees("Connect to localhost:8543?")
-        Phone.tap("Cancel")
-        Phone.sees("Paste the invite link")
+        Phone.sees("This server's certificate isn't valid, so 2gether won't connect to it.") // so it went there
+        assertFalse("asked first", Phone.nowSees("Connect to localhost:8543?"))
     }
 
     /** The address she typed was wrong, and she closed the app before trying another. */
@@ -101,7 +110,6 @@ class FirstDayTest : Grandma() {
         Phone.tap("Change server")
         Phone.sees("localhost:8549")
         connectsTo(Computer.ask("/link"))
-        Phone.tap("Sign in")
         Phone.sees("Sam")
     }
 

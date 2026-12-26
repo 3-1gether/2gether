@@ -298,6 +298,7 @@ async function refresh() {
         renderAccounts();
         renderCalls(calls);
         renderPast(past);
+        current = current && (accounts.find(a => a.username === current.username) || current);
         if(current && $('account-dialog').open)
             fillAccount(current.username);
         if(current && $('contacts-dialog').open)
@@ -421,14 +422,18 @@ const LINKS = {
     plain: {title: 'Invite link', points: [OPENS, 'Their username is filled in: they type their password and they’re signed in.',
         'It works any number of times and doesn’t expire.', IGNORED]},
     signin: {title: 'Sign-in link', points: [OPENS,
-        'It signs them in without their password, after a tap on Sign in.',
+        'It signs them in right away, without their password.',
+        'On an Android phone without 2gether, it waits, so they can install the app first.',
         'Their password stays the same, and their other phones stay signed in.', IGNORED]},
     reset: {title: 'Password reset link', points: [OPENS, 'They choose a new password, and they’re signed in.',
         'Until then they can’t sign in: their old password no longer works, and their phones are signed out.', IGNORED]},
 };
 
-/** Shows the link of `kind` (LINKS) for account `a`; `invite` is its code and expiry, none for a plain invite. */
+/** Shows the link of `kind` (LINKS) for account `a`, in place of the windows it was asked from;
+ *  `invite` is its code and expiry, none for a plain invite. */
 function showLink(a, kind, invite) {
+    for(let d of document.querySelectorAll('dialog[open]'))
+        d.close();
     let url = `${location.origin}/invite/${encodeURIComponent(a.username)}`;
     if(invite)
         url += `?${kind === 'signin' ? 'signin' : 'code'}=${encodeURIComponent(invite.code)}`;
@@ -458,10 +463,12 @@ $('add-form').onsubmit = async e => {
     e.preventDefault();
     let username = $('add-username').value.trim(), name = $('add-name').value.trim();
     try {
-        let invite = await api('POST', 'admin/accounts', {username, name});
+        await api('POST', 'admin/accounts', {username, name});
         $('add-dialog').close();
+        current = {username, name, password: false};
+        $('added-title').textContent = t('{name} has an account now', {name: shown(current)});
+        $('added-dialog').showModal();
         await refresh();
-        showLink({username, name, password: false}, 'invite', invite);
     } catch(err) {
         $('add-error').textContent = err.message;
     }
@@ -481,7 +488,6 @@ function fillAccount(username) {
     avatar($('account-avatar'), a);
     $('account-name').textContent = shown(a);
     $('account-status').replaceChildren(...(a.name ? [a.username + ' · '] : []), ...status(a, true));
-    $('account-signin').hidden = !a.password;
     $('account-password').textContent = a.password ? t('Change password') : t('Set password');
     $('account-reset').hidden = !a.password;
     $('account-role').textContent = a.admin ? t('Remove admin role') : t('Make admin');
@@ -582,18 +588,15 @@ async function act(f) {
     await refresh();
 }
 
-$('account-signin').onclick = () => act(async () => {
-    let a = current;
-    let link = await api('POST', `admin/sign-ins/${encodeURIComponent(a.username)}`);
-    $('account-dialog').close();
-    showLink(a, 'signin', link);
-});
+const signInLink = async () => showLink(current, 'signin', await api('POST', `admin/sign-ins/${user()}`));
+
+// The server makes a sign-in link only for an account with a password.
+$('account-signin').onclick = $('added-signin').onclick = () => current.password ? act(signInLink) : askPassword(true);
 
 // With a password: a plain link (no code), which opens 2gether with their username filled in.
-$('account-invite').onclick = () => act(async () => {
+$('account-invite').onclick = $('added-invite').onclick = () => act(async () => {
     let a = current;
     let invite = a.password ? null : await api('POST', `admin/invites/${encodeURIComponent(a.username)}`);
-    $('account-dialog').close();
     showLink(a, a.password ? 'plain' : 'invite', invite);
 });
 
@@ -602,7 +605,6 @@ $('account-reset').onclick = () => act(async () => {
     if(!await confirmAction(t('{name} will be signed out on all their phones and choose a new password with the new link.', {name: shown(a)}), t('Make a new link')))
         return;
     let invite = await api('POST', `admin/invites/${encodeURIComponent(a.username)}`, {reset: true});
-    $('account-dialog').close();
     showLink(a, 'reset', invite);
 });
 
@@ -627,18 +629,27 @@ function showNewPassword(on) {
         document.querySelector('#password-input + .eye').click();
 }
 
-// new-password: the admin passes it on, and no password manager should fill in or save it as theirs.
-$('account-password').onclick = () => {
+let passwordForLink = false;
+
+/** Asks for a password for the account; with `forLink`, saving it makes a sign-in link.
+ *  new-password: the admin passes it on, and no password manager should fill in or save it as theirs. */
+function askPassword(forLink) {
     let a = current;
-    $('password-title').textContent = a.password ? t('Change password') : t('Set password');
-    $('password-text').textContent = a.password ?
-        t("{name}'s phones stay signed in. A sign-in link made for them stops working.", {name: shown(a)}) :
-        t('{name} can sign in with it. Their invite link stops working.', {name: shown(a)});
+    passwordForLink = forLink;
+    let [title, save, text] = forLink ? ['Set a password first', 'Save and make the link',
+        "A sign-in link needs an account with a password. {name} won't have to type it. Any link you sent them before stops working."] :
+        a.password ? ['Change password', 'Save', "{name}'s phones stay signed in. A sign-in link made for them stops working."] :
+        ['Set password', 'Save', '{name} can sign in with it. Their invite link stops working.'];
+    $('password-title').textContent = t(title);
+    $('password-save').textContent = t(save);
+    $('password-text').textContent = t(text, {name: shown(a)});
     $('password-input').value = '';
     showNewPassword(false);
     $('password-error').textContent = '';
     $('password-dialog').showModal();
-};
+}
+
+$('account-password').onclick = () => askPassword(false);
 
 $('password-suggest').onclick = () => {
     $('password-input').value = suggestPassword();
@@ -648,9 +659,13 @@ $('password-suggest').onclick = () => {
 $('password-form').onsubmit = async e => {
     e.preventDefault();
     try {
-        await api('PUT', `admin/passwords/${encodeURIComponent(current.username)}`, {password: $('password-input').value});
-        $('password-dialog').close();
-        toast(t('Password saved'));
+        await api('PUT', `admin/passwords/${user()}`, {password: $('password-input').value});
+        if(passwordForLink) {
+            await signInLink();
+        } else {
+            $('password-dialog').close();
+            toast(t('Password saved'));
+        }
         await refresh();
     } catch(err) {
         $('password-error').textContent = err.message;

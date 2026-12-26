@@ -22,7 +22,7 @@ const BASE = (process.env.BASE_URL || '').replace(/\/$/, '');
 if (!BASE) { console.error('Set BASE_URL, e.g. BASE_URL=http://127.0.0.1:8580'); process.exit(2); }
 const SHOTS = process.env.SCREENSHOTS || '';
 const RUN = Math.random().toString(36).slice(2, 7);
-const [BOSS, PAT, KIM, NEWBIE] = ['boss', 'pat', 'kim', 'new'].map((n) => `${n}-${RUN}`);
+const [BOSS, PAT, KIM, NEWBIE, GRANDMA, GRANDPA] = ['boss', 'pat', 'kim', 'new', 'grandma', 'grandpa'].map((n) => `${n}-${RUN}`);
 const PASSWORD = 'correct horse';
 const OFFICE = `${BASE}/admin/`;
 const API = `${BASE}/calls-api/v1/`;
@@ -267,7 +267,10 @@ try {
     await boss.fill('#add-username', NEWBIE);
     await boss.fill('#add-name', 'Newbie N');
     await boss.submit('#add-form');
-    await boss.waitFor(`${visible('#link-dialog')} && ${text('#link-text')}.startsWith('Send this link to Newbie N.') && ${text('#link-points')}.includes('They choose their own password')`, 'invite link');
+    await boss.waitFor(`${visible('#added-dialog')} && !${visible('#add-dialog')} && ${text('#added-title')} === 'Newbie N has an account now'`, 'which link');
+    await boss.shot('which-link');
+    await boss.click('#added-invite');
+    await boss.waitFor(`!${visible('#added-dialog')} && ${visible('#link-dialog')} && ${text('#link-text')}.startsWith('Send this link to Newbie N.') && ${text('#link-points')}.includes('They choose their own password')`, 'invite link');
     await boss.shot('invite-link');
     const url = new URL(await boss.ev(`document.getElementById('link-url').value`));
     if (url.origin + url.pathname !== `${BASE}/invite/${NEWBIE}` || !url.searchParams.get('code')) throw new Error(`link: ${url}`);
@@ -296,19 +299,64 @@ try {
   await step('a sign-in link: signs them in without the password, once; their other sessions stay', async () => {
     await manage(boss, NEWBIE);
     await boss.click('#account-signin');
-    await boss.waitFor(`${visible('#link-dialog')} && ${text('#link-title')} === 'Sign-in link' && ${text('#link-points')}.includes('without their password')`, 'sign-in link');
+    await boss.waitFor(`${visible('#link-dialog')} && ${text('#link-title')} === 'Sign-in link' && ${text('#link-points')}.includes('right away, without their password')`, 'sign-in link');
     await boss.shot('sign-in-link');
     const url = new URL(await boss.ev(`document.getElementById('link-url').value`));
     if (url.origin + url.pathname !== `${BASE}/invite/${NEWBIE}` || !url.searchParams.get('signin')) throw new Error(`link: ${url}`);
     await boss.click('#link-dialog .dialog-close');
     const n = await tab('newbie');
     await n.goto(url.href);
-    // In a browser it waits for the tap: link checkers open links in browsers too.
-    await n.waitFor(`document.activeElement.id === 'auth-submit'`, 'the link, waiting for a tap');
-    await n.click('#auth-submit');
-    await n.waitFor(`${visible('#home')} && location.hash === ''`, 'signed in by the link');
+    // Opening it is all they do.
+    await n.waitFor(`${visible('#home')} && ${visible('#contacts-empty')} && location.hash === ''`, 'signed in by the link');
     if ((await call('POST', 'sign-in', { username: NEWBIE, code: url.searchParams.get('signin') }, '')).status !== 410) throw new Error('the link worked twice');
     if ((await call('GET', 'me', undefined, `Bearer ${newbieSession}`)).status !== 200) throw new Error('signed out elsewhere');
+  });
+
+  /** Saves a suggested password in the window a sign-in link asks for first, and signs in with the link. */
+  const linkAfterPassword = async (user) => {
+    await boss.waitFor(`${visible('#password-dialog')} && ${text('#password-title')} === 'Set a password first' && ${text('#password-save')} === 'Save and make the link'`, 'asked for a password');
+    await boss.click('#password-suggest');
+    await boss.shot('password-for-sign-in-link');
+    const password = await boss.ev(`document.getElementById('password-input').value`);
+    await boss.submit('#password-form');
+    await boss.waitFor(`document.querySelectorAll('dialog[open]').length === 1 && ${visible('#link-dialog')} && ${text('#link-title')} === 'Sign-in link'`, 'the link, and no other window');
+    const code = new URL(await boss.ev(`document.getElementById('link-url').value`)).searchParams.get('signin');
+    if ((await call('POST', 'sign-in', { username: user, code }, '')).status !== 200) throw new Error('the link signs nobody in');
+    if ((await call('POST', 'login', { username: user, password }, '')).status !== 200) throw new Error('the password was not saved');
+    await boss.click('#link-dialog .dialog-close');
+  };
+  const add = async (user) => {
+    await boss.click('#add-button');
+    await boss.fill('#add-username', user);
+    await boss.submit('#add-form');
+    await boss.waitFor(visible('#added-dialog'), 'which link');
+  };
+
+  await step('add an account with a sign-in link: asks for a password first', async () => {
+    await add(GRANDMA);
+    await boss.click('#added-signin');
+    // Changed their mind: back to the choice.
+    await boss.waitFor(visible('#password-dialog'), 'password window');
+    await boss.click('#password-dialog .dialog-close');
+    await boss.waitFor(`!${visible('#password-dialog')} && ${visible('#added-dialog')}`, 'the choice again');
+    await boss.click('#added-signin');
+    await linkAfterPassword(GRANDMA);
+  });
+
+  await step('a sign-in link for someone who has not joined: asks for a password first, then never again', async () => {
+    await add(GRANDPA);
+    await boss.click('#added-dialog .dialog-close'); // no link yet
+    await boss.waitFor(`${rowText(GRANDPA)}.includes('Invited, not joined yet')`, 'added all the same');
+    await manage(boss, GRANDPA);
+    if (!await boss.ev(visible('#account-signin'))) throw new Error('no sign-in link offered');
+    await boss.shot('account-not-joined');
+    await boss.click('#account-signin');
+    await linkAfterPassword(GRANDPA);
+    await boss.waitFor(`!${rowText(GRANDPA)}.includes('Invited')`, 'has a password');
+    await manage(boss, GRANDPA);
+    await boss.click('#account-signin');
+    await boss.waitFor(`${visible('#link-dialog')} && !${visible('#password-dialog')} && ${text('#link-title')} === 'Sign-in link'`, 'the link right away');
+    await boss.click('#link-dialog .dialog-close');
   });
 
   await step('set a password: they sign in with it; their phone stays signed in', async () => {

@@ -176,18 +176,22 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
             load(url)
             return true
         }
-        // Any web page can open a twogether:// link: only the user may point the app at another server.
-        let alert = UIAlertController(title: L("switch_server_title", authority), message: L("switch_server"), preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: L("cancel"), style: .cancel) { [self] _ in
-            if web.url == nil { // nothing open yet: what a plain start would show
-                if let server { load(server + Self.calls) } else { showSetup(nil) }
-            }
-        })
-        alert.addAction(UIAlertAction(title: L("connect"), style: .default) { [self] _ in
+        let connect = { [self] in
             defaults.set(target, forKey: Self.keyServer)
             fromPicker = true // as from the form: a failure shows it
             load(url)
+        }
+        // A new app has no server to keep: the first link, someone's invitation, just works.
+        guard let saved = server else {
+            connect()
+            return true
+        }
+        // Any web page can open a twogether:// link: only the user may point the app at another server.
+        let alert = UIAlertController(title: L("switch_server_title", authority), message: L("switch_server"), preferredStyle: .alert)
+        alert.addAction(UIAlertAction(title: L("cancel"), style: .cancel) { [self] _ in
+            if web.url == nil { load(saved + Self.calls) } // nothing open yet: what a plain start would show
         })
+        alert.addAction(UIAlertAction(title: L("connect"), style: .default) { _ in connect() })
         show(alert)
         return true
     }

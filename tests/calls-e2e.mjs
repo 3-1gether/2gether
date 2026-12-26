@@ -359,22 +359,27 @@ try {
     // No app for iPhones and iPads, where any app could claim twogether://.
     await carol.page.call('Emulation.setUserAgentOverride', { userAgent: 'Mozilla/5.0 (iPhone; CPU iPhone OS 26_1 like Mac OS X) AppleWebKit/605.1.15 (KHTML, like Gecko) Version/26.1 Mobile/15E148 Safari/604.1' });
     await carol.goto(`${APP}#u=${encodeURIComponent(CAROL)}&signin=again`);
-    await carol.waitFor(`document.getElementById('open-app').getAttribute('href') === ${JSON.stringify(appLink('&signin=again'))}`, 'sign-in link on an iPhone');
+    await carol.waitFor(`${text('#auth-error')}.startsWith('This sign-in link has expired') && document.getElementById('open-app').getAttribute('href') === ${JSON.stringify(appLink('&signin=again'))}`, 'sign-in link on an iPhone');
     if (await carol.ev(visible('#open-app'))) throw new Error('app offered on an iPhone');
     await carol.page.call('Emulation.setUserAgentOverride', { userAgent: ua });
-    // On a computer too it waits for the tap (link checkers open links in browsers); a used or
-    // expired one says so and asks for the password.
+    // Elsewhere it's used at once, without a tap; a used or expired one says so and asks for the password.
+    const expired = `${text('#auth-error')}.startsWith('This sign-in link has expired') && ${visible('#auth-password')} && document.activeElement.id === 'auth-password' && location.hash === ''`;
     await carol.goto(`${APP}#u=${encodeURIComponent(CAROL)}&signin=nope`);
-    await carol.waitFor(`document.activeElement.id === 'auth-submit' && !${visible('#auth-password')}`, 'sign-in link on a computer');
-    await sleep(500);
-    if (await carol.ev(text('#auth-error'))) throw new Error('used without a tap');
-    // In the app too: a link someone sends must not sign a signed-out app into their account unasked.
+    await carol.waitFor(expired, 'sign-in link on a computer');
+    // In the app on an Android phone too.
+    await carol.page.call('Emulation.setUserAgentOverride', { userAgent: 'Mozilla/5.0 (Linux; Android 15; Pixel 9; wv) AppleWebKit/537.36 (KHTML, like Gecko) Version/4.0 Chrome/140.0 Mobile Safari/537.36' });
+    await carol.goto(APP);
+    await carol.waitFor(visible('#auth'), 'signed out');
     await carol.ev(`window.TwogetherNative = {}; location.hash = ${JSON.stringify(`#u=${encodeURIComponent(CAROL)}&signin=nope`)}; true`);
-    await carol.waitFor(`location.hash === '' && document.activeElement.id === 'auth-submit' && !${visible('#open-app')}`, 'sign-in link in the app');
-    await sleep(500);
-    if (await carol.ev(`delete window.TwogetherNative; ${text('#auth-error')}`)) throw new Error('used in the app without a tap');
+    await carol.waitFor(`${expired} && !${visible('#open-app')}`, 'sign-in link in the app');
+    await carol.page.call('Emulation.setUserAgentOverride', { userAgent: ua });
+    await carol.goto(APP);
+    // No connection: the one button tries again with the same link.
+    await carol.ev(`window.realFetch = fetch; window.fetch = () => Promise.reject(new TypeError('offline')); location.hash = ${JSON.stringify(`#u=${encodeURIComponent(CAROL)}&signin=nope`)}; true`);
+    await carol.waitFor(`${text('#auth-error')}.startsWith("Couldn't reach the server") && ${visible('#auth-submit')} && !${visible('#auth-password')} && document.activeElement.id === 'auth-submit'`, 'sign-in link without a connection');
+    await carol.ev(`window.fetch = window.realFetch; true`);
     await carol.click('#auth-submit');
-    await carol.waitFor(`${text('#auth-error')}.startsWith('This sign-in link has expired') && ${visible('#auth-password')}`, 'used sign-in link');
+    await carol.waitFor(`${text('#auth-error')}.startsWith('This sign-in link has expired') && ${visible('#auth-password')}`, 'tried again');
   });
 
   await step('a link opened where a dead session is saved works the first time', async () => {
@@ -387,11 +392,9 @@ try {
     const forCarol = `document.getElementById('auth-username').value === ${JSON.stringify(CAROL)} && location.hash === '' && localStorage.getItem('twogether-calls-session') === null`;
     await coldStart('code=nope');
     await carol.waitFor(`${text('#auth-title')} === 'Choose your password' && ${forCarol}`, 'the invite link is followed');
-    // A sign-in link too, and in a browser it still waits for the tap.
+    // A sign-in link too.
     await coldStart('signin=nope');
-    await carol.waitFor(`document.activeElement.id === 'auth-submit' && !${visible('#auth-password')} && ${forCarol}`, 'the sign-in link is followed');
-    await sleep(500);
-    if (await carol.ev(text('#auth-error'))) throw new Error('used without a tap');
+    await carol.waitFor(`${text('#auth-error')}.startsWith('This sign-in link has expired') && ${forCarol}`, 'the sign-in link is followed');
   });
 
   await step('sign out, sign in again; the session survives a reload', async () => {

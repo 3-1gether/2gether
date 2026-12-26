@@ -288,26 +288,30 @@ class MainActivity : ComponentActivity() {
             else -> return false
         }
         val server = linkServer(url) ?: return false // "family.example:443@evil.example" is evil.example
-        if (sameOrigin(server, prefs.getString(KEY_SERVER, null))) {
+        val saved = prefs.getString(KEY_SERVER, null)
+        if (sameOrigin(server, saved)) {
             load(url)
             return true
         }
-        // Any web page can open a twogether:// link: only the user may point the app at another server.
         val name = serverName(server) ?: return false
+        val connect = {
+            prefs.edit().putString(KEY_SERVER, server).apply()
+            findViewById<EditText>(R.id.server).setText(server) // the picker shows the server in use
+            fromPicker = true // as from the form: a failure shows it, success starts a fresh history
+            load(url)
+        }
+        // A new app has no server to keep: the first link, someone's invitation, just works.
+        if (saved == null) {
+            connect()
+            return true
+        }
+        // Any web page can open a twogether:// link: only the user may point the app at another server.
         AlertDialog.Builder(this)
             .setTitle(getString(R.string.switch_server_title, name))
             .setMessage(R.string.switch_server)
-            .setPositiveButton(R.string.connect) { _, _ ->
-                prefs.edit().putString(KEY_SERVER, server).apply()
-                findViewById<EditText>(R.id.server).setText(server) // the picker shows the server in use
-                fromPicker = true // as from the form: a failure shows it, success starts a fresh history
-                load(url)
-            }
+            .setPositiveButton(R.string.connect) { _, _ -> connect() }
             .setNegativeButton(android.R.string.cancel) { _, _ ->
-                if (web.url == null) { // nothing open yet: what a plain start would show
-                    val saved = prefs.getString(KEY_SERVER, null)
-                    if (saved == null) showSetup(null) else load(saved + CALLS)
-                }
+                if (web.url == null) load(saved + CALLS) // nothing open yet: what a plain start would show
             }
             .setCancelable(false)
             .show()

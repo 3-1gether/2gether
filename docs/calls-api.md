@@ -416,11 +416,12 @@ sign in until its owner chooses one: its invite link carries a one-time code,
 then asks for a new password and sends `POST claim`.
 
 A sign-in link, `/invite/<username>?signin=<code>` (passed on as `&signin=<code>`), signs an
-account with a password in without it: the page hides the password field and sends `POST sign-in`
-after a tap on Sign in (until 1.9.7 the app sent it at once). It waits in the app so that a link
-someone sends can't sign a signed-out app into their account unasked; in a phone's browser so the
-person can open the app instead; anywhere, as mail and chat apps' link checkers open links in
-browsers and would use it up. A device that is already signed in ignores it and says so.
+account with a password in without it: the page sends `POST sign-in` at once and shows the sign-in
+form only if that fails (from 1.9.7 to 1.9.14 it waited for a tap on Sign in). Only an Android
+phone's browser waits for the tap, so the person can open the app instead: the code works once.
+Two things to know: only an administrator can make such a link, but whoever opens one while signed
+out is then in that account; and a link checker that runs the page's script uses the code up. A
+device that is already signed in ignores the link and says so.
 
 `/calls/#u=<username>` fills in the username on the sign-in form (unless someone is signed in
 on that device) and is then removed from the address; being a fragment, it never reaches the
@@ -429,8 +430,8 @@ app", `intent://<host>/calls/?u=<username>#Intent;scheme=twogether;package=you.m
 (with the invite's `&code=` or the link's `&signin=`), which opens the Google Play app and no
 other, as the redirect above does, or its Play page if it isn't installed; not on iPhones and
 iPads, which have no app (until 1.9.7, `twogether://<host>/calls/#u=<username>`, there too).
-The app opens it as `https://<host>/calls/?u=<username>`, asking first if that is not the
-server it uses. Since 1.9.13 the app's field for the server's address takes any of these links
+The app opens it as `https://<host>/calls/?u=<username>`, asking first if it uses another server
+(until 1.9.14, also if it had none yet). Since 1.9.13 the app's field for the server's address takes any of these links
 too, also inside a message pasted whole: it uses the link's server and opens
 `/calls/#u=<username>` with its code there. The back office gives an account's invite link. Links never carry a password.
 

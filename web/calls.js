@@ -373,10 +373,15 @@ $('auth-toggle').onclick = () => {
     $('auth-username').focus();
 };
 
-$('auth-form').onsubmit = async e => {
+$('auth-form').onsubmit = e => {
     e.preventDefault();
     askNotificationPermission();
     unlockAudio();
+    signIn();
+};
+
+/** Signs in with what the form says, or with the code of the link that filled it in (`claiming`). */
+async function signIn() {
     let username = $('auth-username').value.trim();
     let password = $('auth-password').value;
     $('auth-submit').disabled = true;
@@ -403,7 +408,7 @@ $('auth-form').onsubmit = async e => {
     } finally {
         $('auth-submit').disabled = false;
     }
-};
+}
 
 function signedIn(s, username, name, avatar) {
     session = s;
@@ -2005,10 +2010,21 @@ function readInvite() {
         inApp.set('signin', signin);
     let play = encodeURIComponent('https://play.google.com/store/apps/details?id=you.me.twogether');
     $('open-app').href = `intent://${location.host}${location.pathname}?${inApp}#Intent;scheme=twogether;package=you.me.twogether;S.browser_fallback_url=${play};end`;
-    $('open-app').hidden = !!window.TwogetherNative || !/Android/i.test(navigator.userAgent);
-    // A sign-in link waits for a tap on Sign in, in the app too: a link someone sends would
-    // otherwise sign a signed-out app into their account unasked, and mail and chat apps' link
-    // checkers open links in browsers, and would use it up (and stay signed in).
+    let offersApp = !window.TwogetherNative && /Android/i.test(navigator.userAgent);
+    $('open-app').hidden = !offersApp;
+    // A sign-in link signs in by itself, and the form shows only if that fails: it's for people who
+    // wouldn't know what to do with one. Not in an Android phone's browser: used up there, the link
+    // would no longer work in the app, where calls ring.
+    if(signin && !offersApp) {
+        showScreen('');
+        document.addEventListener('click', askNotificationPermission, {once: true}); // browsers want a tap for it
+        signIn().finally(() => {
+            if(session)
+                return;
+            showScreen('auth');
+            (claiming ? $('auth-submit') : $('auth-password')).focus();
+        });
+    }
     return true;
 }
 
