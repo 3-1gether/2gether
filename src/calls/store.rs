@@ -317,6 +317,8 @@ pub struct Added {
     /// Who added them.
     pub by: String,
     pub state: AddedState,
+    /// When it began to ring for them: someone added again rings anew.
+    pub since: Instant,
 }
 
 #[derive(Clone, Copy, PartialEq, Eq, Serialize)]

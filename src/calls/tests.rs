@@ -1585,10 +1585,17 @@ async fn adding_people() {
     assert_eq!(entry(history(&a).await)["status"], "declined");
     assert!(lock().calls.contains_key(&id));
 
-    // Not answered in time: missed for her, the call goes on.
-    lock().ring_timeout = Duration::from_millis(300);
+    // Not answered in time: missed for her, the call goes on. The time of the ring she declined just
+    // before, over in the middle of this one, doesn't end it.
+    lock().ring_timeout = Duration::from_secs(1);
     act(&c, &id, "add", json!({"to": "alice"})).await;
-    tokio_time::sleep(Duration::from_millis(600)).await;
+    act(&a, &id, "decline", Value::Null).await;
+    tokio_time::sleep(Duration::from_millis(700)).await;
+    act(&c, &id, "add", json!({"to": "alice"})).await;
+    tokio_time::sleep(Duration::from_millis(500)).await;
+    assert_eq!(ea.pending().last().unwrap()["type"], "incoming");
+    assert_eq!(entry(history(&a).await)["status"], "ringing");
+    tokio_time::sleep(Duration::from_millis(800)).await;
     assert_eq!(
         ea.pending().last(),
         Some(&json!({"type": "missed", "id": id}))

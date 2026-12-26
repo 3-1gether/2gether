@@ -43,8 +43,9 @@ the same version.
   camera is off, in Flip's place. (On the server.)
 - **Two people calling each other at the same moment** are connected, instead of one hearing that
   the other "is on another call". (On the server.)
-- Someone who leaves a group call and is added again at once always sees it ring; an older list of
-  calls, arriving late, could take the ring away. (On the server.)
+- Someone who leaves a group call and is added again soon always sees it ring for the full time: the
+  first ring's time ended the second ring too early, and an older list of calls, arriving late, could
+  take it away. (On the server.)
 - **A picture that stands still says why**: after a few seconds it's blurred, with "Waiting for the
   picture…", or "Weak connection…" if the sound stopped too, also while the buttons are hidden. (On
   the server.)

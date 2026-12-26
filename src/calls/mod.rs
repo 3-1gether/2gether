@@ -2084,10 +2084,12 @@ fn add(mut st: MutexGuard<'_, State>, id: &str, a: &Auth, body: &Bytes) -> ApiRe
     let video = c.video;
     let with: Vec<String> = joined.into_iter().filter(|u| *u != a.user).collect();
     c.added.retain(|x| x.user != p.to);
+    let since = Instant::now();
     c.added.push(Added {
         user: p.to.clone(),
         by: a.user.clone(),
         state: AddedState::Ringing,
+        since,
     });
     st.user(&p.to).history.retain(|e| e.id != id);
     let entry = Entry {
@@ -2116,18 +2118,17 @@ fn add(mut st: MutexGuard<'_, State>, id: &str, a: &Auth, body: &Bytes) -> ApiRe
         incoming_push_data(id, &a.user, &name, avatar, video),
         Some(ring),
     );
-    tokio::spawn(ring_added(id.to_owned(), p.to, ring));
+    tokio::spawn(ring_added(id.to_owned(), p.to, since, ring));
     no_content()
 }
 
-async fn ring_added(id: String, user: String, ring: Duration) {
+async fn ring_added(id: String, user: String, since: Instant, ring: Duration) {
     tokio_time::sleep(ring).await;
     let st = lock();
-    if st
-        .calls
-        .get(&id)
-        .is_some_and(|c| c.ringing_added().any(|a| a.user == user))
-    {
+    if st.calls.get(&id).is_some_and(|c| {
+        c.ringing_added()
+            .any(|a| a.user == user && a.since == since)
+    }) {
         not_joining(st, &id, &user, Status::Missed, None);
     }
 }
