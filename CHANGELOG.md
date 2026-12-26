@@ -5,6 +5,11 @@ and on the server (the calls app and back office come from the server, so a serv
 every phone without a new app). The iOS app is source only, not built or released yet; it carries
 the same version.
 
+## Unreleased
+
+- In the dark theme, "Connect" and "Try again" on the app's own screens have dark text on their light
+  blue button, which is easier to read. (Needs the next version.)
+
 ## 1.9.14 (2026-12-26)
 
 - **Leaving the app or locking the phone while a call rings** no longer leaves it ringing with

@@ -221,6 +221,7 @@ class MainActivity : ComponentActivity() {
         for ((id, color) in listOf(
             R.id.title to R.color.fg, R.id.setup_hint to R.color.muted, R.id.server to R.color.fg, R.id.error to R.color.danger,
             R.id.setup_guide to R.color.accent, R.id.offline_text to R.color.fg, R.id.change_server to R.color.accent,
+            R.id.connect to R.color.on_accent, R.id.retry to R.color.on_accent,
         )) findViewById<TextView>(id).setTextColor(getColor(color))
         findViewById<EditText>(R.id.server).setHintTextColor(getColor(R.color.muted))
         for ((id, shape) in listOf(R.id.server to R.drawable.field, R.id.connect to R.drawable.button, R.id.retry to R.drawable.button)) {
