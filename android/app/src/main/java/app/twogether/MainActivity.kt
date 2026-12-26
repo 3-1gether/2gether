@@ -12,6 +12,7 @@ import android.content.Intent
 import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
+import android.graphics.Rect
 import android.media.AudioManager
 import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
@@ -93,7 +94,7 @@ class MainActivity : ComponentActivity() {
     private var screen: ScreenShare? = null
     /** Whether the call goes to picture-in-picture while the screen is shared: the page asks before
      *  each share (off unless chosen, as the window would be in the shared screen too). */
-    @Volatile private var pipWhileSharing = true
+    private var pipWhileSharing = true
     private var screenPort: WebMessagePort? = null
     /** What the others draw on the shared screen. */
     private val pointer by lazy { Pointer(this) }
@@ -207,6 +208,7 @@ class MainActivity : ComponentActivity() {
     /** uiMode changes are handled here, not by a restart, so a call survives a theme change: recolour what isn't the page. */
     override fun onConfigurationChanged(newConfig: Configuration) {
         super.onConfigurationChanged(newConfig)
+        if (!isInPictureInPictureMode) updateSmallWindow() // turned: its shape too
         val night = newConfig.uiMode and Configuration.UI_MODE_NIGHT_MASK == Configuration.UI_MODE_NIGHT_YES
         @Suppress("DEPRECATION") // ignored from Android 15 (edge to edge), still used before
         window.statusBarColor = getColor(R.color.bg)
@@ -439,6 +441,7 @@ class MainActivity : ComponentActivity() {
     private fun setInCall(active: Boolean, video: Boolean) {
         inCall = active
         callActive = active
+        updateSmallWindow()
         if (active) {
             routes.start(video)
         } else {
@@ -481,6 +484,7 @@ class MainActivity : ComponentActivity() {
             )
         }.getOrNull() ?: return MeetingService.stopProjection(this)
         screenPort = port
+        updateSmallWindow()
         web.postWebMessage(WebMessage("twogether-screen", arrayOf(ports[1])), Uri.parse(origin))
     }
 
@@ -492,6 +496,7 @@ class MainActivity : ComponentActivity() {
         }
         screenPort = null
         screen = null
+        updateSmallWindow()
         pointer.stop()
         MeetingService.stopProjection(this)
     }
@@ -539,20 +544,31 @@ class MainActivity : ComponentActivity() {
         proximity = null
     }
 
+    private fun wantsSmallWindow() = inCall && (screen == null || pipWhileSharing)
+
+    /** Before Android 12; since then the phone opens the small window by itself ([updateSmallWindow]). */
     override fun onUserLeaveHint() {
         super.onUserLeaveHint()
-        if (inCall && (screen == null || pipWhileSharing)) {
-            enterPictureInPictureMode(pipParams())
-        }
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S && wantsSmallWindow()) enterPictureInPictureMode(pipParams().build())
+    }
+
+    /** Tells Android in advance whether leaving the app opens the small window: asked only then, a slow phone
+     *  doesn't answer within Android's half second, and the call disappears. */
+    private fun updateSmallWindow() {
+        if (Build.VERSION.SDK_INT < Build.VERSION_CODES.S) return
+        val params = pipParams().setAutoEnterEnabled(wantsSmallWindow()).build()
+        // Throws on a phone without small windows, and once this screen is gone: the page's last word comes after she closed it.
+        runCatching { setPictureInPictureParams(params) }
     }
 
     /** The small window in this phone's shape, as it's held: upright on a phone held upright. */
-    private fun pipParams(): PictureInPictureParams {
+    private fun pipParams(): PictureInPictureParams.Builder {
         val (w, h) = if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.R) windowManager.maximumWindowMetrics.bounds.let { it.width() to it.height() }
             else resources.displayMetrics.let { it.widthPixels to it.heightPixels }
         // Android takes 2.39:1 to 1:2.39 and crashes the app beyond (PictureInPictureParams.Builder).
         val ratio = (w.toFloat() / h).coerceIn(0.42f, 2.39f)
-        return PictureInPictureParams.Builder().setAspectRatio(Rational((ratio * 1000).roundToInt(), 1000)).build()
+        return PictureInPictureParams.Builder().setAspectRatio(Rational((ratio * 1000).roundToInt(), 1000))
+            .setSourceRectHint(Rect(0, 0, w, h)) // the whole screen shrinks into it: else Android shows a card with the app's icon first
     }
 
     override fun onPictureInPictureModeChanged(isInPictureInPictureMode: Boolean, newConfig: Configuration) {
@@ -820,7 +836,10 @@ class MainActivity : ComponentActivity() {
         /** Before a share: whether the others stay in a small window meanwhile ([pipWhileSharing]). */
         @JavascriptInterface
         fun setSharingPip(on: Boolean) {
-            if (fromServer()) pipWhileSharing = on
+            if (fromServer()) runOnUiThread {
+                pipWhileSharing = on
+                updateSmallWindow()
+            }
         }
 
         @JavascriptInterface

@@ -11,6 +11,9 @@ the same version.
   blue button, which is easier to read. (Needs the next version.)
 - "Couldn't reach the server" always offers "Change server". Whoever mistyped the address and closed
   the app was stuck there, with "Try again" only. (Needs the next version.)
+- Leaving the app during a call opens the small window even on a slow or busy phone, where it could stay
+  away, and the call's picture shrinks into it without the app's icon flashing up first. (Android 12 and
+  newer; needs the next version.)
 
 ## 1.9.14 (2026-12-26)
 

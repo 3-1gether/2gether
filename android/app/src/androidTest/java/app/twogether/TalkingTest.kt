@@ -3,6 +3,9 @@ package app.twogether
 import android.graphics.Color
 import android.media.AudioDeviceInfo
 import android.media.AudioManager
+import android.os.Handler
+import android.os.Looper
+import android.os.SystemClock
 import android.view.KeyEvent
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
@@ -34,6 +37,60 @@ class TalkingTest : Grandma() {
         Phone.sees("Call declined")
     }
 
+    /** She drags the small window to the ✕ at the bottom: the call goes on without her picture, and she can go back to it. */
+    @Test
+    fun throwsTheSmallWindowAway() {
+        talksWithSam()
+        Phone.home()
+        val window = Phone.wait("the small window to stand still") {
+            Phone.smallWindow()?.takeIf { SystemClock.sleep(1000); it == Phone.smallWindow() }
+        }
+        Phone.ui.drag(window.centerX(), window.centerY(), Phone.ui.displayWidth / 2, Phone.ui.displayHeight * 93 / 100, 60)
+        Phone.wait("the small window to go") { Phone.smallWindow() == null }
+        Sam.sees("Waiting for the picture")
+        Sam.hearsGrandma()
+        Phone.openNotifications()
+        Phone.tap("In a call")
+        Sam.hearsAndSeesGrandma()
+    }
+
+    /** She closes the whole app in the middle of the call: Sam's waits a while, in case she comes back. */
+    @Test
+    fun closesTheAppDuringTheCall() {
+        talksWithSam()
+        Phone.home()
+        Phone.wait("the small window") { Phone.smallWindow() }
+        Phone.closeApp()
+        Sam.sees("Reconnecting")
+        Phone.openApp()
+        Phone.sees("Sam")
+    }
+
+    @Test
+    fun smallWindowIsWideWhenSheHoldsThePhoneSideways() {
+        talksWithSam()
+        try {
+            Phone.ui.setOrientationLeft()
+            Phone.wait("the page to turn") { Phone.ui.displayWidth > Phone.ui.displayHeight }
+            SystemClock.sleep(1000)
+            Phone.home()
+            Phone.wait("a wide small window") { Phone.smallWindow()?.let { it.width() > it.height() } }
+        } finally {
+            Phone.ui.setOrientationNatural()
+            Phone.ui.unfreezeRotation()
+        }
+    }
+
+    /** Her phone is old and slow: it's still busy when she leaves the call, and the small window comes all the same. */
+    @Test
+    fun slowPhoneStillKeepsSamInTheSmallWindow() {
+        talksWithSam()
+        Handler(Looper.getMainLooper()).post { SystemClock.sleep(1500) } // Android waits half a second for the app
+        Phone.home()
+        Phone.wait("the small window") { Phone.smallWindow() }
+        Sam.hearsAndSeesGrandma()
+    }
+
     /** She looks something up during the call: Sam stays in a small window, and the call goes on. */
     @Test
     fun usesAnotherAppDuringTheCall() {
@@ -47,7 +104,7 @@ class TalkingTest : Grandma() {
         Phone.tap("In a call")
         Phone.wait("the whole screen again") { Phone.smallWindow() == null }
         Sam.hearsAndSeesGrandma()
-        Phone.home()
+        Phone.swipesHome()
         Phone.wait("the small window") { Phone.smallWindow() }
         Sam.taps("End call")
         Phone.wait("the small window to close") { Phone.smallWindow() == null }

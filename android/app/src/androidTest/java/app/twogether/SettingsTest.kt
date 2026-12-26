@@ -4,6 +4,7 @@ import android.content.ContentValues
 import android.graphics.Bitmap
 import android.graphics.Color
 import android.media.AudioManager
+import android.os.SystemClock
 import android.provider.MediaStore
 import org.junit.Assert.assertTrue
 import org.junit.Test
@@ -82,6 +83,8 @@ class SettingsTest : Grandma() {
             Phone.tap("Change photo")
             Phone.wait("the photos") { Phone.ui.currentPackageName != Phone.context.packageName }
             Phone.ui.pressBack() // not now
+            Phone.wait("the photos to go") { Phone.ui.currentPackageName == Phone.context.packageName }
+            SystemClock.sleep(1000) // they slide away, and would take the next tap
             Phone.tap("Change photo")
             Phone.choosesTheFirstPhoto()
             Phone.tap("Use photo")

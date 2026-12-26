@@ -79,7 +79,7 @@ object Phone {
     fun choosesTheFirstPhoto() {
         wait("the photos") { ui.currentPackageName != context.packageName }
         wait("the photo to be chosen") {
-            if (ui.currentPackageName == context.packageName) return@wait true
+            if (nowSees("Crop the photo")) return@wait true
             (ui.findObject(By.text("Done")) ?: ui.findObject(By.desc(Pattern.compile("(?i)(photo|image|media item) taken .*"))))?.click()
             SystemClock.sleep(1000) // its banners come and go, and move the pictures
             null
@@ -203,6 +203,12 @@ object Phone {
     fun doNotDisturb(on: Boolean) = shell("cmd notification set_dnd ${if (on) "priority" else "off"}")
 
     fun home() = ui.pressHome()
+    /** Swipes up to the home screen; again, as anyone would, when the phone didn't take it for that. */
+    fun swipesHome() = wait("the home screen") {
+        ui.swipe(ui.displayWidth / 2, ui.displayHeight - 5, ui.displayWidth / 2, ui.displayHeight / 3, 15)
+        SystemClock.sleep(1500)
+        smallWindow() != null || ui.currentPackageName != context.packageName
+    }.let {}
 
     private val lockScreen = context.getSystemService(KeyguardManager::class.java)
 
