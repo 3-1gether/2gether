@@ -157,15 +157,15 @@ memory, never stored or logged.
 | `POST claim` (no auth) | `{"username", "code", "password"}` → `{"session", "username", "name", "avatar"}`: the holder of an invite code chooses the password of an account that has none, and is signed in. The code then stops working. 410 if the code is wrong, expired or used, or the account has a password; 400 for a bad password (the code still works). |
 | `POST login` (no auth) | `{"username", "password"}` → `{"session", "username", "name", "avatar"}` |
 | `POST logout` | → 204 (this session only) |
-| `GET me` | → `{"username", "name", "avatar", "settings": {"simple": bool, "lang": ""\|"system"\|"en"\|"fa", "voice": bool}, "server", "commit"}`: `server` is the server's name, set in the back office (`GET admin/server`; "" until then), which the app shows in its settings; `commit` is what the server was built from (Web app, below) |
-| `PUT settings` | `{"simple"?: bool, "lang"?: "system"\|"en"\|"fa", "voice"?: bool}` → 204 (400 for another language): the account's settings, which the back office can change too. `simple` is simple mode (the home screen is big photos of the contacts, in the order added; one tap starts a video call, or a voice call with `voice`; no Recent, no adding, the settings open when their button is held). `lang` is empty until chosen in the app or the back office; until then each device keeps its own. Sends a `settings` event. |
+| `GET me` | → `{"username", "name", "avatar", "settings": {"simple": bool, "lang": ""\|"system"\|"en"\|"fa", "voice": bool, "night": {"from": hour, "to": hour}, "theme": ""\|"system"\|"light"\|"dark", "clock": ""\|"system"\|"12"\|"24", "say": bool\|null, "flash": bool\|null}, "server", "commit"}`: `server` is the server's name, set in the back office (`GET admin/server`; "" until then), which the app shows in its settings; `commit` is what the server was built from (Web app, below) |
+| `PUT settings` | `{"simple"?: bool, "lang"?: "system"\|"en"\|"fa", "voice"?: bool, "night"?: {"from": 0–23, "to": 0–23}, "theme"?: "system"\|"light"\|"dark", "clock"?: "system"\|"12"\|"24", "say"?: bool, "flash"?: bool}` → 204 (400 for any other value): the account's settings, all of which the back office can change too. A device takes over a change while the app is open on it, or when it opens next. `simple` is simple mode (the home screen is big photos of the contacts, in the order added; one tap starts a video call, or a voice call with `voice`; no Recent, no adding, the settings open when their button is held). `lang` is empty until chosen in the app or the back office; until then each device keeps its own. `clock` is how the app writes the time (`system`, or empty: as usual in its language). `say` and `flash` are "Say who is calling" and "Blink while it rings", which only Android phones can do. `theme`, `say` and `flash` are empty or null until chosen: a device whose user chose one before accounts kept them (2026-12-28) sends it once. Sends a `settings` event. |
 | `PUT timezone` | `{"timezone"}` → 204: the IANA name of the time zone the device is in, such as `Asia/Tehran` (400 for anything that can't be one); the page sends it whenever it connects for events. Contacts who have each other see it (`GET contacts`); those online get a `contacts` event when it changes. |
 | `PUT name` | `{"name"}` → 204. Trimmed; at most 64 characters, no control characters or bidirectional overrides (400 otherwise); empty clears it. 409 `this name is taken` if it is another account's name or username (Username and name, above). Sends a `profile` event. |
 | `PUT avatar` | body: the JPEG (any `Content-Type`) → `{"avatar": version}`; 400 if not a JPEG, 413 over 256 KiB or 2048 pixels a side. Sends a `profile` event. |
 | `DELETE avatar` | → 204. Sends a `profile` event if there was one. |
 | `GET avatars/<username>` | → the picture, `image/jpeg`, cacheable for a year (ask with `?v=<version>`); 404 if none. Any signed-in user may fetch any picture, as with names. |
 | `POST password` | `{"old", "new"}` → 204; 400 if `old` is wrong |
-| `GET contacts` | → `[{"username", "name", "avatar", "online": bool, "seen", "joined": bool, "timezone"?}]`; `timezone` (`PUT timezone`) only of those who have you as a contact too, once they said; `seen`: when they were last online (their last event socket closed), ms since the epoch, 0 if never; `joined` false until they make their account (choose a password): the app lists them last, grey, without call buttons |
+| `GET contacts` | → `[{"username", "name", "avatar", "online": bool, "seen", "joined": bool, "timezone"?, "night"?}]`; `timezone` (`PUT timezone`) and `night` (`PUT settings`) only of those who have you as a contact too, once their device said where it is; `seen`: when they were last online (their last event socket closed), ms since the epoch, 0 if never; `joined` false until they make their account (choose a password): the app lists them last, grey, without call buttons |
 | `PUT contacts/<username>` | → 204; 404 if no such account, 400 yourself. Added at the end; sends a `contacts` event to the user's sockets. |
 | `DELETE contacts/<username>` | → 204. Sends a `contacts` event if it was one. |
 | `POST calls` | `{"to", "video": bool}` → 201 `{"id", "group", "token"}`; rings the callee. 409 `busy` if a call rings for the callee or they ring someone (Busy and call waiting, above; the caller's history gets a `busy` entry). 429 after 20 at once from the account, then more than one every 6 s, busy ones included: pushes go out one at a time for everyone, and each call's pass is revoked with a flushed write that joins wait for. |
@@ -235,7 +235,7 @@ one more closes the oldest, and a socket that takes no event for 20 s is closed.
 {"type": "answered-elsewhere", "id": "…"}
 {"type": "presence",  "username": "…", "online": true, "seen": 0}
 {"type": "profile",   "username": "…", "name": "…", "avatar": 0}
-{"type": "settings",  "settings": {"simple": false, "lang": "fa", "voice": false}}
+{"type": "settings",  "settings": {"simple": false, "lang": "fa", "voice": false, "night": {"from": 22, "to": 7}, "theme": "", "clock": "", "say": null, "flash": null}}
 {"type": "contacts"}
 {"type": "server",    "name": "…"}
 {"type": "ringer",    "id": "…", "ringer": {"ringer": "silent", "volume": 0, "dnd": true}}
@@ -268,11 +268,14 @@ the call on screen (`open`). `ringer` is, from the least to the most likely to b
 `silent`, `vibrate`, `sound` (with `volume`, the ring volume in percent), `open` and `loud`;
 `dnd` is Do Not Disturb. Of several devices the server keeps, and sends the caller as
 `ringer`, the most audible so far. The web app shows the caller the ring volume with `sound`
-("Ringing on Bob's phone (volume 60%)"), as "Ringing quietly" under 30 %.
+("The phone is ringing", "Volume 60%"); under 30 %, on silent, on vibrate or with Do Not Disturb it
+says "Bob may not hear it" and why.
 
 On silent, on vibrate, quiet (under 30 %) or with Do Not Disturb, the web app offers the caller
 **Ring louder** (`POST calls/<id>/louder`), for someone in the callee's contacts; once asked,
-the button makes way for "Asked Bob's phone to ring louder" until the phone reports `loud`. The
+the button makes way for "Asked the phone to ring louder" until the phone reports `loud`. In the
+callee's night (`night` in `PUT settings`, by the clock where their device last said it is) the server
+answers 409 `night there`; the web app says that it's quiet time for them, and hides the button for the rest of that call. The
 server sends the callee's Android devices the `incoming` push again with `"loud": "1"` (once a
 call: each would ring them all again), and the
 app plays the phone's ringtone itself on the alarm stream at full alarm volume, which plays on
@@ -468,12 +471,14 @@ tokens anyway); what has an answer (`appVersion`, `onScreen`, `ring`) the bridge
 - `TwogetherNative.sayCaller(id, name, from)` (1.9.9+): after `ring(id)`, for the call it
   rings for: the phone's text-to-speech says who is calling, if the user switched that on; `name`
   is `""` if the caller chose none. `saysCaller()` and `setSayCaller(on)` (Android) read and set the
-  switch, which the phone keeps: it also counts for calls that ring while the app is closed. Settings
-  shows the switch only if the app has these. On iOS `sayCaller` is what makes the phone ring (see
+  switch. The account has it (`say` in `PUT settings`), and the phone keeps it too: it also counts for
+  calls that ring while the app is closed. Settings shows the switch only if the app has these. On iOS `sayCaller` is what makes the phone ring (see
   `ring`), with this name on the call screen; saying it is iOS's own setting (Announce Calls).
 - `TwogetherNative.ringFlash()` and `setRingFlash(on)` (Android, 1.9.10+): whether the camera light
   blinks while the phone rings: `"on"`, `"off"`, or `""` on a phone without a light (Settings then
-  shows no switch). The phone keeps it, as `saysCaller()`.
+  shows no switch). The account has it (`flash`) and the phone keeps it, as `saysCaller()`.
+- `TwogetherNative.setNight(from, to)` (Android, since 1.9.15): the night chosen in Settings, in hours of the
+  phone's clock, at each start of the page and when it changes. The camera light doesn't blink then.
 - `TwogetherNative.setLanguage(lang)`: `"system"`, `"en"` or `"fa"`, the choice in Settings →
   Language (stored as `twogether-lang`; the web app follows the device's language until then,
   web/i18n.js), so the app's own screens and notifications follow it (Android 13 and later).

@@ -22,8 +22,8 @@ android {
         minSdk = 29
         targetSdk = 36
         // Raise both for every release (versionName in ../Cargo.toml too): phones and Play only take a higher versionCode.
-        versionCode = 26
-        versionName = "1.9.14"
+        versionCode = 27
+        versionName = "1.9.15"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 

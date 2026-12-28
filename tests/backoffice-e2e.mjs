@@ -305,9 +305,13 @@ try {
     if (url.origin + url.pathname !== `${BASE}/invite/${NEWBIE}` || !url.searchParams.get('signin')) throw new Error(`link: ${url}`);
     await boss.click('#link-dialog .dialog-close');
     const n = await tab('newbie');
+    // Someone else used this browser before, in the dark theme.
+    await n.goto(`${BASE}/privacy.html`);
+    await n.ev(`localStorage.setItem('twogether-theme', 'dark'); true`);
     await n.goto(url.href);
     // Opening it is all they do.
     await n.waitFor(`${visible('#home')} && ${visible('#contacts-empty')} && location.hash === ''`, 'signed in by the link');
+    await n.waitFor(`twogetherTheme.chosen() === 'system' && api('GET', 'me').then((r) => r.settings.theme === '')`, "not the last person's theme");
     if ((await call('POST', 'sign-in', { username: NEWBIE, code: url.searchParams.get('signin') }, '')).status !== 410) throw new Error('the link worked twice');
     if ((await call('GET', 'me', undefined, `Bearer ${newbieSession}`)).status !== 200) throw new Error('signed out elsewhere');
   });
@@ -483,12 +487,54 @@ try {
     await p.click('#hangup');
     await p.waitFor(`${visible('#home')}`, 'call over', 10000);
     // The back office makes a tap a voice call.
-    await boss.ev(`(() => { const s = document.getElementById('account-call'); s.value = 'voice'; s.dispatchEvent(new Event('change')); return true; })()`);
+    await boss.click('#account-tap');
+    await boss.waitFor(`document.getElementById('tap-dialog').open && document.getElementById('tap-video').checked`, 'the two kinds of call, video chosen');
+    await boss.click('#tap-voice');
+    await boss.waitFor(`!document.getElementById('tap-dialog').open && ${text('#account-tap-value')} === 'A voice call'`, 'the row says voice');
     await p.waitFor(`document.querySelector('#contacts .big-contact button')?.getAttribute('aria-label') === ${JSON.stringify(`Voice call ${BOSS}`)}`, 'a tap calls with voice');
     await p.ev(`document.querySelector('#contacts .big-contact button').click(); true`);
     await p.waitFor(`${visible('#call')} && current && current.video === false`, 'a voice call');
     await p.click('#hangup');
     await p.waitFor(`${visible('#home')}`, 'voice call over', 10000);
+    // And sets pat's night.
+    const pick = (id, hour) => boss.ev(`(() => { const s = document.getElementById('${id}'); s.value = '${hour}'; s.dispatchEvent(new Event('change')); return true; })()`);
+    if (!await boss.ev(`${text('#account-night-value')} === '22:00 – 7:00'`)) throw new Error('the night before it is chosen');
+    await boss.click('#account-night');
+    await boss.waitFor(`${visible('#night-dialog')} && ${text('#night-length')} === '9 hours, until the next day'`, 'the night window');
+    await pick('night-from', 9);
+    await pick('night-to', 10);
+    await boss.waitFor(`${text('#night-length')} === '1 hour'`, 'one hour in the morning');
+    await pick('night-to', 9);
+    await boss.waitFor(`${text('#night-length')} === 'No night'`, 'the same time twice');
+    await pick('night-from', 20);
+    await pick('night-to', 7);
+    await boss.shot('account-night');
+    await boss.submit('#night-form');
+    await p.waitFor(`myNight.from === 20 && myNight.to === 7`, "pat's night");
+    await boss.waitFor(`!document.getElementById('night-dialog').open && ${text('#account-night-value')} === '20:00 – 7:00'`, 'the row says when');
+    // All the rest of the app's settings: the same in the app and here, whichever changed them.
+    for (const name of ['say', 'flash']) {
+      await boss.click(`#account-${name}`);
+      await p.waitFor(`api('GET', 'me').then((r) => r.settings.${name} === true)`, `${name}, for pat's phone`);
+    }
+    await boss.click('#account-theme');
+    await boss.waitFor(`document.getElementById('theme-dialog').open && document.getElementById('theme-system').checked`, 'the themes');
+    await boss.click('#theme-dark');
+    await p.waitFor(`document.documentElement.dataset.theme === 'dark' && ${text('#theme-value')} === 'Dark'`, 'pat in the dark');
+    await boss.click('#account-clock');
+    await boss.waitFor(`document.getElementById('clock-dialog').open && document.getElementById('clock-system').checked`, 'the clocks');
+    await boss.shot('account-clock');
+    await boss.click('#clock-24');
+    await p.waitFor(`${text('#clock-value')} === '24 hours' && ${text('#night-value')} === '20:00 – 07:00'`, "24 hours on pat's phone");
+    await p.ev(`document.getElementById('clock-button').click(); document.getElementById('clock-12').click(); true`);
+    await boss.waitFor(`${text('#account-clock-value')} === '12 hours (2:30 PM)' && ${text('#account-theme-value')} === 'Dark' && ${text('#account-night-value')} === '20:00 – 7:00'
+      && document.getElementById('account-say').checked && document.getElementById('account-flash').checked`, 'what pat chose shows here', 12000);
+    await boss.shot('account-rows');
+    await boss.ev(`document.getElementById('account-clock').scrollIntoView({ block: 'end' }); true`);
+    await boss.shot('account-rows-below');
+    await boss.click('#account-theme');
+    await boss.click('#theme-system');
+    await p.waitFor(`twogetherTheme.chosen() === 'system'`, "the phone's theme again");
     // Android's own touch and hold (contextmenu) opens the settings too; pat goes back to video there.
     await p.ev(`${button}.dispatchEvent(new PointerEvent('pointerdown', {bubbles: true})); ${button}.dispatchEvent(new PointerEvent('pointercancel', {bubbles: true}));
       ${button}.dispatchEvent(new MouseEvent('contextmenu', {bubbles: true, cancelable: true})); true`);
@@ -496,7 +542,7 @@ try {
     await p.click('#tap-button');
     await p.click('#tap-video');
     await p.waitFor(`!document.getElementById('tap-dialog').open && ${text('#tap-value')} === 'Video call'`, 'video again');
-    await boss.waitFor(`document.getElementById('account-call').value === 'video'`, 'the back office shows video', 12000);
+    await boss.waitFor(`${text('#account-tap-value')} === 'A video call'`, 'the back office shows video', 12000);
     await p.ev(`history.back(); true`);
     await p.waitFor(`${visible('#home')} && document.querySelector('#contacts .big-contact button')?.getAttribute('aria-label') === ${JSON.stringify(`Video call ${BOSS}`)}`, 'a tap calls with video again');
     // Pat turns it off in the app's settings; the back office sees it.
@@ -530,7 +576,11 @@ try {
     await p.waitFor(`!document.querySelector('#me-avatar img')`, 'gone on pat\'s phone too');
 
     // The language: pat's app restarts in it.
-    await boss.ev(`(() => { const s = document.getElementById('account-lang'); s.value = 'fa'; s.dispatchEvent(new Event('change')); return true; })()`);
+    await boss.click('#account-lang');
+    await boss.waitFor(`document.getElementById('lang-dialog').open`, 'the languages');
+    await boss.shot('account-language');
+    await boss.click('#lang-fa');
+    await boss.waitFor(`!document.getElementById('lang-dialog').open && ${text('#account-lang-value')} === 'فارسی'`, 'the row says Persian');
     await p.waitFor(`document.documentElement.lang === 'fa' && document.documentElement.dir === 'rtl' && ${visible('#home')}`, 'pat in Persian', 20000);
     if ((await call('PUT', `admin/settings/${PAT}`, { lang: 'en' })).status !== 204) throw new Error('back to English');
     await p.waitFor(`document.documentElement.lang === 'en' && ${visible('#home')}`, 'pat in English', 20000);

@@ -495,9 +495,15 @@ function fillAccount(username) {
     $('account-delete').hidden = a.username === me;
     $('account-photo-remove').hidden = !a.avatar;
     $('account-contacts-count').textContent = digits(a.contacts.length);
-    $('account-simple').checked = a.settings.simple;
-    $('account-lang').value = a.settings.lang || 'system';
-    $('account-call').value = a.settings.voice ? 'voice' : 'video';
+    for(let name of SWITCHES)
+        $(`account-${name}`).checked = !!a.settings[name];
+    for(let [name, {now}] of Object.entries(CHOICES)) {
+        let label = document.querySelector(`#${name}-${now()} + label`);
+        $(`account-${name}-value`).textContent = label.textContent;
+        $(`account-${name}-value`).lang = label.lang;
+    }
+    let {from, to} = a.settings.night;
+    $('account-night-value').textContent = from === to ? t('Off') : `${from}:00 – ${to}:00`;
     return true;
 }
 
@@ -531,9 +537,57 @@ $('account-photo-remove').onclick = () => act(async () => {
     toast(t('Photo removed'));
 });
 
-$('account-simple').onchange = () => act(() => api('PUT', `admin/settings/${user()}`, {simple: $('account-simple').checked}));
-$('account-lang').onchange = () => act(() => api('PUT', `admin/settings/${user()}`, {lang: $('account-lang').value}));
-$('account-call').onchange = () => act(() => api('PUT', `admin/settings/${user()}`, {voice: $('account-call').value === 'voice'}));
+const SWITCHES = ['simple', 'say', 'flash'];
+for(let name of SWITCHES)
+    $(`account-${name}`).onchange = () => act(() => api('PUT', `admin/settings/${user()}`, {[name]: $(`account-${name}`).checked}));
+
+/* Rows with the current choice, which open a window with all of them, as in the app. */
+const CHOICES = {
+    tap: {now: () => current.settings.voice ? 'voice' : 'video', change: value => ({voice: value === 'voice'})},
+    theme: {now: () => current.settings.theme || 'system', change: value => ({theme: value})},
+    lang: {now: () => current.settings.lang || 'system', change: value => ({lang: value})},
+    clock: {now: () => current.settings.clock || 'system', change: value => ({clock: value})},
+};
+
+for(let [name, {now, change}] of Object.entries(CHOICES)) {
+    $(`account-${name}`).onclick = () => {
+        $(`${name}-${now()}`).checked = true;
+        $(`${name}-dialog`).showModal();
+    };
+    for(let radio of document.querySelectorAll(`input[name=${name}]`)) {
+        radio.onchange = () => {
+            $(`${name}-dialog`).close();
+            act(() => api('PUT', `admin/settings/${user()}`, change(radio.value)));
+        };
+    }
+}
+
+const chosenNight = () => ({from: Number($('night-from').value), to: Number($('night-to').value)});
+
+/** How long the chosen night is: 10:00 to 9:00 is easily a slip. */
+function showNightLength() {
+    let {from, to} = chosenNight(), hours = (to - from + 24) % 24;
+    $('night-length').textContent = !hours ? t('No night') :
+        t(hours === 1 ? '1 hour' : '{hours} hours', {hours}) + (from < to ? '' : t(', until the next day'));
+}
+
+for(let select of [$('night-from'), $('night-to')]) {
+    select.append(...Array.from({length: 24}, (_, hour) => new Option(`${hour}:00`, hour)));
+    select.onchange = showNightLength;
+}
+
+$('account-night').onclick = () => {
+    $('night-from').value = current.settings.night.from;
+    $('night-to').value = current.settings.night.to;
+    showNightLength();
+    $('night-dialog').showModal();
+};
+
+$('night-form').onsubmit = e => {
+    e.preventDefault();
+    $('night-dialog').close();
+    act(() => api('PUT', `admin/settings/${user()}`, {night: chosenNight()}));
+};
 
 $('account-contacts').onclick = () => {
     fillContacts();

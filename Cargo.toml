@@ -2,7 +2,7 @@
 [package]
 name = "twogether"
 # The Android app's versionName (a test compares them); the back office shows it.
-version = "1.9.14"
+version = "1.9.15"
 edition = "2024"
 license = "MIT"
 
@@ -16,6 +16,8 @@ galene-config = "0.5.2"
 # APNs (iOS VoIP pushes): HTTP/2 over TLS, ES256 provider tokens; all already in the tree
 h2 = "0.4"
 http = "1"
+# Whether it's night where someone is; brings the time zones, which the Docker image has none of
+jiff = { version = "1", features = ["tzdb-bundle-always"] }
 log = "0.4"
 parking_lot = "0.13"
 rand = "0.10"

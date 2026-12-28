@@ -51,6 +51,14 @@ class CallsTest {
     }
 
     @Test
+    fun nightsEndTheNextDayOrTheSameOne() {
+        val hours = { from: Int, to: Int -> (0..23).filter { isNight(from, to, it) } }
+        assertEquals(listOf(0, 1, 2, 3, 4, 5, 6, 22, 23), hours(22, 7))
+        assertEquals(listOf(9, 10), hours(9, 11))
+        assertEquals(emptyList<Int>(), hours(22, 22))
+    }
+
+    @Test
     fun saysTheCallerInALanguageTheVoiceReads() {
         val both = { _: String -> true }
         val english = { lang: String -> lang == "en" }

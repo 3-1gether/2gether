@@ -193,7 +193,8 @@ async function reset() {
     }
   }
   await api('DELETE', 'admin/avatars/sam', undefined, ADMIN).catch(() => {});
-  await api('PUT', 'admin/settings/grandma', { simple: false, voice: false, lang: 'system' }, ADMIN);
+  await api('PUT', 'admin/settings/grandma', { simple: false, voice: false, lang: 'system', night: { from: 22, to: 7 }, theme: 'system', clock: 'system', say: false, flash: false }, ADMIN);
+  await api('PUT', 'admin/settings/sam', { night: { from: 22, to: 7 } }, ADMIN);
   await cdp('Page.navigate', { url: `${BASE}/calls/` });
   await sam.sees('Grandma');
   await sleep(200);
@@ -218,6 +219,7 @@ const routes = {
     const r = await fetch(`${BASE}/calls-api/v1/avatar`, { method: 'PUT', headers: { Authorization: `Bearer ${session.sam}`, 'Content-Type': 'image/jpeg' }, body: Buffer.from(data, 'base64') });
     if (!r.ok) throw new Error(`avatar: ${r.status}`);
   },
+  '/night': async (hours) => { for (const who of ['grandma', 'sam']) await api('PUT', `admin/settings/${who}`, { night: JSON.parse(hours) }, ADMIN); },
   '/other-link': () => `${OTHER.replace('127.0.0.1', 'localhost')}/invite/grandma?code=${other.code}`,
   '/mina/calls': async (video) => { await api('POST', 'calls', { to: 'grandma', video: !!video }, `Bearer ${session.mina}`); },
   '/elsewhere': async (what) => {

@@ -15,6 +15,7 @@ const AVATAR_KEY = 'twogether-calls-avatar';
 const SEEN_KEY = 'twogether-calls-seen';
 const SIMPLE_KEY = 'twogether-calls-simple';
 const VOICE_KEY = 'twogether-calls-voice';
+const CLOCK_KEY = 'twogether-calls-clock';
 translatePage();
 const TITLE = document.title;
 
@@ -37,7 +38,9 @@ const ICONS = {
     settings: '<path d="M12.22 2h-.44a2 2 0 0 0-2 2v.18a2 2 0 0 1-1 1.73l-.43.25a2 2 0 0 1-2 0l-.15-.08a2 2 0 0 0-2.73.73l-.22.38a2 2 0 0 0 .73 2.73l.15.1a2 2 0 0 1 1 1.72v.51a2 2 0 0 1-1 1.74l-.15.09a2 2 0 0 0-.73 2.73l.22.38a2 2 0 0 0 2.73.73l.15-.08a2 2 0 0 1 2 0l.43.25a2 2 0 0 1 1 1.73V20a2 2 0 0 0 2 2h.44a2 2 0 0 0 2-2v-.18a2 2 0 0 1 1-1.73l.43-.25a2 2 0 0 1 2 0l.15.08a2 2 0 0 0 2.73-.73l.22-.39a2 2 0 0 0-.73-2.73l-.15-.08a2 2 0 0 1-1-1.74v-.5a2 2 0 0 1 1-1.74l.15-.09a2 2 0 0 0 .73-2.73l-.22-.38a2 2 0 0 0-2.73-.73l-.15.08a2 2 0 0 1-2 0l-.43-.25a2 2 0 0 1-1-1.73V4a2 2 0 0 0-2-2z"/><circle cx="12" cy="12" r="3"/>',
     'arrow-left': '<path d="m12 19-7-7 7-7"/><path d="M19 12H5"/>',
     'chevron-right': '<path d="m9 18 6-6-6-6"/>',
+    clock: '<circle cx="12" cy="12" r="10"/><path d="M12 6v6l4 2"/>',
     moon: '<path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/>',
+    contrast: '<circle cx="12" cy="12" r="10"/><path d="M12 18a6 6 0 0 0 0-12v12z"/>',
     server: '<rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><path d="M6 6h.01"/><path d="M6 18h.01"/>',
     globe: '<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>',
     image: '<rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>',
@@ -52,11 +55,9 @@ const ICONS = {
     headphones: '<path d="M3 14h3a2 2 0 0 1 2 2v3a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-7a9 9 0 0 1 18 0v7a2 2 0 0 1-2 2h-1a2 2 0 0 1-2-2v-3a2 2 0 0 1 2-2h3"/>',
     'battery-low': '<rect width="16" height="10" x="2" y="7" rx="2" ry="2"/><path d="M22 11v2"/><path d="M6 11v2"/>',
     signal: '<path d="M2 20h.01"/><path d="M7 20v-4"/><path d="M12 20v-8"/>',
-    bell: '<path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/>',
     'bell-ring': '<path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M22 8c0-2.3-.8-4.3-2-6"/><path d="M3.262 15.326A1 1 0 0 0 4 17h16a1 1 0 0 0 .74-1.673C19.41 13.956 18 12.499 18 8A6 6 0 0 0 6 8c0 4.499-1.411 5.956-2.738 7.326"/><path d="M4 2C2.8 3.7 2 5.7 2 8"/>',
     'bell-off': '<path d="M10.268 21a2 2 0 0 0 3.464 0"/><path d="M17 17H4a1 1 0 0 1-.74-1.673C4.59 13.956 6 12.499 6 8a6 6 0 0 1 .258-1.742"/><path d="m2 2 20 20"/><path d="M8.668 3.01A6 6 0 0 1 18 8c0 2.687.77 4.653 1.707 6.05"/>',
     flashlight: '<path d="M18 6c0 2-2 2-2 4v10a2 2 0 0 1-2 2h-4a2 2 0 0 1-2-2V10c0-2-2-2-2-4V2h12z"/><line x1="6" x2="18" y1="6" y2="6"/><line x1="12" x2="12" y1="12" y2="12"/>',
-    vibrate: '<path d="m2 8 2 2-2 2 2 2-2 2"/><path d="m22 8-2 2 2 2-2 2 2 2"/><rect width="8" height="14" x="8" y="5" rx="1"/>',
     eye: '<path d="M2.062 12.348a1 1 0 0 1 0-.696 10.75 10.75 0 0 1 19.876 0 1 1 0 0 1 0 .696 10.75 10.75 0 0 1-19.876 0"/><circle cx="12" cy="12" r="3"/>',
 };
 
@@ -207,7 +208,11 @@ function took(seconds, unitDisplay = 'short') {
 }
 
 const DAY_MS = 86400000;
-const clock = (d, timeZone) => d.toLocaleTimeString(LOCALE, {hour: 'numeric', minute: '2-digit', timeZone});
+/** '12' or '24' hours, as chosen in the settings; until then as the language has it. */
+const LANGUAGE_CLOCK = new Intl.DateTimeFormat(LOCALE, {hour: 'numeric'}).resolvedOptions().hour12 ? '12' : '24';
+let clockHours = load(CLOCK_KEY) || LANGUAGE_CLOCK;
+const clock = (d, timeZone, hours = clockHours) =>
+    d.toLocaleTimeString(LOCALE, {hour: 'numeric', minute: '2-digit', timeZone, hourCycle: hours === '12' ? 'h12' : 'h23'});
 const isToday = d => d.toDateString() === new Date().toDateString();
 const isYesterday = d => d.toDateString() === new Date(Date.now() - DAY_MS).toDateString();
 
@@ -221,34 +226,30 @@ function dayText(d) {
                                          year: d.getFullYear() === new Date().getFullYear() ? undefined : 'numeric'});
 }
 
-/** "02:30 there": the time where someone is, if their clock differs from ours; '' otherwise. */
+/** "02:30 there": the time where someone is; '' if we don't know it. */
 function timeThere(timeZone) {
-    let now = new Date();
     try {
-        if(!timeZone || now.toLocaleString('en', {timeZone}) === now.toLocaleString('en'))
-            return '';
-        return t('{time} there', {time: clock(now, timeZone)});
+        return timeZone ? t('{time} there', {time: clock(new Date(), timeZone)}) : '';
     } catch(e) { // a zone this browser doesn't know
         return '';
     }
 }
 
-/** Whether it's night where someone is (22:00 to 7:00), if their clock differs from ours. */
-function nightThere(timeZone) {
-    if(!timeThere(timeZone))
+/** Whether it's night where someone is, by the hours they chose (the same one twice: never). */
+function nightThere({timezone, night}) {
+    if(!timeThere(timezone))
         return false;
-    let hour = Number(new Date().toLocaleString('en', {timeZone, hour: 'numeric', hourCycle: 'h23'}));
-    return hour >= 22 || hour < 7;
+    let hour = Number(new Date().toLocaleString('en', {timeZone: timezone, hour: 'numeric', hourCycle: 'h23'}));
+    return night.from <= night.to ? hour >= night.from && hour < night.to : hour >= night.from || hour < night.to;
 }
 
 /** The time there, with a moon at night. */
 function fillThere(e) {
-    e.replaceChildren(...(nightThere(e.dataset.zone) ? [icon('moon')] : []), timeThere(e.dataset.zone));
+    e.replaceChildren(...(nightThere(e.contact) ? [icon('moon')] : []), timeThere(e.contact.timezone));
 }
 
-function thereLabel(timeZone) {
-    let e = el('span', 'there');
-    e.dataset.zone = timeZone || '';
+function thereLabel(contact) {
+    let e = Object.assign(el('span', 'there'), {contact});
     fillThere(e);
     return e;
 }
@@ -269,6 +270,7 @@ function native(fn, ...args) {
 /* ---------- the API ---------- */
 
 let session = load(SESSION_KEY);
+let resumed = false; // signed in already when this page opened, not anew
 let me = load(USER_KEY) || '';
 let myName = load(NAME_KEY) || '';
 let myAvatar = Number(load(AVATAR_KEY)) || 0;
@@ -411,6 +413,7 @@ async function signIn() {
 }
 
 function signedIn(s, username, name, avatar) {
+    resumed = s === session;
     session = s;
     me = username;
     save(SESSION_KEY, s);
@@ -744,13 +747,41 @@ $('check-ring').onclick = () => {
     $('check-ring-text').textContent = t(says, {n: digits(r ? r.volume : 0)});
 };
 
-/* Say who is calling (the Android app, 1.9.9+): kept by the phone, which rings without the page. */
-try {
-    if(typeof window.TwogetherNative?.setSayCaller === 'function') {
-        $('say-toggle').checked = window.TwogetherNative.saysCaller();
-        $('say-toggle').onchange = () => native('setSayCaller', $('say-toggle').checked);
-        $('say-row').hidden = false;
+/** Changes the account's settings, which the back office shows and can change too; false if it couldn't. */
+async function saveSettings(change) {
+    try {
+        await api('PUT', 'settings', change);
+        return true;
+    } catch(err) {
+        toast(err.message);
+        return false;
     }
+}
+
+/* Switches only the Android app has, by the setting's name: the phone keeps them too, as it rings without the page. */
+const phoneSwitches = {};
+
+function phoneSwitch(name, on, setter) {
+    let toggle = $(`${name}-toggle`);
+    phoneSwitches[name] = on => {
+        toggle.checked = on;
+        native(setter, on);
+    };
+    toggle.checked = on;
+    toggle.onchange = async () => {
+        let on = toggle.checked;
+        if(await saveSettings({[name]: on}))
+            phoneSwitches[name](on);
+        else
+            toggle.checked = !on;
+    };
+    $(`${name}-row`).hidden = false;
+}
+
+/* Say who is calling (the Android app, 1.9.9+). */
+try {
+    if(typeof window.TwogetherNative?.setSayCaller === 'function')
+        phoneSwitch('say', window.TwogetherNative.saysCaller(), 'setSayCaller');
 } catch(e) {
     console.warn('TwogetherNative.saysCaller:', e);
 }
@@ -758,11 +789,10 @@ try {
 /* Blink while it rings (the Android app, 1.9.10+): "on", "off", or "" on a phone without a light. */
 try {
     let blinks = window.TwogetherNative?.ringFlash?.();
-    if(blinks) {
-        $('flash-toggle').checked = blinks === 'on';
-        $('flash-toggle').onchange = () => native('setRingFlash', $('flash-toggle').checked);
-        $('flash-row').hidden = false;
-    }
+    if(blinks)
+        phoneSwitch('flash', blinks === 'on', 'setRingFlash');
+    if(typeof window.TwogetherNative?.setNight === 'function')
+        $('flash-hint').textContent = t('The camera light blinks when someone calls, on silent too, but not at night');
 } catch(e) {
     console.warn('TwogetherNative.ringFlash:', e);
 }
@@ -770,16 +800,19 @@ try {
 /* Theme and language: a row with the current choice; tapping it opens a menu of the options. */
 const THEMES = {system: 'System', light: 'Light', dark: 'Dark'};
 const LANGS = {system: 'System', en: 'English', fa: 'فارسی'};
+const CLOCKS = {12: '12 hours', 24: '24 hours'};
 
 function showChoices() {
     $('theme-value').textContent = t(THEMES[twogetherTheme.chosen()]);
     let l = langChoice();
     $('lang-value').textContent = l === 'system' ? t('System') : LANGS[l];
     $('lang-value').lang = l === 'system' ? '' : l;
+    $('clock-value').textContent = t(CLOCKS[clockHours]);
 }
 showChoices();
 
-for(let [button, dialog, chosen] of [['theme-button', 'theme-dialog', twogetherTheme.chosen], ['lang-button', 'lang-dialog', langChoice]]) {
+for(let [button, dialog, chosen] of [['theme-button', 'theme-dialog', twogetherTheme.chosen], ['lang-button', 'lang-dialog', langChoice],
+                                     ['clock-button', 'clock-dialog', () => clockHours]]) {
     $(button).onclick = () => {
         // Tick the stored choice: a page restored from history (the app does that when a new
         // language restarts its screen) brings its old radios back.
@@ -789,12 +822,42 @@ for(let [button, dialog, chosen] of [['theme-button', 'theme-dialog', twogetherT
     };
 }
 
+function setTheme(theme) {
+    if(theme === twogetherTheme.chosen())
+        return;
+    twogetherTheme.set(theme);
+    native('setTheme', theme);
+    showChoices();
+}
+
 for(let radio of document.querySelectorAll('input[name=theme]')) {
-    radio.onchange = () => {
-        twogetherTheme.set(radio.value);
-        native('setTheme', radio.value);
-        showChoices();
+    radio.onchange = async () => {
         $('theme-dialog').close();
+        if(await saveSettings({theme: radio.value}))
+            setTheme(radio.value);
+    };
+}
+
+/** '12', '24', or anything else for what's usual in the language. */
+function setClock(choice) {
+    let own = choice in CLOCKS;
+    save(CLOCK_KEY, own ? choice : null);
+    let hours = own ? choice : LANGUAGE_CLOCK;
+    if(hours === clockHours)
+        return;
+    clockHours = hours;
+    showChoices();
+    setNight(myNight);
+    renderContacts();
+    renderHistory();
+}
+
+for(let radio of document.querySelectorAll('input[name=clock]')) {
+    radio.nextElementSibling.append(` (${clock(new Date(2000, 0, 1, 14, 30), undefined, radio.value)})`);
+    radio.onchange = async () => {
+        $('clock-dialog').close();
+        if(await saveSettings({clock: radio.value}))
+            setClock(radio.value);
     };
 }
 
@@ -877,6 +940,39 @@ for(let radio of document.querySelectorAll('input[name=tap]')) {
     };
 }
 
+/* Their night, in whole hours: contacts see a moon then, and are asked before they call. */
+let myNight = {from: 22, to: 7}; // until the server says
+const hourText = hour => clock(new Date(2000, 0, 1, hour));
+
+function setNight(night) {
+    myNight = night;
+    native('setNight', night.from, night.to); // the camera light doesn't blink then
+    $('night-value').textContent = night.from === night.to ? t('Off') : `${hourText(night.from)} – ${hourText(night.to)}`;
+}
+
+const chosenNight = () => ({from: Number($('night-from').value), to: Number($('night-to').value)});
+
+/** How long the chosen night is: "10 AM to 9 AM" is easily a slip. */
+function showNightLength() {
+    let {from, to} = chosenNight(), time = took((to - from + 24) % 24 * 3600, 'long');
+    $('night-length').textContent = from === to ? t('No night') : from < to ? time : t('{time}, until the next day', {time});
+}
+$('night-from').onchange = $('night-to').onchange = showNightLength;
+
+$('night-button').onclick = () => {
+    for(let end of ['from', 'to'])
+        $('night-' + end).replaceChildren(...Array.from({length: 24}, (_, hour) => new Option(hourText(hour), hour, false, hour === myNight[end])));
+    showNightLength();
+    $('night-dialog').showModal();
+};
+$('night-form').onsubmit = async e => {
+    e.preventDefault();
+    $('night-dialog').close();
+    let night = chosenNight();
+    if(await saveSettings({night}))
+        setNight(night);
+};
+
 /** The account's settings, which the back office can change too: from GET me and the event socket. */
 function applySettings(s) {
     if(!s)
@@ -885,6 +981,24 @@ function applySettings(s) {
         setVoiceTaps(!!s.voice);
     if(s.simple !== simple)
         setSimple(s.simple);
+    setNight(s.night);
+    setClock(s.clock);
+    // Before 2026-12-28 each device kept these. The account takes over what someone still signed in had
+    // chosen here; whoever signs in anew starts without the last person's choices.
+    let kept = {};
+    if(!s.theme && resumed && twogetherTheme.chosen() !== 'system')
+        kept.theme = twogetherTheme.chosen();
+    else
+        setTheme(s.theme || 'system');
+    for(let [name, set] of Object.entries(phoneSwitches)) {
+        let on = $(`${name}-toggle`).checked;
+        if(s[name] === null && resumed && on)
+            kept[name] = true;
+        else if(!!s[name] !== on)
+            set(!!s[name]);
+    }
+    if(Object.keys(kept).length)
+        api('PUT', 'settings', kept).catch(() => {}); // or the next time it connects
     // Empty: never chosen for the account, each device keeps its own. Not during a call:
     // the next start or reconnection brings it.
     if(s.lang && s.lang !== langChoice() && !current && !incoming.size)
@@ -1121,7 +1235,7 @@ function renderContacts() {
             li.dataset.username = c.username;
             let b = el('button');
             b.type = 'button';
-            let hint = el('span', 'big-hint'), missed = missedText(c.username), there = thereLabel(c.timezone);
+            let hint = el('span', 'big-hint'), missed = missedText(c.username), there = thereLabel(c);
             if(joined(c)) {
                 b.setAttribute('aria-label', [t(voiceTaps ? 'Voice call {name}' : 'Video call {name}', {name: label}), missed, there.textContent]
                     .filter(Boolean).join(', '));
@@ -1147,7 +1261,7 @@ function renderContacts() {
         let main = el('span', 'row-main');
         let sub = el('span', 'row-sub' + (c.online ? ' online' : ''));
         sub.append(el('span', '', presenceText(c)));
-        main.append(rowTitle(c.name, c.username), sub, thereLabel(c.timezone));
+        main.append(rowTitle(c.name, c.username), sub, thereLabel(c));
         // The person: their card, to call or remove them.
         let open = el('button', 'row-open');
         open.type = 'button';
@@ -1371,7 +1485,7 @@ function fillContact(username) {
     $('contact-username').hidden = !c.name;
     $('contact-presence').textContent = presenceText(c);
     $('contact-presence').classList.toggle('online', !!c.online);
-    $('contact-there').replaceChildren(thereLabel(c.timezone));
+    $('contact-there').replaceChildren(thereLabel(c));
     $('contact-calls').replaceChildren(...historyEntries.filter(h => h.peer === username).slice(0, 3).map(h => {
         let li = el('li'), line = callLine(h), d = new Date(h.started);
         line.append(el('span', 'row-when', isToday(d) ? clock(d) : isYesterday(d) ? t('Yesterday') :
@@ -2237,12 +2351,13 @@ function growFrom(username) {
 async function startCall(peer, video, who = {}) {
     if(current)
         return;
-    // At night there it asks first, unless they called or talked to us within the hour.
-    let zone = contacts.find(c => c.username === peer)?.timezone;
-    if(nightThere(zone) && !historyEntries.some(h => h.peer === peer && (h.direction === 'in' || h.answered) &&
-                                                     Date.now() - Date.parse(h.ended || h.started) < 3600000)) {
+    // At night there it asks first, unless it's the same time and night here too, or they called or talked to us within the hour.
+    let them = contacts.find(c => c.username === peer), now = new Date();
+    let here = {timezone: Intl.DateTimeFormat().resolvedOptions().timeZone, night: myNight};
+    if(them && nightThere(them) && !(clock(now, them.timezone) === clock(now) && nightThere(here)) &&
+       !historyEntries.some(h => h.peer === peer && (h.direction === 'in' || h.answered) && now - Date.parse(h.ended || h.started) < 3600000)) {
         let ok = await confirmDialog(t('Call {name} now?', {name: shown(who.name, peer)}),
-            t("It's {time} where they are. They may be asleep.", {time: clock(new Date(), zone)}), t('Call'), true);
+            t("It's {time} where they are. They may be asleep.", {time: clock(now, them.timezone)}), t('Call'), true);
         if(!ok || current)
             return;
     }
@@ -3892,7 +4007,7 @@ function strangers(c) {
     return [...new Set(names.filter(name => now - since.get(name) >= STRANGER_MS))];
 }
 
-/** "Your connection is weak", "Alice's battery is low (12%)": under the name, while true. */
+/** "Your connection is weak", "Alice may not hear it": on a card under the name, while true. */
 function renderAlerts() {
     let c = current, box = $('call-alerts');
     box.textContent = '';
@@ -3901,27 +4016,28 @@ function renderAlerts() {
     let lines = [];
     let r = c.dir === 'out' && c.state === 'ringing' && c.ringer, name = shown(c.name, c.peer);
     if(r) {
-        let quiet = r.ringer === 'sound' && r.volume != null && r.volume < 30;
-        let says = {
-            loud: ['bell-ring', "Ringing loudly on {name}'s phone"],
+        let n = digits(r.volume || 0), notes = [];
+        if(r.ringer === 'sound' && r.volume != null && r.volume < 30)
+            notes.push(t('It rings quietly (volume {n}%)', {n}));
+        else if(r.ringer === 'vibrate')
+            notes.push(t('The phone is on vibrate'));
+        else if(r.ringer === 'silent')
+            notes.push(t('The phone is on silent'));
+        if(r.dnd && r.ringer !== 'loud' && r.ringer !== 'blocked')
+            notes.push(t('Do Not Disturb is on'));
+        let [sign, says] = c.askedLouder && r.ringer !== 'loud' ? ['bell-ring', 'Asked the phone to ring louder'] : {
+            loud: ['bell-ring', 'The phone is ringing loudly'],
             open: ['bell-ring', '{name} has 2gether open'],
-            // With its ring volume: ringing, but maybe too quietly to be heard.
-            sound: quiet ? ['bell', "Ringing quietly on {name}'s phone (volume {n}%)"] :
-                ['bell-ring', r.volume != null ? "Ringing on {name}'s phone (volume {n}%)" : "Ringing on {name}'s phone"],
-            vibrate: ['vibrate', "{name}'s phone is on vibrate"],
-            silent: ['bell-off', "{name}'s phone is on silent"],
-            blocked: ['bell-off', "{name}'s phone can't ring: 2gether's notifications are off"],
-        }[r.ringer];
-        if(says)
-            lines.push([says[0], t(says[1], {name, n: digits(r.volume || 0)}), ['loud', 'open'].includes(r.ringer) || (r.ringer === 'sound' && !quiet)]);
-        if(r.dnd && r.ringer !== 'blocked')
-            lines.push(['moon', t("{name}'s phone is on Do Not Disturb", {name})]);
-        // In the button's place until the phone says it rings loudly.
-        if(c.askedLouder && r.ringer !== 'loud')
-            lines.push(['bell-ring', t("Asked {name}'s phone to ring louder", {name}), true]);
+            blocked: ['bell-off', "The phone can't ring"],
+        }[r.ringer] || (notes.length ? ['bell-off', '{name} may not hear it'] : ['bell-ring', 'The phone is ringing']);
+        if(r.ringer === 'blocked')
+            notes.push(t("2gether's notifications are off there"));
+        else if(r.ringer === 'sound' && r.volume != null && !notes.length)
+            notes.push(t('Volume {n}%', {n}));
+        lines.push([sign, t(says, {name}), notes]);
     }
     // Louder rings through silent, vibrate and Do Not Disturb, but not with notifications off.
-    $('ring-louder').hidden = !r || c.askedLouder || r.ringer === 'blocked' || r.ringer === 'loud' || r.ringer === 'open' ||
+    $('ring-louder').hidden = !r || c.askedLouder || c.quietTime || r.ringer === 'blocked' || r.ringer === 'loud' || r.ringer === 'open' ||
         (r.ringer === 'sound' && !(r.volume < 30) && !r.dnd);
     for(let name of strangers(c)) {
         lines.push(['eye', t('{name} is listening in', {name})]);
@@ -3933,7 +4049,7 @@ function renderAlerts() {
     }
     if(c.screenAsk && screenPeer(c) === c.screenAsk.peer)
         lines.push(['eye', t(c.screenAsk.asked ? 'Waiting for {name} to answer…' : 'Asking {name} to show their screen…',
-            {name: nameIn(c, c.screenAsk.peer)}), true]);
+            {name: nameIn(c, c.screenAsk.peer)})]);
     if(c.weak)
         lines.push(['signal', t('Your connection is weak')]);
     let low = batteryLow();
@@ -3949,10 +4065,12 @@ function renderAlerts() {
         if(st.battery != null)
             lines.push(['battery-low', t("{name}'s battery is low ({n}%)", {name, n: digits(st.battery)})]);
     }
-    for(let [name, text, good] of lines) {
-        let pill = el('span', 'alert' + (good ? ' good' : ''));
-        pill.append(icon(name), el('span', '', text));
-        box.append(pill);
+    for(let [name, text, notes = []] of lines) {
+        let line = el('span', 'alert'), sign = el('span', 'alert-sign'), words = el('span', 'alert-words');
+        sign.append(icon(name));
+        words.append(el('b', '', text), ...notes.map(note => el('span', '', note)));
+        line.append(sign, words);
+        box.append(line);
     }
     box.hidden = !lines.length;
 }
@@ -3968,8 +4086,10 @@ $('ring-louder').onclick = async () => {
         await api('POST', `calls/${c.id}/louder`);
     } catch(err) {
         c.askedLouder = false;
+        c.quietTime = err.message === t('night there'); // no use trying again in this call
         renderAlerts();
-        toast(err.status === 403 ? t("Only people in {name}'s contacts can do that", {name}) : err.message);
+        toast(err.status === 403 ? t("Only people in {name}'s contacts can do that", {name}) :
+            c.quietTime ? t("It's quiet time for {name} now, so their phone can't ring louder.", {name}) : err.message);
     }
 };
 

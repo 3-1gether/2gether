@@ -8,15 +8,18 @@ import android.hardware.camera2.CameraManager
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import java.time.LocalTime
 
 /**
  * Blinks the camera light while the phone rings, for someone who doesn't hear well: a switch in the
  * calls settings, off by default. On silent and vibrate too; not through Do Not Disturb, unless the
- * caller rings louder. Two short blinks every second and a half: never fast, which could hurt
+ * caller rings louder, and never in their night ([setNight]). Two short blinks every second and a half: never fast, which could hurt
  * people with photosensitive epilepsy.
  */
 object CallerFlash {
     private const val KEY = "ringer.flash"
+    private const val KEY_NIGHT_FROM = "night.from"
+    private const val KEY_NIGHT_TO = "night.to"
     /** Light on, off, on, off, in milliseconds. */
     private val BLINKS = longArrayOf(120, 200, 120, 1060)
     /** Out of sight Android may freeze the app 10 seconds after the push, maybe with the light on:
@@ -34,6 +37,12 @@ object CallerFlash {
 
     fun set(context: Context, on: Boolean) = prefs(context).edit().putBoolean(KEY, on).apply()
 
+    /** The night chosen in the calls settings, in hours of this phone's clock. */
+    fun setNight(context: Context, from: Int, to: Int) = prefs(context).edit().putInt(KEY_NIGHT_FROM, from).putInt(KEY_NIGHT_TO, to).apply()
+
+    /** Until the page says, the night is the server's usual one. */
+    private fun night(context: Context) = prefs(context).run { isNight(getInt(KEY_NIGHT_FROM, 22), getInt(KEY_NIGHT_TO, 7), LocalTime.now().hour) }
+
     /** The back camera with a light, or null. Turning it on needs no permission. */
     fun light(context: Context): String? = runCatching {
         val cameras = context.getSystemService(CameraManager::class.java)
@@ -47,7 +56,7 @@ object CallerFlash {
     @Synchronized
     fun start(context: Context, id: String, loud: Boolean) {
         val app = context.applicationContext // the ringing may outlive the screen
-        if (!on(app) || call == id) return
+        if (!on(app) || night(app) || call == id) return
         if (!loud && app.getSystemService(NotificationManager::class.java).currentInterruptionFilter > NotificationManager.INTERRUPTION_FILTER_ALL) return
         val camera = light(app) ?: return
         stop(app)
@@ -83,3 +92,6 @@ object CallerFlash {
     private fun visible() = ActivityManager.RunningAppProcessInfo().also(ActivityManager::getMyMemoryState)
         .importance <= ActivityManager.RunningAppProcessInfo.IMPORTANCE_VISIBLE
 }
+
+/** Whether [hour] is in the night [from] an hour [to] another, the next day if it comes first; the same twice is no night. */
+fun isNight(from: Int, to: Int, hour: Int) = if (from <= to) hour in from until to else hour >= from || hour < to

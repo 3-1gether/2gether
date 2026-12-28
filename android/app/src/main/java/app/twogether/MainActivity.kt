@@ -801,6 +801,12 @@ class MainActivity : ComponentActivity() {
             if (fromServer()) CallerFlash.set(this@MainActivity, on)
         }
 
+        /** Settings, Your night, in hours of this phone's clock: the light doesn't blink then. */
+        @JavascriptInterface
+        fun setNight(from: Int, to: Int) {
+            if (fromServer()) CallerFlash.setNight(this@MainActivity, from, to)
+        }
+
         @JavascriptInterface
         fun stopRinging() {
             if (fromServer()) Ringer.stopHere(this@MainActivity)

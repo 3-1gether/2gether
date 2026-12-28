@@ -55,6 +55,11 @@ abstract class Grandma {
         Phone.sees("Sam")
     }
 
+    /** Her night, from an hour to another (the same twice is none), whenever the test runs. Sam's too: he calls without being asked. */
+    fun sleeps(from: Int, to: Int) {
+        Computer.ask("/night", """{"from": $from, "to": $to}""")
+    }
+
     /** The first call: Android asks about the camera and microphone, once for the phone; after that
      *  only 2gether does, once for each server. */
     fun allowsCameraAndMicrophone(video: Boolean = true) {

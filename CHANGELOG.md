@@ -5,22 +5,37 @@ and on the server (the calls app and back office come from the server, so a serv
 every phone without a new app). The iOS app is source only, not built or released yet; it carries
 the same version.
 
-## Unreleased
+## 1.9.15 (2026-12-28)
 
 - **A sign-in link signs in by itself** and goes straight to the contacts, with no form and no button to
   tap. Only an Android phone's browser still waits, so the link isn't used up before the app is
   installed.
 - The first link opened in a newly installed app no longer asks "Connect to …?". A link to another
-  server than the one in use still does. (Needs the next version.)
+  server than the one in use still does. (Needs app 1.9.15.)
+- **The local time is beside every contact**, also those in your own time zone, with the moon at night.
+- **Your night**: everyone chooses in the settings when their night is (the back office can too). It's
+  22:00 to 7:00 until they do. Contacts see the moon then and are asked before they call, unless it's the
+  same time and night for them too.
+- **At night phones stay calmer**: in someone's night, "Ring louder" doesn't work, and tells the caller that
+  it's quiet time there. "Blink while it rings" doesn't blink then. (The blinking needs app 1.9.15.)
+- **One calm card while it rings** says when someone may not hear it and why, with "Ring louder" in it,
+  instead of yellow notices. Notices during a call look the same. The theme has its own symbol; the moon
+  only means night.
+- **12 or 24 hours** for every time the app shows, chosen in the settings.
+- Back office: **every setting of the app** can be changed there for each person, now also "Say who is
+  calling", "Blink while it rings", the theme and how the time is written. These belong to the account now,
+  so all of someone's devices follow them; what they had chosen on a phone moves there by itself.
+  "Tapping a photo starts", "Night", "Theme", "Language" and "Show the time in" open a window with the
+  choices, as in the app.
 - Back office: a new account asks which link to send, an invite link or a sign-in link. "Sign-in link"
   is always there for every account; for someone without a password, it asks you to set one first.
 - In the dark theme, "Connect" and "Try again" on the app's own screens have dark text on their light
-  blue button, which is easier to read. (Needs the next version.)
+  blue button, which is easier to read. (Needs app 1.9.15.)
 - An address that never worked isn't remembered. Whoever mistyped it and closed the app was stuck with
-  "Try again" only; now the app asks for the address again. (Needs the next version.)
+  "Try again" only; now the app asks for the address again. (Needs app 1.9.15.)
 - Leaving the app during a call opens the small window even on a slow or busy phone, where it could stay
   away, and the call's picture shrinks into it without the app's icon flashing up first. (Android 12 and
-  newer; needs the next version.)
+  newer; needs app 1.9.15.)
 
 ## 1.9.14 (2026-12-26)
 

@@ -226,7 +226,7 @@ async fn sessions() {
         (code, v),
         (
             StatusCode::OK,
-            json!({"username": "alice", "name": "", "avatar": 0, "settings": {"simple": false, "lang": "", "voice": false}, "server": "", "commit": crate::COMMIT})
+            json!({"username": "alice", "name": "", "avatar": 0, "settings": {"simple": false, "lang": "", "voice": false, "night": {"from": 22, "to": 7}, "theme": "", "clock": "", "say": null, "flash": null}, "server": "", "commit": crate::COMMIT})
         )
     );
     let (code, _) = api("GET", "me", "", Value::Null).await;
@@ -464,6 +464,32 @@ async fn time_zones_of_mutual_contacts() {
     assert_eq!(ea.pending(), vec![json!({"type": "contacts"})]);
     let (_, v) = api("GET", "contacts", &a, Value::Null).await;
     assert_eq!(v[0]["timezone"], "Etc/GMT+5");
+
+    // His night: 22 to 7 until he says otherwise, and alice hears when he does.
+    assert_eq!(v[0]["night"], json!({"from": 22, "to": 7}));
+    for bad in [
+        json!({"from": 24, "to": 7}),
+        json!({"from": 22, "to": -1}),
+        json!({"from": 22}),
+    ] {
+        assert_eq!(
+            api("PUT", "settings", &b, json!({"night": bad})).await.0,
+            StatusCode::BAD_REQUEST,
+            "{bad}"
+        );
+    }
+    let early = json!({"from": 20, "to": 9});
+    for news in [vec![json!({"type": "contacts"})], vec![]] {
+        let (code, _) = api("PUT", "settings", &b, json!({"night": early})).await;
+        assert_eq!(code, StatusCode::NO_CONTENT);
+        assert_eq!(ea.pending(), news, "the same night again is no news");
+    }
+    let (_, v) = api("GET", "contacts", &a, Value::Null).await;
+    assert_eq!(v[0]["night"], early);
+    // Not once he no longer has her.
+    api("DELETE", "contacts/alice", &b, Value::Null).await;
+    let (_, v) = api("GET", "contacts", &a, Value::Null).await;
+    assert_eq!((v[0].get("timezone"), v[0].get("night")), (None, None));
 }
 
 #[tokio::test]
@@ -2388,7 +2414,7 @@ async fn setting_up_a_phone() {
     // Nobody chose anything yet: each device keeps its own language.
     assert_eq!(
         api("GET", "me", &b, Value::Null).await.1["settings"],
-        json!({"simple": false, "lang": "", "voice": false})
+        json!({"simple": false, "lang": "", "voice": false, "night": {"from": 22, "to": 7}, "theme": "", "clock": "", "say": null, "flash": null})
     );
     // Only administrators, and only for accounts that exist.
     assert_eq!(
@@ -2440,18 +2466,25 @@ async fn setting_up_a_phone() {
     );
 
     // Settings: bob's phone hears at once.
-    assert_eq!(
-        api("PUT", "admin/settings/bob", &a, json!({"lang": "de"}))
-            .await
-            .0,
-        StatusCode::BAD_REQUEST
-    );
+    for bad in [
+        json!({"lang": "de"}),
+        json!({"theme": "purple"}),
+        json!({"clock": "13"}),
+        json!({"clock": ""}),
+        json!({"say": "yes"}),
+    ] {
+        assert_eq!(
+            api("PUT", "admin/settings/bob", &a, bad.clone()).await.0,
+            StatusCode::BAD_REQUEST,
+            "{bad}"
+        );
+    }
     assert_eq!(
         api(
             "PUT",
             "admin/settings/bob",
             &a,
-            json!({"simple": true, "lang": "fa", "voice": true})
+            json!({"simple": true, "lang": "fa", "voice": true, "night": {"from": 22, "to": 7}, "theme": "dark", "clock": "12", "say": true, "flash": false})
         )
         .await
         .0,
@@ -2459,11 +2492,11 @@ async fn setting_up_a_phone() {
     );
     assert_eq!(
         eb.wait("settings").await["settings"],
-        json!({"simple": true, "lang": "fa", "voice": true})
+        json!({"simple": true, "lang": "fa", "voice": true, "night": {"from": 22, "to": 7}, "theme": "dark", "clock": "12", "say": true, "flash": false})
     );
     assert_eq!(
         api("GET", "me", &b, Value::Null).await.1["settings"],
-        json!({"simple": true, "lang": "fa", "voice": true})
+        json!({"simple": true, "lang": "fa", "voice": true, "night": {"from": 22, "to": 7}, "theme": "dark", "clock": "12", "say": true, "flash": false})
     );
     // The user changes one; the other stays.
     assert_eq!(
@@ -2472,11 +2505,11 @@ async fn setting_up_a_phone() {
     );
     assert_eq!(
         eb.wait("settings").await["settings"],
-        json!({"simple": false, "lang": "fa", "voice": true})
+        json!({"simple": false, "lang": "fa", "voice": true, "night": {"from": 22, "to": 7}, "theme": "dark", "clock": "12", "say": true, "flash": false})
     );
     assert_eq!(
         row(api("GET", "admin/accounts", &a, Value::Null).await.1)["settings"],
-        json!({"simple": false, "lang": "fa", "voice": true})
+        json!({"simple": false, "lang": "fa", "voice": true, "night": {"from": 22, "to": 7}, "theme": "dark", "clock": "12", "say": true, "flash": false})
     );
 
     // Contacts, in the order added.
@@ -3204,6 +3237,25 @@ async fn push_messages() {
         "alice isn't in bob's contacts"
     );
     api("PUT", "contacts/alice", &b, Value::Null).await;
+    // Not in his night: 23 hours of it from now, or none.
+    let hour = jiff::Timestamp::now()
+        .in_tz("Asia/Kathmandu")
+        .unwrap()
+        .hour()
+        .unsigned_abs();
+    let zone = json!({"timezone": "Asia/Kathmandu"});
+    assert_eq!(
+        api("PUT", "timezone", &b, zone).await.0,
+        StatusCode::NO_CONTENT
+    );
+    let night = json!({"night": {"from": hour, "to": (hour + 23) % 24}});
+    api("PUT", "settings", &b, night).await;
+    assert_eq!(
+        api("POST", &louder, &a, Value::Null).await,
+        (StatusCode::CONFLICT, json!({"error": "night there"}))
+    );
+    let night = json!({"night": {"from": hour, "to": hour}});
+    api("PUT", "settings", &b, night).await;
     assert_eq!(
         api("POST", &louder, &a, Value::Null).await.0,
         StatusCode::NO_CONTENT

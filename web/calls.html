@@ -111,13 +111,15 @@
         <span class="row-main"><span>Blink while it rings</span><span id="flash-hint" class="row-hint">The camera light blinks when someone calls, on silent too</span></span>
         <input id="flash-toggle" class="switch" type="checkbox" role="switch" aria-describedby="flash-hint">
       </label>
+      <button id="night-button" class="settings-row" type="button" aria-haspopup="dialog"><svg data-icon="moon"></svg><span>Your night</span><span id="night-value" class="row-value"></span><svg data-icon="chevron-right" class="chevron"></svg></button>
     </div>
   </section>
   <section class="settings-group" aria-labelledby="appearance-title">
     <h2 id="appearance-title">Appearance</h2>
     <div class="settings-card">
-      <button id="theme-button" class="settings-row" type="button" aria-haspopup="dialog"><svg data-icon="moon"></svg><span>Theme</span><span id="theme-value" class="row-value"></span><svg data-icon="chevron-right" class="chevron"></svg></button>
+      <button id="theme-button" class="settings-row" type="button" aria-haspopup="dialog"><svg data-icon="contrast"></svg><span>Theme</span><span id="theme-value" class="row-value"></span><svg data-icon="chevron-right" class="chevron"></svg></button>
       <button id="lang-button" class="settings-row" type="button" aria-haspopup="dialog"><svg data-icon="globe"></svg><span>Language</span><span id="lang-value" class="row-value"></span><svg data-icon="chevron-right" class="chevron"></svg></button>
+      <button id="clock-button" class="settings-row" type="button" aria-haspopup="dialog"><svg data-icon="clock"></svg><span>Show the time in</span><span id="clock-value" class="row-value"></span><svg data-icon="chevron-right" class="chevron"></svg></button>
       <label class="settings-row" for="simple-toggle">
         <svg data-icon="layout-grid"></svg>
         <span class="row-main"><span>Simple mode</span><span id="simple-hint" class="row-hint">Big photos; one tap starts a call</span></span>
@@ -164,8 +166,10 @@
     <h2 id="call-name"></h2>
     <p id="call-status" aria-live="polite"></p>
     <button id="call-timer" class="timer" type="button" aria-expanded="false" aria-controls="call-details" hidden></button>
-    <p id="call-alerts" class="call-alerts" role="status" hidden></p>
-    <button id="ring-louder" class="ring-louder" type="button" hidden><svg data-icon="bell-ring"></svg><span>Ring louder</span></button>
+    <div class="call-card">
+      <p id="call-alerts" class="call-alerts" role="status" hidden></p>
+      <button id="ring-louder" class="ring-louder" type="button" hidden><svg data-icon="bell-ring"></svg><span>Ring louder</span></button>
+    </div>
     <div id="call-details" class="call-details" aria-label="Call details" hidden></div>
     <p id="call-camera-off" class="camera-off"><svg data-icon="video-off"></svg><span>Camera off</span></p>
   </div>
@@ -299,6 +303,33 @@
       <div class="choice"><input type="radio" name="tap" id="tap-video" value="video"><label for="tap-video">Video call</label></div>
       <div class="choice"><input type="radio" name="tap" id="tap-voice" value="voice"><label for="tap-voice">Voice call</label></div>
     </fieldset>
+  </form>
+</dialog>
+
+<dialog id="clock-dialog" class="dialog" aria-labelledby="clock-dialog-title">
+  <form method="dialog" class="dialog-form">
+    <button type="button" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg data-icon="x"></svg></button>
+    <h2 id="clock-dialog-title">Show the time in</h2>
+    <fieldset class="choices" aria-labelledby="clock-dialog-title">
+      <div class="choice"><input type="radio" name="clock" id="clock-12" value="12"><label for="clock-12">12 hours</label></div>
+      <div class="choice"><input type="radio" name="clock" id="clock-24" value="24"><label for="clock-24">24 hours</label></div>
+    </fieldset>
+  </form>
+</dialog>
+
+<dialog id="night-dialog" class="dialog" aria-labelledby="night-dialog-title">
+  <form id="night-form" method="dialog" class="dialog-form">
+    <button type="button" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg data-icon="x"></svg></button>
+    <h2 id="night-dialog-title">Your night</h2>
+    <p class="muted">Your contacts see a moon then, are asked before they call you, and can't make your phone ring louder. Choose the same time twice for no night.</p>
+    <div class="night-hours">
+      <div class="field"><label for="night-from">From</label><select id="night-from"></select></div>
+      <div class="field"><label for="night-to">To</label><select id="night-to"></select></div>
+    </div>
+    <p id="night-length" aria-live="polite"></p>
+    <div class="dialog-actions">
+      <button type="submit" class="btn primary">Save</button>
+    </div>
   </form>
 </dialog>
 

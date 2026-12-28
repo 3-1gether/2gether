@@ -480,7 +480,7 @@ try {
     videoCallId = await alice.ev('current.id');
     // In the app the phone rings, not the page (which would at the media volume); the caller hears how.
     if (!(await bob.ev(`bridgeCalls.map((c) => c.join(':'))`)).includes(`ring:${videoCallId}`) || await bob.ev('!!toneTimer')) throw new Error('the page rang, not the app');
-    await alice.waitFor(`${text('#call-alerts')}.includes(${JSON.stringify(`Ringing on ${BOB}'s phone (volume 70%)`)})`, "alice sees how bob's phone rings");
+    await alice.waitFor(`${text('#call-alerts')}.includes('The phone is ringing') && ${text('#call-alerts')}.includes('Volume 70%')`, "alice sees how bob's phone rings");
     await bob.click('#accept-video');
     await alice.waitFor(inCall, 'alice in call');
     await bob.waitFor(inCall, 'bob in call');
@@ -1233,29 +1233,50 @@ try {
     const asDave = (method, path, body) => fetch(`${BASE}/calls-api/v1/${path}`,
       { method, headers: { Authorization: `Bearer ${session}`, 'Content-Type': 'application/json' }, body: body && JSON.stringify(body) });
     await addContact(alice, DAVE);
-    await alice.ev(`${contactButton(DAVE, 'call-video')}.click(); true`, true);
-    await alice.waitFor(`!!current && !!current.id && current.state === 'ringing'`, 'alice calls dave');
-    const id = await alice.ev('current.id');
+    let id;
+    const callDave = async () => {
+      await alice.ev(`${contactButton(DAVE, 'call-video')}.click(); true`, true);
+      await alice.waitFor(`!!current && !!current.id && current.state === 'ringing'`, 'alice calls dave');
+      id = await alice.ev('current.id');
+    };
+    await callDave();
     const alerts = text('#call-alerts');
     // Dave's phone (the app) says it's on silent, with Do Not Disturb.
     if ((await asDave('POST', `calls/${id}/ringer`, { ringer: 'silent', volume: 0, dnd: true })).status !== 204) throw new Error('ringer report');
-    await alice.waitFor(`${alerts}.includes(${JSON.stringify(`${DAVE}'s phone is on silent`)}) && ${alerts}.includes('Do Not Disturb') && ${visible('#ring-louder')} && ${tappable('#ring-louder')} && !${visible('#toast')}`, "alice sees dave's phone is silent; a tap reaches the button");
+    await alice.waitFor(`${alerts}.includes(${JSON.stringify(`${DAVE} may not hear it`)}) && ${alerts}.includes('The phone is on silent') && ${alerts}.includes('Do Not Disturb is on') && ${visible('#ring-louder')} && ${tappable('#ring-louder')} && !${visible('#toast')}`, "alice sees dave's phone is silent; a tap reaches the button");
     await alice.shot('ring-status-phone');
     await alice.click('#ring-louder');
     await alice.waitFor(`${toast(`Only people in ${DAVE}'s contacts can do that`)} && ${visible('#ring-louder')}`, "alice isn't in dave's contacts");
     await asDave('PUT', `contacts/${encodeURIComponent(ALICE)}`);
+    // In dave's night it says why not, and the button goes for this call.
+    await asDave('PUT', 'timezone', { timezone: 'UTC' });
+    const hour = new Date().getUTCHours(), daveSleeps = (from, to) => asDave('PUT', 'settings', { night: { from, to } });
+    await daveSleeps(hour, (hour + 23) % 24);
+    await alice.click('#ring-louder');
+    await alice.waitFor(`${toast(`It's quiet time for ${DAVE} now, so their phone can't ring louder.`)} && !${visible('#ring-louder')}`, "dave's night");
+    await alice.shot('ring-louder-at-night');
+    await asDave('POST', `calls/${id}/ringer`, { ringer: 'vibrate', volume: 0, dnd: false });
+    await alice.waitFor(`${alerts}.includes('The phone is on vibrate') && !${visible('#ring-louder')}`, 'nor with the next word from his phone');
+    await alice.click('#hangup');
+    await alice.waitFor(idle, 'alice idle');
+    // The next call has it again.
+    await daveSleeps(hour, hour);
+    await alice.waitFor(`!${contactRow(DAVE)}.querySelector('.there [data-icon=moon]')`, "dave's night over, no question before calling");
+    await callDave();
+    await asDave('POST', `calls/${id}/ringer`, { ringer: 'silent', volume: 0, dnd: true });
+    await alice.waitFor(visible('#ring-louder'), 'the button in the next call');
     await alice.click('#ring-louder');
     // The button makes way for a message, until the phone says it rings loudly.
-    const asked = `${alerts}.includes(${JSON.stringify(`Asked ${DAVE}'s phone to ring louder`)})`;
+    const asked = `${alerts}.includes('Asked the phone to ring louder')`;
     await alice.waitFor(`${asked} && !${visible('#ring-louder')}`, 'asked for louder');
     await alice.shot('ring-asked-phone');
     // Reports only get more audible: with its ring volume, at 20% maybe not heard.
     await asDave('POST', `calls/${id}/ringer`, { ringer: 'sound', volume: 20, dnd: false });
-    await alice.waitFor(`${alerts}.includes(${JSON.stringify(`Ringing quietly on ${DAVE}'s phone (volume 20%)`)}) && ${asked}`, 'ringing quietly');
+    await alice.waitFor(`${alerts}.includes('It rings quietly (volume 20%)') && ${asked}`, 'ringing quietly');
     await asDave('POST', `calls/${id}/ringer`, { ringer: 'sound', volume: 60, dnd: false });
-    await alice.waitFor(`${alerts}.includes(${JSON.stringify(`Ringing on ${DAVE}'s phone (volume 60%)`)})`, 'ringing at 60%');
+    await alice.waitFor(`${alerts}.includes('Volume 60%') && ${asked}`, 'ringing at 60%');
     await asDave('POST', `calls/${id}/ringer`, { ringer: 'loud', volume: 100, dnd: true });
-    await alice.waitFor(`${alerts}.includes(${JSON.stringify(`Ringing loudly on ${DAVE}'s phone`)}) && !${asked}`, 'ringing loudly');
+    await alice.waitFor(`${alerts}.includes('The phone is ringing loudly') && !${asked}`, 'ringing loudly');
     await alice.shot('ring-louder-phone');
     await alice.click('#hangup');
     await alice.waitFor(idle, 'alice idle');
@@ -1353,20 +1374,20 @@ try {
     await bob.ev(`${addButton}.click(); true`, true);
     await bob.waitFor(`contacts.some((c) => c.username === ${JSON.stringify(ALICE)}) && !${addButton} && ${toast('added to your contacts')}`, 'alice added from Recent');
     await bob.click('#tab-contacts');
-    // Bob is far away: alice sees what time it is there; here again, nothing to say.
-    const there = `${contactRow(BOB)}.querySelector('.there').textContent`;
-    if (await alice.ev(there)) throw new Error('a local time in the same time zone');
+    // Alice sees what time it is where bob is: in her own time zone, far away, and back again.
+    const there = `${contactRow(BOB)}.querySelector('.there').textContent`, here = `/\\d?\\d:\\d\\d.* there$/.test(${there}) && ${there} === timeThere(Intl.DateTimeFormat().resolvedOptions().timeZone)`;
+    await alice.waitFor(here, 'the time where bob is, the same as hers');
     await bob.ev(`api('PUT', 'timezone', { timezone: 'Pacific/Kiritimati' }).then(() => true)`);
     await alice.waitFor(`/\\d?\\d:\\d\\d.* there$/.test(${there}) && ${there} === timeThere('Pacific/Kiritimati')`, "the time where bob is");
     await alice.shot('time-there');
     await bob.ev(`api('PUT', 'timezone', { timezone: Intl.DateTimeFormat().resolvedOptions().timeZone }).then(() => true)`);
-    await alice.waitFor(`${there} === ''`, 'bob back in the same time zone');
+    await alice.waitFor(here, 'bob back in the same time zone');
   });
 
   await step('night where they are: a moon, and it asks before calling, unless they were just in touch', async () => {
     const zoneAt = (hour) => { const off = ((hour - new Date().getUTCHours() + 36) % 24) - 12; return `Etc/GMT${off > 0 ? '-' : '+'}${Math.abs(off)}`; };
     const here = await bob.ev(`Intl.DateTimeFormat().resolvedOptions().timeZone`), moon = `${contactRow(BOB)}.querySelector('.there [data-icon=moon]')`;
-    const [day, night] = await alice.ev(`[${JSON.stringify([12, 13].map(zoneAt))}, ${JSON.stringify([3, 4].map(zoneAt))}].map((z) => z.find(timeThere))`);
+    const [day, night] = await alice.ev(`[${JSON.stringify([12, 13].map(zoneAt))}, ${JSON.stringify([3, 4].map(zoneAt))}].map((z) => z.find((zone) => clock(new Date(), zone) !== clock(new Date())))`);
     const move = (zone) => bob.ev(`api('PUT', 'timezone', { timezone: ${JSON.stringify(zone)} }).then(() => true)`);
     await move(day);
     await alice.waitFor(`${contactRow(BOB)}.querySelector('.there').textContent && !${moon}`, 'day there');
@@ -1391,8 +1412,63 @@ try {
     await bob.waitFor(ringingFrom(ALICE), 'bob rings without a question');
     await alice.click('#hangup');
     for (const t of [alice, bob]) await t.waitFor(idle, `${t.name} idle`);
+    // Night where she is too: the moon, but she knows how late it is.
+    await alice.page.call('Emulation.setTimezoneOverride', { timezoneId: night });
+    await alice.ev(`renderContacts(); historyEntries = []; ${call}`, true);
+    await bob.waitFor(ringingFrom(ALICE), 'bob rings without a question, in the same time zone');
+    if (!await alice.ev(`!!${moon}`)) throw new Error('no moon in the same time zone');
+    await alice.click('#hangup');
+    for (const t of [alice, bob]) await t.waitFor(idle, `${t.name} idle`);
+    await alice.page.call('Emulation.setTimezoneOverride', { timezoneId: '' });
     await move(here);
-    await alice.waitFor(`${contactRow(BOB)}.querySelector('.there').textContent === ''`, 'bob back');
+    await alice.waitFor(`${contactRow(BOB)}.querySelector('.there').textContent === timeThere(${JSON.stringify(here)})`, 'bob back');
+  });
+
+  await step('their own night, and 12 or 24 hours, chosen in the settings', async () => {
+    const hour = new Date().getHours(), moon = `!!${contactRow(BOB)}.querySelector('.there [data-icon=moon]')`, night = (from, to) => `api('PUT', 'settings', { night: { from: ${from % 24}, to: ${to % 24} } }).then(() => true)`;
+    const choose = async (from, to, length) => {
+      await bob.click('#night-button');
+      await bob.waitFor(visible('#night-dialog'), 'the hours');
+      await bob.ev(`document.getElementById('night-from').value = ${from % 24}; document.getElementById('night-to').value = ${to % 24}; document.getElementById('night-to').dispatchEvent(new Event('change')); true`);
+      const says = await bob.ev(text('#night-length'));
+      if (says !== length) throw new Error(`the night's length: ${says}`);
+      await bob.shot('night-hours');
+      await bob.click('#night-form [type=submit]');
+    };
+    // 24 hours or 12: every time shown follows, at once and after a reload.
+    await bob.click('#settings-button');
+    for (const [hours, shown] of [['24', '22:00 – 07:00'], ['12', '10:00 PM – 7:00 AM']]) {
+      await bob.click('#clock-button');
+      await bob.waitFor(visible('#clock-dialog'), 'the two clocks');
+      await bob.shot('clock-choice');
+      await bob.click(`label[for=clock-${hours}]`);
+      await bob.waitFor(`!${visible('#clock-dialog')} && ${text('#clock-value')} === '${hours} hours' && ${text('#night-value')} === '${shown}'`, `${hours} hours`);
+      const times = await bob.ev(`[...document.querySelectorAll('#contacts .there, #history .row-when')].map((e) => e.textContent).filter((x) => /:/.test(x))`);
+      if (!times.length || times.some((x) => /[AP]M/.test(x) !== (hours === '12'))) throw new Error(`${hours} hours: ${times}`);
+    }
+    // It's his night now, though not hers: she sees the moon and is asked, in the same time zone.
+    for (const t of [alice, bob]) await t.ev(night(hour + 5, hour + 6));
+    await alice.waitFor(`myNight.from === ${(hour + 5) % 24} && !${moon}`, 'day for both, whenever this runs');
+    await choose(9, 10, '1 hour');
+    await choose(10, 9, '23 hours, until the next day');
+    await choose(hour, hour + 2, hour < 22 ? '2 hours' : '2 hours, until the next day');
+    await bob.waitFor(`!${visible('#night-dialog')} && ${text('#night-value')} === hourText(${hour}) + ' – ' + hourText(${(hour + 2) % 24})`, 'his night in the settings');
+    await sleep(300);
+    await bob.shot('settings-night');
+    await alice.waitFor(moon, 'the moon');
+    await alice.ev(`historyEntries = []; ${contactButton(BOB, 'call-voice')}.click(); true`, true);
+    await alice.waitFor(`${visible('#confirm-dialog')} && ${text('#confirm-text')}.includes('asleep')`, 'asked');
+    await alice.click('#confirm-no');
+    await alice.ev(`refreshHistory().then(() => true)`);
+    // The same hour twice: no night.
+    await choose(hour, hour, 'No night');
+    await bob.waitFor(`${text('#night-value')} === 'Off'`, 'no night');
+    await alice.waitFor(`!${moon}`, 'no moon');
+    for (const t of [alice, bob]) await t.ev(night(22, 7));
+    await bob.goto(APP);
+    await bob.waitFor(`${visible('#home')} && clockHours === '12' && myNight.from === 22`, 'kept after a reload');
+    await bob.ev(`api('PUT', 'settings', { clock: 'system' }).then(() => true)`);
+    await bob.waitFor(`clockHours === LANGUAGE_CLOCK && load(CLOCK_KEY) === null`, 'as usual in the language again');
   });
 
   await step('how long calls took, in words; a photo in Recent opens the card with the last calls; a swipe changes the tab', async () => {
@@ -1643,6 +1719,24 @@ try {
     await bob.waitFor(`!${contactRow(ALICE)}.querySelector('.avatar img') && ${contactRow(ALICE)}.querySelector('.avatar').textContent === ${JSON.stringify(ALICE[0])}`, 'bob sees the initial again');
   });
 
+  await step('what a phone kept by itself becomes the account\'s; the back office\'s changes reach the phone', async () => {
+    const mine = (settings) => bob.ev(`api('GET', 'me').then((r) => ${settings})`);
+    if (!await mine(`r.settings.theme === '' && r.settings.say === null && r.settings.flash === null`)) throw new Error('chosen already');
+    await bob.ev(`localStorage.setItem('twogether-theme', 'light'); localStorage.setItem('test-says', 'true'); true`);
+    await bob.goto(APP);
+    await bob.waitFor(`api('GET', 'me').then((r) => r.settings.theme === 'light' && r.settings.say === true && r.settings.flash === null)`, 'in the account now');
+    // As the back office sends them.
+    await bob.ev(`api('PUT', 'settings', { theme: 'system', say: false, flash: true }).then(() => true)`);
+    await bob.waitFor(`twogetherTheme.chosen() === 'system' && localStorage.getItem('test-says') === 'false' && localStorage.getItem('test-flash') === 'on'
+      && !document.getElementById('say-toggle').checked && document.getElementById('flash-toggle').checked`, 'the phone does as told');
+    // What the phone kept no longer counts.
+    await bob.ev(`localStorage.setItem('test-says', 'true'); true`);
+    await bob.goto(APP);
+    await bob.waitFor(`localStorage.getItem('test-says') === 'false' && !document.getElementById('say-toggle').checked`, 'the account decides');
+    await bob.ev(`api('PUT', 'settings', { flash: false }).then(() => true)`);
+    await bob.waitFor(`!document.getElementById('flash-toggle').checked`, 'as before');
+  });
+
   await step('settings: the theme follows the system, or light or dark as chosen', async () => {
     const theme = 'document.documentElement.dataset.theme';
     const system = (value) => bob.page.call('Emulation.setEmulatedMedia', { features: [{ name: 'prefers-color-scheme', value }] });
@@ -1733,14 +1827,14 @@ try {
     const calls = await bob.ev(`bridgeCalls.map((c) => c.join(':')).join()`);
     if (!await bob.ev(off) || !calls.endsWith('ring:made-up,sayCaller:made-up:Mom:mom')) throw new Error(`a call during the check: ${calls}`);
     await bob.ev(`dismissIncoming('made-up'); true`);
-    // The switch the phone keeps.
+    // The switch the phone keeps, and the account.
     await bob.waitFor(`${visible('#say-row')} && !document.getElementById('say-toggle').checked`, 'say who is calling, off');
     await bob.click('#say-toggle');
-    if (await bob.ev(`localStorage.getItem('test-says')`) !== 'true') throw new Error('the app was not told');
+    await bob.waitFor(`localStorage.getItem('test-says') === 'true' && api('GET', 'me').then((r) => r.settings.say)`, 'the app and the account told');
     // The camera light too: the phone keeps it; no switch on a phone without a light.
     await bob.waitFor(`${visible('#flash-row')} && !document.getElementById('flash-toggle').checked`, 'blink while it rings, off');
     await bob.click('#flash-toggle');
-    if (await bob.ev(`localStorage.getItem('test-flash')`) !== 'on') throw new Error('the app was not told to blink');
+    await bob.waitFor(`localStorage.getItem('test-flash') === 'on' && api('GET', 'me').then((r) => r.settings.flash)`, 'the app and the account told to blink');
     await bob.shot('settings-calls-phone');
     await bob.click('#settings-back');
     // Without a camera or microphone it says which is missing; a browser plays the page's own tone.
@@ -1934,8 +2028,9 @@ try {
   });
 
   await step('no script errors', async () => {
-    // Not: the server's answer for a stream closed a moment before, which protocol.js (Galène's) drops with an error.
-    const late = /^EXCEPTION Error: unknown (up )?stream\n\s+at ServerConnection\.(gotAnswer|gotRemoteIce) /;
+    // Not: the server's answer for a stream closed a moment before, or what a stream still says after the call was
+    // hung up; protocol.js (Galène's) drops both with an error.
+    const late = /^EXCEPTION Error: (unknown (up )?stream\n\s+at ServerConnection\.(gotAnswer|gotRemoteIce) |Connection is not open\n\s+at ServerConnection\.send .*\n\s+at Stream\.(gotLocalIce|abort) )/;
     const bad = tabs.flatMap((t) => t.logs.filter((l) => l.startsWith('EXCEPTION') && !late.test(l)).map((l) => `${t.name}: ${l}`));
     if (bad.length) throw new Error(bad.join('\n'));
   });

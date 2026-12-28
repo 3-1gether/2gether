@@ -48,8 +48,8 @@ use tokio::time as tokio_time; // `time` is the time crate
 use galene::web::{self, Origins, Sender};
 use galene::{config, group};
 use store::{
-    Added, AddedState, Call, Conn, Credit, Direction, Entry, Lang, Pass, Platform, Profile,
-    PushToken, Ringer, Session, State, Status, ToSocket,
+    Added, AddedState, Call, Clock, Conn, Credit, Direction, Entry, Lang, Night, Pass, Platform,
+    Profile, PushToken, Ringer, Session, State, Status, Theme, ToSocket,
 };
 
 const SESSION_DAYS: i64 = 180;
@@ -769,11 +769,16 @@ async fn me(headers: HeaderMap) -> ApiResult {
 #[derive(Deserialize)]
 struct SettingsChange {
     simple: Option<bool>,
-    lang: Option<String>,
+    lang: Option<Lang>,
     voice: Option<bool>,
+    night: Option<Night>,
+    theme: Option<Theme>,
+    clock: Option<Clock>,
+    say: Option<bool>,
+    flash: Option<bool>,
 }
 
-/// Simple mode, its kind of call and the language, which the back office can set too; the user's devices get a
+/// Everything the app's settings offer, which the back office can set too; the user's devices get a
 /// `settings` event.
 async fn set_settings(headers: HeaderMap, body: Bytes) -> ApiResult {
     let a = auth(&headers)?;
@@ -782,25 +787,57 @@ async fn set_settings(headers: HeaderMap, body: Bytes) -> ApiResult {
 
 fn change_settings(user: &str, body: &Bytes) -> ApiResult {
     let s: SettingsChange = parse(body)?;
-    let lang = s
-        .lang
-        .map(|l| Lang::parse(&l).ok_or_else(|| err(StatusCode::BAD_REQUEST, "unknown language")))
-        .transpose()?;
+    if s.lang == Some(Lang::Unset) {
+        return Err(err(StatusCode::BAD_REQUEST, "unknown language"));
+    }
+    if s.theme == Some(Theme::Unset) {
+        return Err(err(StatusCode::BAD_REQUEST, "unknown theme"));
+    }
+    if s.clock == Some(Clock::Unset) {
+        return Err(err(StatusCode::BAD_REQUEST, "unknown clock"));
+    }
+    if s.night.is_some_and(|n| n.from > 23 || n.to > 23) {
+        return Err(err(StatusCode::BAD_REQUEST, "no such hour"));
+    }
     let mut st = lock();
     let d = st.user(user);
     if let Some(simple) = s.simple {
         d.simple = simple;
     }
-    if let Some(lang) = lang {
+    if let Some(lang) = s.lang {
         d.lang = lang;
     }
     if let Some(voice) = s.voice {
         d.voice = voice;
     }
+    if let Some(theme) = s.theme {
+        d.theme = theme;
+    }
+    if let Some(clock) = s.clock {
+        d.clock = clock;
+    }
+    d.say = s.say.or(d.say);
+    d.flash = s.flash.or(d.flash);
+    let other_night = s.night.filter(|n| *n != d.night);
+    if let Some(night) = other_night {
+        d.night = night;
+    }
     let ev = json!({"type": "settings", "settings": d.settings()});
     st.save_user(user);
     st.emit(user, &ev);
+    if other_night.is_some() {
+        tell_contacts(&mut st, user);
+    }
     no_content()
+}
+
+/// Has the contacts who have them too, and see what time it is there, fetch their contacts again.
+fn tell_contacts(st: &mut State, user: &str) {
+    for c in st.user(user).contacts.clone() {
+        if st.conns.contains_key(&c) && st.user(&c).contacts.iter().any(|u| u == user) {
+            st.emit(&c, &json!({"type": "contacts"}));
+        }
+    }
 }
 
 #[derive(Deserialize)]
@@ -828,13 +865,8 @@ async fn set_timezone(headers: HeaderMap, body: Bytes) -> ApiResult {
         return no_content();
     }
     d.timezone = timezone;
-    let contacts = d.contacts.clone();
     st.save_user(&a.user);
-    for c in contacts {
-        if st.conns.contains_key(&c) && st.user(&c).contacts.contains(&a.user) {
-            st.emit(&c, &json!({"type": "contacts"}));
-        }
-    }
+    tell_contacts(&mut st, &a.user);
     no_content()
 }
 
@@ -1150,17 +1182,15 @@ async fn contacts(headers: HeaderMap) -> ApiResult {
             let Profile { name, avatar } = st.profile(&c);
             let them = st.user(&c);
             let seen = them.seen;
-            // Where they are is only for people they have as a contact too.
-            let timezone = if them.contacts.contains(&a.user) {
-                them.timezone.clone()
-            } else {
-                String::new()
-            };
+            // Where they are, and their night, is only for people they have as a contact too.
+            let place = (them.contacts.contains(&a.user) && !them.timezone.is_empty())
+                .then(|| (them.timezone.clone(), them.night));
             // Joined: they made their account (it has a password); until then nothing can ring them.
             let joined = !d.password.kind.is_empty();
             let mut v = json!({"online": st.conns.contains_key(&c), "seen": seen, "username": c, "name": name, "avatar": avatar, "joined": joined});
-            if !timezone.is_empty() {
+            if let Some((timezone, night)) = place {
                 v["timezone"] = json!(timezone);
+                v["night"] = json!(night);
             }
             v
         })
@@ -1915,17 +1945,22 @@ fn ringer(mut st: MutexGuard<'_, State>, id: &str, body: &Bytes) -> ApiResult {
 }
 
 /// The caller has the callee's phones ring at full volume, even on silent or vibrate
-/// (docs/calls-api.md, Ring status): only someone in the callee's contacts, once a call.
+/// (docs/calls-api.md, Ring status): only someone in the callee's contacts, once a call, and not in
+/// their night.
 fn louder(mut st: MutexGuard<'_, State>, id: &str, a: &Auth) -> ApiResult {
     let Some(c) = st.calls.get(id) else {
         return Err(no_such_call());
     };
     let (callee, video, started, louder) = (c.callee.clone(), c.video, c.started, c.louder);
-    if !st.user(&callee).contacts.contains(&a.user) {
+    let them = st.user(&callee);
+    if !them.contacts.contains(&a.user) {
         return Err(err(
             StatusCode::FORBIDDEN,
             "only their contacts can make their phone ring louder",
         ));
+    }
+    if them.is_night() {
+        return Err(err(StatusCode::CONFLICT, "night there"));
     }
     // Again would only ring them again (and fill everyone's push queue): done already.
     if louder {

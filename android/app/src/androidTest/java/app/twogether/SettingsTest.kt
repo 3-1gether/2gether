@@ -16,7 +16,7 @@ class SettingsTest : Grandma() {
     fun persianEverywhere() {
         signsIn()
         Phone.tap("Settings")
-        Phone.tap("Language System")
+        Phone.scrollTo("Language System").click()
         Phone.tap("فارسی")
         Phone.sees("تنظیمات")
         Phone.closeApp()
@@ -47,6 +47,20 @@ class SettingsTest : Grandma() {
         Phone.tap("Sign out")
         Phone.sees("Paste the invite link")
         Phone.wait("the app's own screen dark too") { dark() > 0.7 }
+    }
+
+    /** A clock with 24 hours, and when she sleeps, picked from the list of hours Android opens. */
+    @Test
+    fun herClockAndHerNight() {
+        signsIn()
+        Phone.tap("Settings")
+        Phone.tap("Show the time in 12 hours")
+        Phone.tap("24 hours (14:30)")
+        Phone.sees("22:00 – 07:00").click()
+        Phone.tap("22:00")
+        Phone.tap("20:00")
+        Phone.tap("Save")
+        Phone.sees("20:00 – 07:00")
     }
 
     /** Does the phone ring? She tries it before anyone calls. */

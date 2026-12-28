@@ -9,6 +9,7 @@ import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
 import org.junit.Assert.assertTrue
 import org.junit.Test
+import java.time.LocalTime
 
 /** Someone calls while 2gether isn't open on Grandma's phone. */
 class RingingTest : Grandma() {
@@ -20,7 +21,7 @@ class RingingTest : Grandma() {
         Phone.sees("Incoming video call")
         Phone.sees("Sam")
         Phone.starts("ringing", Phone::rings)
-        Sam.sees("Ringing on Grandma's phone")
+        Sam.sees("The phone is ringing")
         Phone.tap("Video") // Android's own word for answering a video call
         allowsCameraAndMicrophone()
         Sam.hearsAndSeesGrandma()
@@ -191,17 +192,18 @@ class RingingTest : Grandma() {
 
     @Test
     fun silentPhoneRingsLouderWhenSamAsks() {
+        sleeps(0, 0)
         signsIn()
         val alarm = Phone.audio.getStreamVolume(AudioManager.STREAM_ALARM)
         Phone.setRinger(AudioManager.RINGER_MODE_SILENT)
         Phone.home()
         Sam.callsGrandma()
         Phone.sees("Incoming video call")
-        Sam.sees("Grandma's phone is on silent")
+        Sam.sees("The phone is on silent")
         Sam.taps("Ring louder")
         Phone.starts("ringing out loud", Phone::ringsLoud)
         assertEquals("as loud as it gets", Phone.audio.getStreamMaxVolume(AudioManager.STREAM_ALARM), Phone.audio.getStreamVolume(AudioManager.STREAM_ALARM))
-        Sam.sees("Ringing loudly on Grandma's phone")
+        Sam.sees("The phone is ringing loudly")
         Phone.ui.pressKeyCode(KeyEvent.KEYCODE_VOLUME_DOWN) // in the home screen
         Phone.stops("ringing out loud", Phone::ringsLoud)
         Phone.tap("Decline")
@@ -213,12 +215,13 @@ class RingingTest : Grandma() {
 
     @Test
     fun louderRingOnTheLockedPhoneStopsWithAVolumeKeyAndWithDecline() {
+        sleeps(0, 0)
         signsIn()
         Phone.setRinger(AudioManager.RINGER_MODE_VIBRATE)
         Phone.lock()
         Sam.callsGrandma("Voice")
         Phone.sees("Incoming voice call")
-        Sam.sees("Grandma's phone is on vibrate")
+        Sam.sees("The phone is on vibrate")
         Sam.taps("Ring louder")
         Phone.starts("ringing out loud", Phone::ringsLoud)
         Phone.ui.pressKeyCode(KeyEvent.KEYCODE_VOLUME_UP)
@@ -235,7 +238,7 @@ class RingingTest : Grandma() {
         Phone.doNotDisturb(true)
         Phone.home()
         Sam.callsGrandma()
-        Sam.sees("Grandma's phone is on Do Not Disturb")
+        Sam.sees("Do Not Disturb is on")
         assertFalse(Phone.rings())
     }
 
@@ -270,6 +273,7 @@ class RingingTest : Grandma() {
 
     @Test
     fun saysWhoIsCallingAndBlinks() {
+        sleeps(0, 0)
         signsIn()
         Phone.tap("Settings")
         Phone.scrollTo("Say who is calling").click()
@@ -284,6 +288,29 @@ class RingingTest : Grandma() {
         }
         assertTrue("the light blinks ($blinks)", blinks >= 2)
         Sam.sees("Call declined")
+    }
+
+    /** In her night the phone still rings, but Sam can't make it louder, and the light stays off. */
+    @Test
+    fun atNightItRingsNoLouderAndDoesNotBlink() {
+        val hour = LocalTime.now().hour
+        sleeps((hour + 23) % 24, (hour + 2) % 24)
+        signsIn()
+        Phone.tap("Settings")
+        Phone.scrollTo("Blink while it rings").click()
+        Phone.setRinger(AudioManager.RINGER_MODE_SILENT)
+        Phone.home()
+        val blinks = Phone.blinks {
+            Sam.callsGrandma()
+            Phone.sees("Incoming video call")
+            Sam.sees("The phone is on silent")
+            Sam.taps("Ring louder")
+            Sam.sees("It's quiet time for Grandma now")
+            SystemClock.sleep(3_000)
+            assertFalse("still on silent", Phone.ringsLoud())
+            Phone.tap("Decline")
+        }
+        assertEquals("no light", 0, blinks)
     }
 
     @Test

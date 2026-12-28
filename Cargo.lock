@@ -1376,6 +1376,7 @@ checksum = "9d5393684dfd5427b4d4082e58d89fcbf1d7ed781ccb099fa4abd2274a77c2ec"
 dependencies = [
  "jiff-core",
  "jiff-static",
+ "jiff-tzdb",
  "jiff-tzdb-platform",
  "log",
  "portable-atomic",
@@ -3107,7 +3108,7 @@ dependencies = [
 
 [[package]]
 name = "twogether"
-version = "1.9.14"
+version = "1.9.15"
 dependencies = [
  "axum",
  "base64 0.23.1",
@@ -3116,6 +3117,7 @@ dependencies = [
  "galene-config",
  "h2",
  "http",
+ "jiff",
  "log",
  "parking_lot",
  "rand 0.10.5",

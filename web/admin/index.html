@@ -164,6 +164,7 @@
       </div>
     </div>
     <h3 class="card-title">Their app</h3>
+    <p class="row-hint card-hint">Changes reach their phone while 2gether is open there, or when it opens next.</p>
     <div class="settings-card">
       <div class="settings-row">
         <span>Photo</span>
@@ -177,21 +178,19 @@
         <span class="row-main"><span>Simple mode</span><span id="account-simple-hint" class="row-hint">Big photos of their contacts; one tap starts a call</span></span>
         <input id="account-simple" class="switch" type="checkbox" role="switch" aria-describedby="account-simple-hint">
       </label>
-      <div class="settings-row">
-        <label for="account-call">Tapping a photo starts</label>
-        <select id="account-call">
-          <option value="video">A video call</option>
-          <option value="voice">A voice call</option>
-        </select>
-      </div>
-      <div class="settings-row">
-        <label for="account-lang">Language</label>
-        <select id="account-lang">
-          <option value="system">The phone's language</option>
-          <option value="en">English</option>
-          <option value="fa" lang="fa">فارسی</option>
-        </select>
-      </div>
+      <button id="account-tap" type="button" class="settings-row" aria-haspopup="dialog"><span>Tapping a photo starts</span><span id="account-tap-value" class="row-value"></span></button>
+      <label class="settings-row" for="account-say">
+        <span class="row-main"><span>Say who is calling</span><span id="account-say-hint" class="row-hint">Their Android phone reads the name aloud every 3 seconds while it rings</span></span>
+        <input id="account-say" class="switch" type="checkbox" role="switch" aria-describedby="account-say-hint">
+      </label>
+      <label class="settings-row" for="account-flash">
+        <span class="row-main"><span>Blink while it rings</span><span id="account-flash-hint" class="row-hint">Their Android phone's light blinks when someone calls, on silent too, but not at night</span></span>
+        <input id="account-flash" class="switch" type="checkbox" role="switch" aria-describedby="account-flash-hint">
+      </label>
+      <button id="account-night" type="button" class="settings-row" aria-haspopup="dialog"><span>Night</span><span id="account-night-value" class="row-value"></span></button>
+      <button id="account-theme" type="button" class="settings-row" aria-haspopup="dialog"><span>Theme</span><span id="account-theme-value" class="row-value"></span></button>
+      <button id="account-lang" type="button" class="settings-row" aria-haspopup="dialog"><span>Language</span><span id="account-lang-value" class="row-value"></span></button>
+      <button id="account-clock" type="button" class="settings-row" aria-haspopup="dialog"><span>Show the time in</span><span id="account-clock-value" class="row-value"></span></button>
     </div>
     <h3 class="card-title">Account</h3>
     <div class="settings-card">
@@ -203,6 +202,69 @@
       <button id="account-role" type="button" class="settings-row"></button>
       <button id="account-delete" type="button" class="settings-row danger">Delete account</button>
     </div>
+  </form>
+</dialog>
+
+<dialog id="tap-dialog" class="dialog" aria-labelledby="tap-title">
+  <form class="dialog-form" method="dialog">
+    <button type="button" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+    <h2 id="tap-title">Tapping a photo starts</h2>
+    <fieldset class="choices" aria-labelledby="tap-title">
+      <div class="choice"><input type="radio" name="tap" id="tap-video" value="video"><label for="tap-video">A video call</label></div>
+      <div class="choice"><input type="radio" name="tap" id="tap-voice" value="voice"><label for="tap-voice">A voice call</label></div>
+    </fieldset>
+  </form>
+</dialog>
+
+<dialog id="night-dialog" class="dialog" aria-labelledby="night-title">
+  <form id="night-form" class="dialog-form" method="dialog">
+    <button type="button" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+    <h2 id="night-title">Night</h2>
+    <p class="muted">Their contacts see a moon then, are asked before they call, and can't make their phone ring louder. Choose the same time twice for no night.</p>
+    <div class="night-hours">
+      <div class="field"><label for="night-from">From</label><select id="night-from"></select></div>
+      <div class="field"><label for="night-to">To</label><select id="night-to"></select></div>
+    </div>
+    <p id="night-length" aria-live="polite"></p>
+    <div class="dialog-actions">
+      <button type="submit" class="btn primary">Save</button>
+    </div>
+  </form>
+</dialog>
+
+<dialog id="theme-dialog" class="dialog" aria-labelledby="theme-title">
+  <form class="dialog-form" method="dialog">
+    <button type="button" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+    <h2 id="theme-title">Theme</h2>
+    <fieldset class="choices" aria-labelledby="theme-title">
+      <div class="choice"><input type="radio" name="theme" id="theme-system" value="system"><label for="theme-system">The phone's theme</label></div>
+      <div class="choice"><input type="radio" name="theme" id="theme-light" value="light"><label for="theme-light">Light</label></div>
+      <div class="choice"><input type="radio" name="theme" id="theme-dark" value="dark"><label for="theme-dark">Dark</label></div>
+    </fieldset>
+  </form>
+</dialog>
+
+<dialog id="lang-dialog" class="dialog" aria-labelledby="lang-title">
+  <form class="dialog-form" method="dialog">
+    <button type="button" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+    <h2 id="lang-title">Language</h2>
+    <fieldset class="choices" aria-labelledby="lang-title">
+      <div class="choice"><input type="radio" name="lang" id="lang-system" value="system"><label for="lang-system">The phone's language</label></div>
+      <div class="choice"><input type="radio" name="lang" id="lang-en" value="en"><label for="lang-en">English</label></div>
+      <div class="choice"><input type="radio" name="lang" id="lang-fa" value="fa"><label for="lang-fa" lang="fa">فارسی</label></div>
+    </fieldset>
+  </form>
+</dialog>
+
+<dialog id="clock-dialog" class="dialog" aria-labelledby="clock-title">
+  <form class="dialog-form" method="dialog">
+    <button type="button" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+    <h2 id="clock-title">Show the time in</h2>
+    <fieldset class="choices" aria-labelledby="clock-title">
+      <div class="choice"><input type="radio" name="clock" id="clock-system" value="system"><label for="clock-system">Usual for the language</label></div>
+      <div class="choice"><input type="radio" name="clock" id="clock-12" value="12"><label for="clock-12">12 hours (2:30 PM)</label></div>
+      <div class="choice"><input type="radio" name="clock" id="clock-24" value="24"><label for="clock-24">24 hours (14:30)</label></div>
+    </fieldset>
   </form>
 </dialog>
 

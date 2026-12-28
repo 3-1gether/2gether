@@ -83,7 +83,7 @@ a.settings-row { text-decoration: none; }
 #home.simple #contacts { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px; width: 100%; max-width: min(var(--n) * 440px, 1240px); margin-inline: auto; padding: 16px 16px calc(env(safe-area-inset-bottom) + 16px); }
 @media (max-width: 599px) and (min-height: 700px) {
   #home.simple #contacts:not(:has(> :nth-child(3))) { grid-template-columns: 1fr; }
-  .big-contact:nth-child(2):last-child, .big-contact:first-child:nth-last-child(2) { --tall: calc(50dvh - 196px); }
+  .big-contact:nth-child(2):last-child, .big-contact:first-child:nth-last-child(2) { --tall: calc(50dvh - 210px); }
 }
 @media (min-width: 600px) { #home.simple #contacts { grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); } }
 @media (min-width: 600px) and (orientation: portrait) { #home.simple #contacts:not(:has(> :nth-child(5))) { grid-template-columns: repeat(2, minmax(0, 1fr)); } }
@@ -411,6 +411,9 @@ button.row-main { padding: 0; border: 0; background: none; color: inherit; font:
 /* Settings rows with their current value, and the menus they open. */
 .settings-row .row-value { margin-inline-start: auto; color: var(--muted); }
 .settings-row .row-value + .chevron { margin-inline-start: 0; }
+.night-hours { display: flex; gap: 12px; }
+.night-hours .field { flex: 1; }
+.night-hours select { font-size: 16px; }
 .choices { border: 0; padding: 0; margin: 0; display: flex; flex-direction: column; }
 .choice { display: flex; align-items: center; gap: 12px; }
 .choice input { width: 20px; height: 20px; margin: 0; accent-color: var(--accent); }
@@ -463,19 +466,22 @@ button.row-main { padding: 0; border: 0; background: none; color: inherit; font:
 .pip .waiting { display: none; }
 .call:not(.remote-video):not(.group):has(#waiting:not([hidden])) .call-info { top: calc(16vh + 64px); }
 
-/* Weak connection, low battery, how the phone rings: one per line, solid and white, so they read over any video. */
-.call-alerts { display: flex; flex-direction: column; align-items: center; gap: 8px; margin-top: 12px !important; }
-.call.remote-video .call-alerts { align-items: flex-start; }
-.call-alerts[hidden] { display: none; }
-.call-alerts .alert {
-  display: inline-flex; align-items: center; gap: 10px; max-width: 100%; padding: 8px 14px; border-radius: 14px;
-  background: rgb(14 16 24 / .82); -webkit-backdrop-filter: blur(10px); backdrop-filter: blur(10px);
-  color: #fff; font-size: 16px; font-weight: 500; line-height: 1.3; text-align: start; text-shadow: none;
-}
-.call-alerts svg { flex: none; width: 20px; height: 20px; color: #ffb020; }
-.call-alerts .alert.good svg { color: #4ade80; }
-.ring-louder { display: inline-flex; align-items: center; gap: 10px; min-height: 52px; margin-top: 14px; padding: 12px 26px; border: 2px solid rgb(255 255 255 / .55); border-radius: 99px; background: #ffb020; color: #1d1300; font: inherit; font-size: 17px; font-weight: 700; cursor: pointer; text-shadow: none; box-shadow: 0 6px 18px rgb(0 0 0 / .45); pointer-events: auto; transition: transform .1s, filter .1s; }
-.ring-louder:hover { filter: brightness(1.08); }
+/* Weak connection, low battery, how the phone rings: large and white on one dark card, to read over any video. */
+.call-card { width: fit-content; max-width: min(100%, 350px); margin: 14px auto 0; padding: 14px; border: 1px solid rgb(255 255 255 / .16); border-radius: 22px; background: rgb(18 22 33 / .76); -webkit-backdrop-filter: blur(22px); backdrop-filter: blur(22px); text-align: start; text-shadow: none; }
+.call-card:has(> .call-alerts[hidden]) { display: none; }
+.call-info .call-alerts { display: flex; flex-direction: column; gap: 10px; color: #fff; }
+.call-alerts .alert { display: flex; align-items: center; gap: 12px; }
+.alert-sign { flex: none; display: grid; place-items: center; width: 42px; height: 42px; border-radius: 50%; background: rgb(255 255 255 / .16); }
+.alert-sign svg { width: 21px; height: 21px; }
+.alert-words { display: flex; flex-direction: column; min-width: 0; overflow-wrap: anywhere; font-size: 16px; line-height: 1.35; color: #e6eaf3; }
+.alert-words b { font-size: 17px; font-weight: 600; color: #fff; }
+/* In a call it's in the corner beside their own picture: smaller. */
+.call.remote-video .call-card { margin: 10px 0 0; padding: 10px 14px; border-radius: 16px; }
+.call.remote-video .alert { gap: 10px; }
+.call.remote-video .alert-sign { width: auto; height: auto; background: none; }
+.call.remote-video .alert-words b { font-size: 16px; font-weight: 500; }
+.ring-louder { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-width: 250px; min-height: 52px; margin-top: 14px; padding: 12px 26px; border: 0; border-radius: 99px; background: #fff; color: #11151f; font: inherit; font-size: 17px; font-weight: 700; cursor: pointer; pointer-events: auto; transition: transform .1s, filter .1s; }
+.ring-louder:hover { filter: brightness(.93); }
 .ring-louder:active { transform: scale(.96); }
 .ring-louder:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
 .ring-louder[hidden] { display: none; }

@@ -118,16 +118,33 @@ pub enum Lang {
     Unset,
 }
 
-impl Lang {
-    /// As the app or the back office chooses it (`PUT settings`).
-    pub fn parse(s: &str) -> Option<Lang> {
-        match s {
-            "system" => Some(Lang::System),
-            "en" => Some(Lang::En),
-            "fa" => Some(Lang::Fa),
-            _ => None,
-        }
-    }
+/// The app's colours.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Theme {
+    System,
+    Light,
+    Dark,
+    /// Not chosen in the app or the back office.
+    #[default]
+    #[serde(rename = "", other)]
+    Unset,
+}
+
+/// How the app writes the time.
+#[derive(Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub enum Clock {
+    /// As usual in the app's language.
+    #[serde(rename = "system")]
+    System,
+    #[serde(rename = "12")]
+    Hours12,
+    #[serde(rename = "24")]
+    Hours24,
+    /// Not chosen in the app or the back office: as [`Clock::System`].
+    #[default]
+    #[serde(rename = "", other)]
+    Unset,
 }
 
 /// Lets the holder of `code` choose the password of an account that has none, once.
@@ -158,6 +175,35 @@ pub struct PushToken {
     pub registered: u64,
 }
 
+/// When someone's night begins and ends, in hours of the clock where they are. The same hour twice
+/// is no night at all.
+#[derive(Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Night {
+    pub from: u8,
+    pub to: u8,
+}
+
+impl Default for Night {
+    fn default() -> Self {
+        Self { from: 22, to: 7 }
+    }
+}
+
+impl Night {
+    fn covers(self, hour: u8) -> bool {
+        if self.from <= self.to {
+            (self.from..self.to).contains(&hour)
+        } else {
+            hour >= self.from || hour < self.to
+        }
+    }
+}
+
+/// Nothing chosen: such a setting isn't written to the file.
+fn is_unset<T: Default + PartialEq>(setting: &T) -> bool {
+    *setting == T::default()
+}
+
 #[derive(Default, Serialize, Deserialize)]
 #[serde(default)]
 pub struct UserData {
@@ -179,12 +225,32 @@ pub struct UserData {
     /// The IANA name of the time zone their device was last in; empty if it never said.
     #[serde(skip_serializing_if = "String::is_empty")]
     pub timezone: String,
+    #[serde(skip_serializing_if = "is_unset")]
+    pub night: Night,
+    #[serde(skip_serializing_if = "is_unset")]
+    pub theme: Theme,
+    #[serde(skip_serializing_if = "is_unset")]
+    pub clock: Clock,
+    /// Their Android phone says who is calling while it rings; `None` until chosen.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub say: Option<bool>,
+    /// Its camera light blinks while it rings; `None` until chosen.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub flash: Option<bool>,
 }
 
 impl UserData {
+    /// Whether it's their night now; never, if their device didn't say where it is.
+    pub fn is_night(&self) -> bool {
+        jiff::Timestamp::now()
+            .in_tz(&self.timezone)
+            .is_ok_and(|there| self.night.covers(there.hour().unsigned_abs()))
+    }
+
     /// What `GET me`, the `settings` event and the back office show of the settings.
     pub fn settings(&self) -> Value {
-        json!({"simple": self.simple, "lang": self.lang, "voice": self.voice})
+        json!({"simple": self.simple, "lang": self.lang, "voice": self.voice, "night": self.night,
+            "theme": self.theme, "clock": self.clock, "say": self.say, "flash": self.flash})
     }
 }
 
@@ -844,10 +910,34 @@ mod tests {
         String::from_utf8(to_json(&d)).unwrap()
     }
 
+    #[test]
+    fn nights_end_the_next_day_or_the_same_one() {
+        let hours = |from, to| {
+            (0..24)
+                .filter(|h| Night { from, to }.covers(*h))
+                .collect::<Vec<u8>>()
+        };
+        assert_eq!(hours(22, 7), [0, 1, 2, 3, 4, 5, 6, 22, 23]);
+        assert_eq!(hours(9, 11), [9, 10]);
+        assert_eq!(hours(0, 1), [0]);
+        assert_eq!(hours(23, 0), [23]);
+        assert!(hours(22, 22).is_empty());
+    }
+
     /// Every value of each field reads, and writes back the same bytes.
     #[test]
     fn data_files_read_and_write_back_the_same() {
         assert_eq!(read_and_write(WRITTEN_BY_1_9_8), WRITTEN_BY_1_9_8);
+        for chosen in [
+            r#""night":{"from":20,"to":9}"#,
+            r#""theme":"system","clock":"system","say":false,"flash":false"#,
+            r#""theme":"light","clock":"12","say":true,"flash":true"#,
+            r#""theme":"dark","clock":"24""#,
+        ] {
+            let file = WRITTEN_BY_1_9_8
+                .replace(r#""voice":false}"#, &format!(r#""voice":false,{chosen}}}"#));
+            assert_eq!(read_and_write(&file), file);
+        }
         let statuses = [
             "ringing",
             "active",
