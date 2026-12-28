@@ -81,6 +81,17 @@ class SettingsTest : Grandma() {
         Phone.sees("Your phone is on silent: calls make no sound.")
     }
 
+    /** One "Don't allow" is enough: the check then says what's missing, instead of asking on. */
+    @Test
+    fun noCameraAndMicrophoneForTheCheck() {
+        signsIn()
+        Phone.tap("Settings")
+        Phone.tap("Sound and camera check")
+        Phone.tap("Don't allow")
+        Phone.sees("Couldn't use the camera")
+        Phone.sees("Couldn't use the microphone")
+    }
+
     @Test
     fun choosesAPhotoOfHerself() {
         val picture = Bitmap.createBitmap(400, 400, Bitmap.Config.ARGB_8888).apply { eraseColor(Color.rgb(255, 128, 0)) }

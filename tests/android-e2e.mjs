@@ -256,8 +256,12 @@ await new Promise((r) => createTcpServer((phone) => {
     from.on('error', () => {}).on('close', () => { lines.delete(from); to.destroy(); }).pipe(to);
   }
 }).listen(LINE, '127.0.0.1', r));
+// Two wrong addresses: a website with a page for whatever is asked, and a computer that never answers.
+const [WEBSITE, SILENT] = [8546, 8545];
+await new Promise((r) => createServer((_, response) => response.writeHead(200, { 'Content-Type': 'text/html' }).end('<h1>Somebody\'s photos</h1>')).listen(WEBSITE, '127.0.0.1', r));
+await new Promise((r) => createTcpServer((phone) => phone.on('error', () => {})).listen(SILENT, '127.0.0.1', r));
 // It reaches this computer's servers as "localhost", where a page may use the camera without https.
-for (const [phone, here] of [[8540, LINE], [PORT, PORT], [8542, 8542], [8543, 8543]]) execFileSync('adb', ['-s', SERIAL, 'reverse', `tcp:${phone}`, `tcp:${here}`]);
+for (const [phone, here] of [[8540, LINE], [PORT, PORT], [8542, 8542], [8543, 8543], [8544, WEBSITE], [8545, SILENT]]) execFileSync('adb', ['-s', SERIAL, 'reverse', `tcp:${phone}`, `tcp:${here}`]);
 const test = spawn(command, args, { stdio: 'inherit', env: { ...process.env, ANDROID_SERIAL: SERIAL } });
 const code = await new Promise((r) => test.on('exit', r));
 execFileSync('adb', ['-s', SERIAL, 'reverse', '--remove-all']);

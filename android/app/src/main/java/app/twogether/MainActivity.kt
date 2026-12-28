@@ -72,8 +72,23 @@ class MainActivity : ComponentActivity() {
     private lateinit var setup: View
     private lateinit var offline: View
 
-    /** Connecting from the server picker: a failure shows it again, success starts a fresh history. */
-    private var fromPicker = false
+    /** Connecting to a server: its picker stays on the screen until the server's page is there, and shows what's wrong with
+     *  the address, to correct it; success starts a fresh history. */
+    private var connecting = false
+        set(on) {
+            field = on
+            web.removeCallbacks(giveUp)
+            if (on) {
+                web.postDelayed(giveUp, ANSWER_MS)
+                findViewById<View>(R.id.error).visibility = View.GONE
+            }
+            findViewById<View>(R.id.server).isEnabled = !on
+            findViewById<Button>(R.id.connect).apply {
+                isEnabled = !on
+                setText(if (on) R.string.connecting else R.string.connect)
+            }
+        }
+    private val giveUp = Runnable { loadFailed(null, getString(R.string.no_answer)) }
     private var failedUrl: String? = null
     private val prefs by lazy { getSharedPreferences(PREFS, MODE_PRIVATE) }
     private val audio by lazy { getSystemService(AudioManager::class.java) }
@@ -134,6 +149,8 @@ class MainActivity : ComponentActivity() {
     private var pendingPermission: PermissionRequest? = null
     /** "Allow family.example to use the camera and microphone?", while it's open. */
     private var mediaQuestion: AlertDialog? = null
+    /** When the user last answered: after a no the page asks again at once, for the microphone and the camera each. */
+    private var mediaAnsweredAt = 0L
     private var pendingFiles: ValueCallback<Array<Uri>>? = null
 
     private val askPermissions =
@@ -192,7 +209,7 @@ class MainActivity : ComponentActivity() {
             web.visibility = View.VISIBLE // recreated (e.g. a new language): the same pages
         } else if (blank || !open(intent)) {
             val server = prefs.getString(KEY_SERVER, null)
-            if (server == null) showSetup(null) else load(server + CALLS)
+            if (server?.let(::serverName) == null) showSetup(null) else load(server + CALLS)
         }
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
             ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
@@ -263,6 +280,8 @@ class MainActivity : ComponentActivity() {
         MeetingService.stop(this)
         releaseProximity()
         playUpdates.unregisterListener(playDownloaded)
+        if (connecting) prefs.edit().remove(KEY_SERVER).apply() // left before it answered: the next start asks again
+        web.removeCallbacks(giveUp)
         web.destroy()
         super.onDestroy()
     }
@@ -295,10 +314,8 @@ class MainActivity : ComponentActivity() {
         }
         val name = serverName(server) ?: return false
         val connect = {
-            prefs.edit().putString(KEY_SERVER, server).apply()
             findViewById<EditText>(R.id.server).setText(server) // the picker shows the server in use
-            fromPicker = true // as from the form: a failure shows it, success starts a fresh history
-            load(url)
+            connect(server, url)
         }
         // A new app has no server to keep: the first link, someone's invitation, just works.
         if (saved == null) {
@@ -323,8 +340,12 @@ class MainActivity : ComponentActivity() {
         if (field.text.isBlank()) return
         val url = typedUrl(field.text.toString())
         val server = url?.let(::linkServer) ?: return showSetup(getString(R.string.bad_address))
+        connect(server, url)
+    }
+
+    private fun connect(server: String, url: String) {
         prefs.edit().putString(KEY_SERVER, server).apply()
-        fromPicker = true
+        connecting = true
         load(url)
     }
 
@@ -345,17 +366,16 @@ class MainActivity : ComponentActivity() {
         if (URLUtil.isHttpUrl(url) && !NetworkSecurityPolicy.getInstance().isCleartextTrafficPermitted) {
             return loadFailed(url, getString(R.string.https_only), unusable = true)
         }
-        setup.visibility = View.GONE
+        setup.visibility = if (connecting) View.VISIBLE else View.GONE
         offline.visibility = View.GONE
-        web.visibility = View.VISIBLE
+        web.visibility = if (connecting) View.INVISIBLE else View.VISIBLE
         web.loadUrl(url)
     }
 
     /** The page at [url] (null: retry opens the calls page) couldn't be loaded: the picker while connecting from it, else a retry screen;
      *  for an [unusable] server (an invalid certificate, plain http), whose retry can't help, the picker too. */
     private fun loadFailed(url: String?, message: String, unusable: Boolean = false) {
-        if (fromPicker) {
-            fromPicker = false
+        if (connecting) {
             prefs.edit().remove(KEY_SERVER).apply() // maybe mistyped: the next start asks again, instead of only trying it again
             showSetup(message)
             return
@@ -370,6 +390,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun showSetup(error: String?) {
+        connecting = false
         MeetingService.stop(this)
         stopPage()
         web.visibility = View.GONE
@@ -609,6 +630,10 @@ class MainActivity : ComponentActivity() {
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
                 pageUrl = url
                 if (inCall) setInCall(false, true) // a new document: the call's page is gone
+                if (connecting && sameOrigin(url, prefs.getString(KEY_SERVER, null))) { // it answers: longer for a slow line
+                    web.removeCallbacks(giveUp)
+                    web.postDelayed(giveUp, PAGE_MS)
+                }
             }
 
             override fun onPageFinished(view: WebView, url: String?) {
@@ -616,16 +641,33 @@ class MainActivity : ComponentActivity() {
                     val pages = view.copyBackForwardList()
                     // Back never returns to the previous server's pages, nor to the blank one an error screen left ([stopPage]).
                     val afterBlank = pages.currentIndex > 0 && pages.getItemAtIndex(pages.currentIndex - 1).url == BLANK
-                    if (fromPicker || afterBlank) view.clearHistory()
-                    // Of a pasted invite, only the server stays in the field: its code works once.
-                    if (fromPicker) findViewById<EditText>(R.id.server).setText(prefs.getString(KEY_SERVER, ""))
-                    fromPicker = false
+                    if (afterBlank) view.clearHistory()
+                    if (connecting && sameOrigin(url, prefs.getString(KEY_SERVER, null))) {
+                        // Other websites have a page for this address too, some for any: a function that every version of the calls page has tells (calls.ts).
+                        view.evaluateJavascript("typeof signedIn === 'function'") { if (connecting) connected(it == "true") }
+                    }
                 }
                 onPageChanged(url)
             }
 
+            private fun connected(twogether: Boolean) {
+                if (!twogether) return loadFailed(null, getString(R.string.not_twogether))
+                connecting = false
+                web.clearHistory()
+                // Of a pasted invite, only the server stays in the field: its code works once.
+                findViewById<EditText>(R.id.server).setText(prefs.getString(KEY_SERVER, ""))
+                setup.visibility = View.GONE
+                web.visibility = View.VISIBLE
+            }
+
             override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
-                if (request.isForMainFrame && response.statusCode == 404 && request.url.path == "/$CALLS") showSetup(getString(R.string.not_twogether))
+                if (!request.isForMainFrame) return
+                val missing = response.statusCode == 404 && request.url.path == "/$CALLS"
+                when {
+                    connecting && !missing -> loadFailed(null, getString(R.string.cannot_reach, "HTTP ${response.statusCode}"))
+                    connecting -> loadFailed(null, getString(R.string.not_twogether))
+                    missing -> showSetup(getString(R.string.not_twogether))
+                }
             }
 
             override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) = onPageChanged(url)
@@ -679,6 +721,7 @@ class MainActivity : ComponentActivity() {
         val needed = wanted.filter { !has(it) }
         val origin = request.origin.toString()
         if (needed.isEmpty() && sameOrigin(origin, prefs.getString(KEY_MEDIA_SERVER, null))) return grantWhatWeHave(request)
+        if (SystemClock.elapsedRealtime() - mediaAnsweredAt < SAME_ANSWER_MS) return request.deny()
         denyPending()
         pendingPermission = request
         // Android's own question is the one for this server too: no second one.
@@ -699,6 +742,7 @@ class MainActivity : ComponentActivity() {
         if (pendingPermission !== request) return // denied meanwhile: another request came
         pendingPermission = null
         mediaQuestion = null
+        mediaAnsweredAt = SystemClock.elapsedRealtime()
         val origin = request.origin.toString()
         if (allow) prefs.edit().putString(KEY_MEDIA_SERVER, origin).apply()
         if (sameOrigin(origin, prefs.getString(KEY_MEDIA_SERVER, null))) grantWhatWeHave(request) else request.deny()
@@ -949,6 +993,10 @@ class MainActivity : ComponentActivity() {
         private const val KEY_SERVER = "server"
         /** The one server the user let use the camera and microphone ("": none yet). */
         private const val KEY_MEDIA_SERVER = "media-server"
+        private const val SAME_ANSWER_MS = 2_000L
+        /** How long a server may take to answer while connecting, and then to bring its page. */
+        private const val ANSWER_MS = 20_000L
+        private const val PAGE_MS = 60_000L
         private const val CALLS = "calls/"
         /** What the WebView holds while an error or setup screen is up ([stopPage]). */
         private const val BLANK = "about:blank"

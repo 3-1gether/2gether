@@ -3,11 +3,13 @@
     <string name="setup_hint">\u200F2gether سرور مرکزی ندارد: تماس‌ها از سروری می‌گذرند که خودتان یا کسی که به او اعتماد دارید اداره می‌کند. پیوند دعوتی را که گرفته‌اید بچسبانید یا نشانی سرور را وارد کنید.</string>
     <string name="setup_guide">راهنمای راه‌اندازی سرور</string>
     <string name="connect">اتصال</string>
+    <string name="connecting">در حال اتصال…</string>
     <string name="switch_server_title">اتصال به %1$s؟</string>
     <string name="switch_server">پیوندی از برنامه می‌خواهد از این پس از این سرور استفاده کند. فقط اگر آن را می‌شناسید وصل شوید.</string>
     <string name="bad_address">این شبیه نشانی سرور نیست.</string>
     <string name="not_twogether">این نشانی سرور 2gether نیست.</string>
     <string name="cannot_reach">دسترسی به سرور ممکن نشد: %1$s</string>
+    <string name="no_answer">دسترسی به سرور ممکن نشد. نشانی و اتصال اینترنتتان را بررسی کنید.</string>
     <string name="certificate_rejected">گواهی این سرور معتبر نیست، برای همین 2gether به آن وصل نمی‌شود.</string>
     <string name="https_only">2gether فقط از راه https به سرورها وصل می‌شود.</string>
     <string name="try_again">تلاش دوباره</string>

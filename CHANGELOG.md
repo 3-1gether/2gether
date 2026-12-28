@@ -5,6 +5,20 @@ and on the server (the calls app and back office come from the server, so a serv
 every phone without a new app). The iOS app is source only, not built or released yet; it carries
 the same version.
 
+## 1.9.16 (2026-12-28)
+
+- **Connecting to a server stays on the screen with the address** until the server has answered. What's
+  wrong shows under the address, which can be corrected right there: no more empty page for a port that
+  can't exist, a server that never answers (after 20 seconds) or another website at that address.
+  (Needs app 1.9.16.)
+- One "Don't allow" to the camera and microphone is enough: the sound and camera check asked three
+  times, a video call twice. (Needs app 1.9.16.)
+- Cropping a photo: the square has four corners to drag, each keeping the opposite one where it is, and
+  never gets too small to take hold of.
+- For who builds the server: the pages' scripts are TypeScript now (`ts/`), so building needs Node.js
+  too: `npm ci --ignore-scripts` once, then `cargo build` as before. Docker needs nothing new. Nothing
+  changes for people using it.
+
 ## 1.9.15 (2026-12-28)
 
 - **A sign-in link signs in by itself** and goes straight to the contacts, with no form and no button to

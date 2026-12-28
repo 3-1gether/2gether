@@ -102,7 +102,8 @@ private fun origin(url: String?): String? {
     val server = linkServer(url?.trim() ?: return null) ?: return null
     val scheme = server.substringBefore("://")
     val (host, port) = AUTHORITY.matchEntire(server.substring(scheme.length + 3).dropLast(1))?.destructured ?: return null
-    return "$scheme://${host.lowercase()}:${port.toIntOrNull() ?: if (scheme == "https") 443 else 80}"
+    val number = port.toIntOrNull() ?: if (scheme == "https") 443 else 80
+    return if (number in 1..65535) "$scheme://${host.lowercase()}:$number" else null
 }
 
 /** The server's calls web app, which rings by itself. */
@@ -168,7 +169,7 @@ fun typedUrl(text: String): String? {
         else -> link
     }
     val server = linkServer(url) ?: return null
-    if (server.endsWith("///") || server.any(Char::isWhitespace)) return null
+    if (origin(server) == null) return null // the WebView shows an empty page for it, without an error
     val page = url.substring(server.length - 1)
     val path = page.takeWhile { it !in "?#" }
     val query = page.substringBefore('#').substringAfter('?', "")
@@ -232,6 +233,7 @@ fun isFinished(saved: String?, now: Long, id: String) = finished(saved, now).any
  * shortcut: also refuses hosts with "_" or non-ASCII letters; loosen it if real servers have them.
  */
 fun serverName(server: String): String? {
+    if (origin(server) == null) return null
     val uri = runCatching { URI(server) }.getOrNull() ?: return null
     if (uri.rawUserInfo != null) return null
     val host = uri.host ?: return null

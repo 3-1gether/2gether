@@ -1,6 +1,7 @@
 package app.twogether
 
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertTrue
 import org.junit.Test
 
 /** Setting 2gether up: the server's address, invites, and what goes wrong on the way. */
@@ -24,6 +25,23 @@ class FirstDayTest : Grandma() {
         Phone.sees("This server's certificate isn't valid, so 2gether won't connect to it.")
         connectsTo("http://localhost:8540")
         Phone.sees("Password")
+    }
+
+    /** Whatever is wrong with the address, she stays on the screen where she typed it, and can correct it there. */
+    @Test
+    fun correctsTheAddressOnTheSameScreen() {
+        opensTheApp()
+        connectsTo("http://localhost:85400") // a digit too many: no address has that
+        Phone.sees("That doesn't look like a server address.")
+        connectsTo("http://localhost:8544") // another website, which has a page for every address
+        Phone.sees("This address isn't a 2gether server.")
+        connectsTo("http://localhost:8545") // never answers
+        Phone.sees("Connecting…")
+        assertTrue("the address is gone", Phone.nowSees("localhost:8545"))
+        Phone.sees("Couldn't reach the server. Check the address", 40)
+        connectsTo("http://localhost:8540")
+        Phone.sees("Password")
+        assertFalse("still on the server screen", Phone.nowSees("How to set up a server"))
     }
 
     @Test

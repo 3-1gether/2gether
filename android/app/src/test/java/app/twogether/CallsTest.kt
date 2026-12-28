@@ -258,7 +258,8 @@ class CallsTest {
         // Never one that calls or answers.
         for (acts in listOf("#call=eve&video=1", "#accept=id1", "#decline=id1"))
             assertEquals("https://family.example/calls/", typedUrl("https://family.example/calls/$acts"))
-        for (wrong in listOf("", "https://", "my server", "ftp://family.example", "https://family.example@evil.example/"))
+        for (wrong in listOf("", "https://", "my server", "ftp://family.example", "https://family.example@evil.example/",
+            "family.example:84436", "family.example:0", "family.example:99999999999", "family.example:port"))
             assertNull(wrong, typedUrl(wrong))
     }
 
