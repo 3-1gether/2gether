@@ -110,6 +110,18 @@ class TalkingTest : Grandma() {
         Phone.wait("the small window to close") { Phone.smallWindow() == null }
     }
 
+    /** She looks at the open apps first and only then goes home: Sam's small window comes all the same. */
+    @Test
+    fun looksAtTheOpenAppsDuringTheCall() {
+        talksWithSam()
+        Phone.ui.pressRecentApps()
+        Phone.sees("Screenshot")
+        Sam.hearsAndSeesGrandma()
+        Phone.home()
+        Phone.wait("the small window") { Phone.smallWindow() }
+        Sam.hearsAndSeesGrandma()
+    }
+
     @Test
     fun backAndLinksDoNotEndTheCall() {
         talksWithSam()

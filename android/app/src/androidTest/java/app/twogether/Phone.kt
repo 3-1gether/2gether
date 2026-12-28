@@ -209,7 +209,8 @@ object Phone {
     fun swipesHome() = wait("the home screen") {
         ui.swipe(ui.displayWidth / 2, ui.displayHeight - 5, ui.displayWidth / 2, ui.displayHeight / 3, 15)
         SystemClock.sleep(1500)
-        smallWindow() != null || ui.currentPackageName != context.packageName
+        // A slow phone takes the swipe for "show the open apps": not home yet.
+        smallWindow() != null || (ui.currentPackageName != context.packageName && !nowSees("Screenshot"))
     }.let {}
 
     private val lockScreen = context.getSystemService(KeyguardManager::class.java)
