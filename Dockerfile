@@ -1,7 +1,15 @@
 # 2gether's server (docs/server-setup.md).  docker build -t twogether .
+# The compiler for the pages' scripts (ts/).
+FROM node:24-trixie-slim AS node
+WORKDIR /src
+COPY package.json package-lock.json ./
+RUN npm ci --ignore-scripts
+
 FROM rust:1-trixie AS build
 WORKDIR /src
 COPY . .
+COPY --from=node /usr/local/bin/node /usr/local/bin/
+COPY --from=node /src/node_modules node_modules
 # The commit shown as the server's version; without it, the time of the build.
 ARG COMMIT=
 RUN TWOGETHER_COMMIT=$COMMIT cargo build --release -p twogether && cp target/release/twogether /twogether

@@ -26,16 +26,27 @@ help: ## Show this help.
 
 BIN = $(or $(CARGO_TARGET_DIR),target)/release/twogether
 
+# The compiler and the checks for the pages (ts/), as package-lock.json pins them. Every build of the
+# server compiles the pages (build.rs).
+node_modules: package-lock.json
+	npm ci --ignore-scripts
+	@touch $@
+
 .PHONY: run
-run: ## Run the server on http://localhost:8443, with the pages straight from web/.
+run: node_modules ## Run the server on http://localhost:8443, with the pages straight from web/.
 	$(CARGO) run --release -- -insecure -static web
 
+.PHONY: pages
+pages: node_modules ## Compile only the pages' scripts (ts/ into web/), for a server that runs with -static web.
+	node_modules/.bin/tsc -p ts
+	node_modules/.bin/tsc -p ts/admin
+
 .PHONY: build
-build: ## Build the server (target/release/twogether).
+build: node_modules ## Build the server (target/release/twogether).
 	$(CARGO) build --release --locked
 
 .PHONY: test
-test: ## Run the server's tests.
+test: node_modules ## Run the server's tests.
 	$(CARGO) test --locked
 
 # ---------------------------------------------------------------- lint / fmt
@@ -49,22 +60,29 @@ fmt-fix: ## Format the code in place.
 	$(CARGO) fmt --all
 
 .PHONY: clippy
-clippy: ## Run clippy, denying warnings.
+clippy: node_modules ## Run clippy, denying warnings.
 	$(CARGO) clippy --all-targets -- -D warnings
 
 .PHONY: clippy-fix
-clippy-fix: ## Apply clippy's suggestions, then deny what is left.
+clippy-fix: node_modules ## Apply clippy's suggestions, then deny what is left.
 	$(CARGO) clippy --all-targets --fix --allow-dirty -- -D warnings
+
+.PHONY: types
+types: node_modules ## Check the pages' types (ts/), and that nothing gets around them (no `any`, no casts).
+	node_modules/.bin/tsc -p ts --noEmit
+	node_modules/.bin/tsc -p ts/admin --noEmit
+	node_modules/.bin/eslint --max-warnings 0 ts
 
 # ---------------------------------------------------------------- browser tests
 
-SUITES := e2e-calls e2e-contacts e2e-office
+SUITES := e2e-calls e2e-contacts e2e-office e2e-protocol
 e2e-calls: E2E = 8530 calls-e2e.mjs
 e2e-contacts: E2E = 8531 calls-contacts-e2e.mjs
 e2e-office: E2E = 8532 backoffice-e2e.mjs
+e2e-protocol: E2E = 8533 protocol-e2e.mjs
 
 .PHONY: e2e
-e2e: ## Run the three browser test suites at once (muted; needs Node 22 and Chromium).
+e2e: ## Run the four browser test suites at once (muted; needs Node 22 and Chromium).
 	@$(MAKE) --no-print-directory -k -j$(words $(SUITES)) $(SUITES)
 
 # Each suite has its own server and data. Its log and screenshots stay in target/e2e/<suite>/.
@@ -76,7 +94,7 @@ $(SUITES): e2e-%: build
 	TWOGETHER_RING_TIMEOUT_SECS=8 $(BIN) -insecure -http $${url#http://} -static web -data $$d/data -groups $$d/groups -turn "" > $$d/server.log 2>&1 & \
 	server=$$!; trap 'kill $$server 2>/dev/null' EXIT; sleep 1; \
 	kill -0 $$server 2>/dev/null || { echo "$*: the server didn't start"; cat $$d/server.log; exit 1; }; \
-	BASE_URL=$$url DATA_DIR=$$d/data SCREENSHOTS=$$d/shots timeout 420 node tests/$(word 2,$(E2E)) > $$d/log 2>&1; result=$$?; \
+	BASE_URL=$$url DATA_DIR=$$d/data GROUPS_DIR=$$d/groups SCREENSHOTS=$$d/shots timeout 420 node tests/$(word 2,$(E2E)) > $$d/log 2>&1; result=$$?; \
 	grep -E '^FAIL|passed' $$d/log | sed 's/^/$*: /'; \
 	[ $$result = 0 ] || echo "$*: failed, see $$d/log"; exit $$result
 
@@ -89,7 +107,7 @@ pi: export CARGO_TARGET_DIR = $(CURDIR)/target/pi
 pi: export CARGO_BUILD_BUILD_DIR = $(CURDIR)/target/pi/build
 pi: export CC_aarch64_unknown_linux_gnu = $(CURDIR)/deploy/zcc-pi
 pi: export CARGO_TARGET_AARCH64_UNKNOWN_LINUX_GNU_LINKER = $(CURDIR)/deploy/zcc-pi
-pi: ## Build the server for a Raspberry Pi (needs zig and `rustup target add aarch64-unknown-linux-gnu`).
+pi: node_modules ## Build the server for a Raspberry Pi (needs zig and `rustup target add aarch64-unknown-linux-gnu`).
 	$(CARGO) build --release --locked --target $(PI)
 	@sha256sum target/pi/$(PI)/release/twogether
 
@@ -116,16 +134,16 @@ coverage-tool:
 		{ echo "cargo-llvm-cov not found. Run 'make setup-coverage' first."; exit 1; }
 
 .PHONY: coverage
-coverage: coverage-tool ## Print a test coverage summary (requires cargo-llvm-cov).
+coverage: coverage-tool node_modules ## Print a test coverage summary (requires cargo-llvm-cov).
 	$(CARGO) llvm-cov --summary-only
 
 .PHONY: coverage-html
-coverage-html: coverage-tool ## Generate an HTML coverage report (target/coverage/html).
+coverage-html: coverage-tool node_modules ## Generate an HTML coverage report (target/coverage/html).
 	$(CARGO) llvm-cov --html --output-dir $(COVERAGE_DIR)
 	@echo "    report: $(COVERAGE_DIR)/html/index.html"
 
 .PHONY: coverage-check
-coverage-check: coverage-tool ## Fail if line coverage is below COVERAGE_MIN (default 80%).
+coverage-check: coverage-tool node_modules ## Fail if line coverage is below COVERAGE_MIN (default 80%).
 	$(CARGO) llvm-cov --summary-only --fail-under-lines $(COVERAGE_MIN)
 
 .PHONY: coverage-clean
@@ -148,7 +166,7 @@ setup-check: ## Install the tools check needs (cargo-machete, -outdated, -sort, 
 # ---------------------------------------------------------------- docs
 
 .PHONY: doc
-doc: ## Build rustdoc (no dependencies).
+doc: node_modules ## Build rustdoc (no dependencies).
 	$(CARGO) doc --no-deps
 
 # ---------------------------------------------------------------- dependencies
@@ -184,10 +202,10 @@ audit: ## Check dependencies for security advisories (skip some with AUDIT_IGNOR
 # ---------------------------------------------------------------- bundles
 
 .PHONY: check
-check: fmt clippy check-unused-deps check-outdated sort-toml update-dry-run ## fmt, clippy, unused/outdated deps, sorted Cargo.toml, pending updates.
+check: fmt clippy types check-unused-deps check-outdated sort-toml update-dry-run ## fmt, clippy, the pages' types, unused/outdated deps, sorted Cargo.toml, pending updates.
 
 .PHONY: ci
-ci: fmt clippy check-unused-deps sort-toml audit ## fmt, clippy, unused deps, sorted Cargo.toml, security audit.
+ci: fmt clippy types check-unused-deps sort-toml audit ## fmt, clippy, the pages' types, unused deps, sorted Cargo.toml, security audit.
 
 .PHONY: fix
 fix: fmt-fix clippy-fix update check-unused-deps check-outdated sort-toml-fix ## Format, apply clippy fixes, update Cargo.lock, sort Cargo.toml.

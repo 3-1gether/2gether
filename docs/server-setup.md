@@ -102,11 +102,13 @@ isn't made for Docker Desktop on macOS or Windows, which runs containers in a vi
 
 ## Without Docker (Linux, Raspberry Pi)
 
-Build the server with [Rust](https://rustup.rs/) (on a Raspberry Pi 4 the first build takes a
-while) and install it with its own user:
+Build the server with [Rust](https://rustup.rs/) and [Node.js](https://nodejs.org/), which compiles
+the web pages and isn't needed to run the server (on a Raspberry Pi 4 the first build takes a while),
+and install it with its own user:
 
 ```sh
 git clone https://github.com/3-1gether/2gether.git && cd 2gether
+npm ci --ignore-scripts
 cargo build --release -p twogether
 sudo install target/release/twogether /usr/local/bin/
 sudo useradd --system --user-group --home-dir /var/lib/twogether twogether

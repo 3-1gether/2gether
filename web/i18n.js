@@ -1,36 +1,30 @@
 // The calls app's languages: English (the strings in the code) and Persian. The device's
 // language by default; Settings → Language overrides it (twogether-lang: 'en' or 'fa').
 // Loaded in <head>, so the page has its language and direction before it is drawn.
-
 'use strict';
-
 const LANG_KEY = 'twogether-lang';
-
 /** 'system', 'en' or 'fa': the choice in the settings. */
 function langChoice() {
     try {
         let l = localStorage.getItem(LANG_KEY);
         return l === 'en' || l === 'fa' ? l : 'system';
-    } catch(e) {
+    }
+    catch (e) {
         return 'system';
     }
 }
-
 /** The UI's language: the choice, or for 'system' the device's first language if we have it. */
 const LANG = (() => {
     let c = langChoice();
-    if(c !== 'system')
+    if (c !== 'system')
         return c;
     let first = (navigator.languages && navigator.languages[0]) || navigator.language || '';
     return first.toLowerCase().startsWith('fa') ? 'fa' : 'en';
 })();
-
 /** For toLocale*String: Persian digits and the Solar Hijri calendar in Persian. */
 const LOCALE = LANG === 'fa' ? 'fa-IR' : [];
-
 document.documentElement.lang = LANG;
 document.documentElement.dir = LANG === 'fa' ? 'rtl' : 'ltr';
-
 const FA = {
     // calls.html
     'Calls · 2gether': 'تماس‌ها · 2gether',
@@ -92,7 +86,7 @@ const FA = {
     'New password': 'رمز عبور جدید',
     'Cancel': 'انصراف',
     'Crop the photo': 'برش عکس',
-    'Drag the square to move it, or its corner to resize it.': 'مربع را بکشید تا جابه‌جا شود، یا گوشه‌اش را تا اندازه‌اش عوض شود.',
+    'Drag the square to move it, or a corner to resize it.': 'مربع را بکشید تا جابه‌جا شود، یا یکی از گوشه‌هایش را تا اندازه‌اش عوض شود.',
     'Part of the photo to keep: arrow keys move it, + and − resize it': 'بخشی از عکس که می‌ماند: با کلیدهای جهت جابه‌جا و با + و − بزرگ و کوچک می‌شود',
     'Use photo': 'استفاده از عکس',
     'Change': 'تغییر',
@@ -103,7 +97,6 @@ const FA = {
     'Your profile: {name}. Change your name or photo': 'پروفایل شما: {name}. تغییر نام یا عکس',
     'Name': 'نام',
     'Save': 'ذخیره',
-
     // calls.js
     'Today': 'امروز',
     'Yesterday': 'دیروز',
@@ -116,20 +109,13 @@ const FA = {
     'Already have an account?': 'حساب دارید؟',
     'Choose your password': 'رمز عبورتان را انتخاب کنید',
     'Set password and sign in': 'تعیین رمز و ورود',
-    'This invite link has expired or was already used. Sign in, or ask for a new link.':
-        'این پیوند دعوت منقضی شده یا پیش‌تر استفاده شده است. وارد شوید یا پیوند تازه‌ای بخواهید.',
-    'This sign-in link has expired or was already used. Sign in with your password, or ask for a new link.':
-        'این پیوند ورود منقضی شده یا پیش‌تر استفاده شده است. با رمز عبورتان وارد شوید یا پیوند تازه‌ای بخواهید.',
-    'You are already signed in. To use this sign-in link, sign out first.':
-        'شما وارد شده‌اید. برای استفاده از این پیوند ورود، اول از حساب خارج شوید.',
-    'Wrong username or password. After five wrong tries, wait a few minutes.':
-        'نام کاربری یا رمز عبور نادرست است. پس از پنج بار اشتباه، چند دقیقه صبر کنید.',
-    'No account? Ask the person who runs this server for an invite link.':
-        'حساب کاربری ندارید؟ از کسی که این سرور را اداره می‌کند یک پیوند دعوت بخواهید.',
-    "Couldn't reach the server. Check your internet connection and try again.":
-        'به سرور دسترسی پیدا نشد. اتصال اینترنت خود را بررسی کنید و دوباره امتحان کنید.',
-    "The server isn't working right now. Try again later, or tell the person who runs it.":
-        'سرور اکنون کار نمی‌کند. بعداً دوباره امتحان کنید، یا به کسی که آن را اداره می‌کند خبر دهید.',
+    'This invite link has expired or was already used. Sign in, or ask for a new link.': 'این پیوند دعوت منقضی شده یا پیش‌تر استفاده شده است. وارد شوید یا پیوند تازه‌ای بخواهید.',
+    'This sign-in link has expired or was already used. Sign in with your password, or ask for a new link.': 'این پیوند ورود منقضی شده یا پیش‌تر استفاده شده است. با رمز عبورتان وارد شوید یا پیوند تازه‌ای بخواهید.',
+    'You are already signed in. To use this sign-in link, sign out first.': 'شما وارد شده‌اید. برای استفاده از این پیوند ورود، اول از حساب خارج شوید.',
+    'Wrong username or password. After five wrong tries, wait a few minutes.': 'نام کاربری یا رمز عبور نادرست است. پس از پنج بار اشتباه، چند دقیقه صبر کنید.',
+    'No account? Ask the person who runs this server for an invite link.': 'حساب کاربری ندارید؟ از کسی که این سرور را اداره می‌کند یک پیوند دعوت بخواهید.',
+    "Couldn't reach the server. Check your internet connection and try again.": 'به سرور دسترسی پیدا نشد. اتصال اینترنت خود را بررسی کنید و دوباره امتحان کنید.',
+    "The server isn't working right now. Try again later, or tell the person who runs it.": 'سرور اکنون کار نمی‌کند. بعداً دوباره امتحان کنید، یا به کسی که آن را اداره می‌کند خبر دهید.',
     'Your password was changed.': 'رمز عبورتان تغییر کرد.',
     'Wrong password. After five wrong tries, wait a few minutes.': 'رمز عبور نادرست است. پس از پنج بار اشتباه، چند دقیقه صبر کنید.',
     'Your name: {name}. Change it': 'نام شما: {name}. تغییر دادن',
@@ -137,12 +123,10 @@ const FA = {
     "Couldn't read that picture.": 'این تصویر خوانده نشد.',
     'Your photo was removed.': 'عکستان حذف شد.',
     'Sign out?': 'از حساب خارج می‌شوید؟',
-    'To use 2gether here again, you need your password or a new sign-in link.':
-        'برای استفادهٔ دوباره از 2gether در اینجا، به رمز عبورتان یا یک پیوند ورود تازه نیاز دارید.',
+    'To use 2gether here again, you need your password or a new sign-in link.': 'برای استفادهٔ دوباره از 2gether در اینجا، به رمز عبورتان یا یک پیوند ورود تازه نیاز دارید.',
     'Remove your photo?': 'عکستان حذف شود؟',
     'People see your initial instead.': 'به جای آن، حرف اول نامتان دیده می‌شود.',
-    'Your contacts see this name. They find you by your username, {username}.':
-        'مخاطبانتان این نام را می‌بینند. شما را با نام کاربری‌تان، {username}، پیدا می‌کنند.',
+    'Your contacts see this name. They find you by your username, {username}.': 'مخاطبانتان این نام را می‌بینند. شما را با نام کاربری‌تان، {username}، پیدا می‌کنند.',
     'Your name was changed.': 'نامتان تغییر کرد.',
     'Your contacts now see your username.': 'مخاطبانتان اکنون نام کاربری شما را می‌بینند.',
     'Call declined': 'تماس رد شد',
@@ -194,13 +178,11 @@ const FA = {
     "The flashlight didn't turn on.": 'چراغ‌قوه روشن نشد.',
     'Blink while it rings': 'چشمک زدن هنگام زنگ',
     'The camera light blinks when someone calls, on silent too': 'وقتی کسی تماس می‌گیرد، چراغ دوربین چشمک می‌زند، حتی در حالت بی‌صدا',
-    'The camera light blinks when someone calls, on silent too, but not at night':
-        'وقتی کسی تماس می‌گیرد، چراغ دوربین چشمک می‌زند، حتی در حالت بی‌صدا، ولی نه در شب',
+    'The camera light blinks when someone calls, on silent too, but not at night': 'وقتی کسی تماس می‌گیرد، چراغ دوربین چشمک می‌زند، حتی در حالت بی‌صدا، ولی نه در شب',
     'Say who is calling': 'گفتن نام تماس‌گیرنده',
     'Your phone reads the name aloud every 3 seconds while it rings': 'گوشی هنگام زنگ خوردن، هر ۳ ثانیه نام را بلند می‌خواند',
     'Your night': 'شب شما',
-    "Your contacts see a moon then, are asked before they call you, and can't make your phone ring louder. Choose the same time twice for no night.":
-        'در این ساعت‌ها مخاطبان شما نماد ماه را می‌بینند، پیش از تماس با شما از آن‌ها پرسیده می‌شود و نمی‌توانند زنگ گوشی شما را بلندتر کنند. اگر شب نمی‌خواهید، هر دو ساعت را یکی بگذارید.',
+    "Your contacts see a moon then, are asked before they call you, and can't make your phone ring louder. Choose the same time twice for no night.": 'در این ساعت‌ها مخاطبان شما نماد ماه را می‌بینند، پیش از تماس با شما از آن‌ها پرسیده می‌شود و نمی‌توانند زنگ گوشی شما را بلندتر کنند. اگر شب نمی‌خواهید، هر دو ساعت را یکی بگذارید.',
     'From': 'از',
     'To': 'تا',
     'Off': 'خاموش',
@@ -285,8 +267,7 @@ const FA = {
     '{name} added to your contacts.': '{name} به مخاطبینتان اضافه شد.',
     'There is no user called “{name}”.': 'کاربری به نام «{name}» وجود ندارد.',
     'Remove {name}?': '{name} حذف شود؟',
-    '{name} will no longer be in your contacts. You can add them again later.':
-        '{name} دیگر در مخاطبینتان نخواهد بود. بعداً می‌توانید دوباره اضافه‌اش کنید.',
+    '{name} will no longer be in your contacts. You can add them again later.': '{name} دیگر در مخاطبینتان نخواهد بود. بعداً می‌توانید دوباره اضافه‌اش کنید.',
     '{name} removed from your contacts': '{name} از مخاطبینتان حذف شد',
     '{call}, {duration}': '{call}، {duration}',
     'Incoming video call': 'تماس تصویری ورودی',
@@ -323,8 +304,7 @@ const FA = {
     'This call has already ended.': 'این تماس پیش‌تر پایان یافته است.',
     'Calling…': 'در حال تماس…',
     'Ringing…': 'در حال زنگ خوردن…',
-    'Calls need a secure (https) connection to use the microphone.':
-        'برای استفاده از میکروفون، تماس به اتصال امن (https) نیاز دارد.',
+    'Calls need a secure (https) connection to use the microphone.': 'برای استفاده از میکروفون، تماس به اتصال امن (https) نیاز دارد.',
     "Couldn't use the microphone: {error}": 'استفاده از میکروفون ممکن نشد: {error}',
     "Couldn't use the camera: {error}": 'استفاده از دوربین ممکن نشد: {error}',
     "Show {name}'s camera in a small window": 'نمایش دوربین {name} در پنجره‌ای کوچک',
@@ -334,14 +314,12 @@ const FA = {
     '{name} is on another call': '{name} در تماس دیگری است',
     "Couldn't join the call: {error}": 'پیوستن به تماس ممکن نشد: {error}',
     'There is no other camera.': 'دوربین دیگری وجود ندارد.',
-
     // the server's messages (docs/calls-api.md) that people can meet
     'registration is closed': 'ثبت‌نام بسته است.',
     'invalid username': 'نام کاربری نامعتبر است.',
     'no such user': 'چنین کاربری وجود ندارد.',
     "that's you": 'این خود شما هستید.',
-    'the name can have at most 64 characters, without control characters':
-        'نام حداکثر ۶۴ نویسه می‌تواند داشته باشد، بدون نویسه‌های کنترلی.',
+    'the name can have at most 64 characters, without control characters': 'نام حداکثر ۶۴ نویسه می‌تواند داشته باشد، بدون نویسه‌های کنترلی.',
     'the password is too long': 'رمز عبور بیش از حد بلند است.',
     'the password must have at least 8 characters': 'رمز عبور باید دست‌کم ۸ نویسه داشته باشد.',
     'the picture is too large': 'تصویر بیش از حد بزرگ است.',
@@ -354,43 +332,43 @@ const FA = {
     'no such call': 'این تماس وجود ندارد.',
     'wrong username or password': 'نام کاربری یا رمز عبور اشتباه است',
 };
-
+const PERSIAN = FA;
 /**
  * [s] in the UI's language, its {placeholders} filled from [vars]. In Persian the values are
  * isolated (FSI…PDI), so a Latin username keeps its place in a right-to-left sentence.
  */
 function t(s, vars) {
-    let fa = LANG === 'fa';
-    let r = (fa && FA[s]) || s;
-    if(!vars)
-        return r;
-    return r.replace(/\{(\w+)\}/g, (m, k) =>
-        k in vars ? (fa ? '⁨' + vars[k] + '⁩' : String(vars[k])) : m);
+    return translate(s, vars);
 }
-
+/** t() for text that isn't in the code: the server's messages. */
+function translate(s, vars) {
+    let fa = LANG === 'fa';
+    let r = (fa && PERSIAN[s]) || s;
+    if (!vars)
+        return r;
+    return r.replace(/\{(\w+)\}/g, (m, k) => k in vars ? (fa ? '⁨' + String(vars[k]) + '⁩' : String(vars[k])) : m);
+}
 /** Digits in the UI's language. */
 function digits(s) {
     s = String(s);
-    return LANG === 'fa' ? s.replace(/[0-9]/g, d => '۰۱۲۳۴۵۶۷۸۹'[d]) : s;
+    return LANG === 'fa' ? s.replace(/[0-9]/g, d => '۰۱۲۳۴۵۶۷۸۹'.charAt(Number(d))) : s;
 }
-
 /** Translates the page's own text: text nodes, labels, placeholders and the title. */
 function translatePage(root = document.body) {
-    if(LANG === 'en')
+    if (LANG === 'en')
         return;
     let walker = document.createTreeWalker(root, NodeFilter.SHOW_TEXT);
-    for(let n = walker.nextNode(); n; n = walker.nextNode()) {
-        let s = n.nodeValue.trim();
-        if(s && FA[s])
-            n.nodeValue = n.nodeValue.replace(s, FA[s]);
+    for (let n = walker.nextNode(); n; n = walker.nextNode()) {
+        let whole = n.nodeValue ?? '', s = whole.trim(), fa = PERSIAN[s];
+        if (fa)
+            n.nodeValue = whole.replace(s, fa);
     }
-    for(let e of root.querySelectorAll('[aria-label], [title], [placeholder]')) {
-        for(let a of ['aria-label', 'title', 'placeholder']) {
-            let v = e.getAttribute(a);
-            if(v && FA[v])
-                e.setAttribute(a, FA[v]);
+    for (let e of root.querySelectorAll('[aria-label], [title], [placeholder]')) {
+        for (let a of ['aria-label', 'title', 'placeholder']) {
+            let fa = PERSIAN[e.getAttribute(a) ?? ''];
+            if (fa)
+                e.setAttribute(a, fa);
         }
     }
-    if(FA[document.title])
-        document.title = FA[document.title];
+    document.title = PERSIAN[document.title] ?? document.title;
 }

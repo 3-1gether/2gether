@@ -23,7 +23,8 @@ WHIP (OBS) and recording, which 2gether doesn't use. For those, run
 ## Run
 
 ```sh
-cargo build --release
+npm ci --ignore-scripts                                 # the pages' TypeScript compiler (Node.js); once, and when package-lock.json changes
+cargo build --release                                   # the pages and the server
 ./target/release/twogether -insecure -http :8443        # http, for trying it out in a browser
 ./target/release/twogether                              # https on :8443 (data/cert.pem, else self-signed: browsers only)
 ```
@@ -96,6 +97,7 @@ crates.io as `galene` and its parts; Galène's ported tests live and run there, 
 |---|---|
 | `src/` | The `twogether` binary: galene plus the calls (`src/calls/`) and the built-in web UI (`web/`), through `galene::App` |
 | `web/` | The web UI, built into the binary: the calls app and the back office (`web/admin/`) |
+| `ts/` | Its scripts, in TypeScript: every build of the server compiles them into `web/` (`make pages` only them, `make types` checks them) |
 | `android/` | The Android app (a WebView shell with call support) |
 | `ios/` | The iOS app, the same for iPhone (WKWebView, CallKit); source only, see `ios/README.md` |
 | `deploy/` | Files for running a server: Docker Compose, Caddy, Kubernetes, systemd; and the Raspberry Pi build's linker |

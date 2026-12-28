@@ -1,5 +1,10 @@
 /target/
 
+# The compiler and the checks for the pages (package.json), and the scripts it makes from ts/
+/node_modules/
+/web/*.js
+/web/admin/*.js
+
 # Tooling on this machine
 /.claude/
 /.symposium/

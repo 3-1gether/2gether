@@ -1,0 +1,23 @@
+{
+  // The calls app. The back office has its own (admin/tsconfig.json): both are plain scripts, whose
+  // names are global to the page, and some are in both.
+  "compilerOptions": {
+    "target": "ES2022",
+    "lib": ["ES2023", "DOM", "DOM.Iterable"],
+    "types": [],
+    "rootDir": ".",
+    "outDir": "../web",
+    "newLine": "lf",
+    "noEmitOnError": true,
+    "strict": true,
+    "noUncheckedIndexedAccess": true,
+    "noImplicitReturns": true,
+    "noImplicitOverride": true,
+    "noFallthroughCasesInSwitch": true,
+    "noUnusedLocals": true,
+    "noUnusedParameters": true,
+    "allowUnreachableCode": false,
+    "erasableSyntaxOnly": true
+  },
+  "files": ["window.d.ts", "theme.ts", "i18n.ts", "common.ts", "protocol.ts", "photo.ts", "password.ts", "calls.ts"]
+}

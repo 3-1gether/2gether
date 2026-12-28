@@ -1,0 +1,9 @@
+{
+  // The back office.
+  "extends": "../tsconfig.json",
+  "compilerOptions": {
+    "rootDir": "..",
+    "outDir": "../../web"
+  },
+  "files": ["../window.d.ts", "../theme.ts", "../common.ts", "../photo.ts", "../password.ts", "admin.ts"]
+}

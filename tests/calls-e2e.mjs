@@ -1719,6 +1719,39 @@ try {
     await bob.waitFor(`!${contactRow(ALICE)}.querySelector('.avatar img') && ${contactRow(ALICE)}.querySelector('.avatar').textContent === ${JSON.stringify(ALICE[0])}`, 'bob sees the initial again');
   });
 
+  await step('photo: the square to keep, resized by any corner while the opposite one stays', async () => {
+    const { data } = await alice.page.call('Page.captureScreenshot', { format: 'png', clip: { x: 0, y: 0, width: 300, height: 200, scale: 1 } });
+    const file = join(profile, 'crop.png');
+    writeFileSync(file, Buffer.from(data, 'base64'));
+    await alice.click('#settings-button');
+    await alice.click('#name-button');
+    const { result } = await alice.page.call('Runtime.evaluate', { expression: `document.getElementById('photo-input')` });
+    await alice.page.call('DOM.setFileInputFiles', { files: [file], objectId: result.objectId });
+    await alice.waitFor(`!!document.querySelector('.crop-dialog')?.open && document.querySelector('.crop-box').offsetWidth > 0`, 'crop dialog');
+    const square = async () => JSON.parse(await alice.ev(`(() => { const r = document.querySelector('.crop-box').getBoundingClientRect(); return JSON.stringify({ left: r.left, right: r.right, top: r.top, bottom: r.bottom }); })()`));
+    let now = await square();
+    for (let last; JSON.stringify(last) !== JSON.stringify(now) || !await alice.ev(`document.getAnimations().every((a) => a.playState !== 'running')`);) { await sleep(150); last = now; now = await square(); }
+    const mouse = (type, x, y) => alice.page.call('Input.dispatchMouseEvent', { type, x, y, button: 'left', buttons: type === 'mouseReleased' ? 0 : 1, clickCount: 1 });
+    const opposite = { left: 'right', right: 'left', top: 'bottom', bottom: 'top' };
+    const wide = (r) => r.right - r.left;
+    // Sideways only, as a thumb goes; the last time much too far: it stays large enough to take hold of.
+    for (const [x, y, by] of [['right', 'bottom', 40], ['left', 'top', 40], ['left', 'bottom', 40], ['right', 'top', 500]]) {
+      const px = now[x] + (x === 'left' ? 3 : -3), py = now[y] + (y === 'top' ? 3 : -3), before = now;
+      await mouse('mousePressed', px, py);
+      await mouse('mouseMoved', px + (x === 'left' ? by : -by) / 2, py);
+      await mouse('mouseMoved', px + (x === 'left' ? by : -by), py);
+      await mouse('mouseReleased', px + (x === 'left' ? by : -by), py);
+      now = await square();
+      const stays = [x, y].every((edge) => Math.abs(now[opposite[edge]] - before[opposite[edge]]) < 1.5);
+      const size = by === 40 ? wide(before) - 20 : 96;
+      if (!stays || Math.abs(wide(now) - size) > 1.5) throw new Error(`the ${y} ${x} corner, ${by} px in: ${JSON.stringify(before)} became ${JSON.stringify(now)}`);
+    }
+    await alice.shot('photo-crop-corners');
+    await alice.click('.crop-dialog .dialog-close');
+    await alice.click('#name-dialog .dialog-close');
+    await alice.click('#settings-back');
+  });
+
   await step('what a phone kept by itself becomes the account\'s; the back office\'s changes reach the phone', async () => {
     const mine = (settings) => bob.ev(`api('GET', 'me').then((r) => ${settings})`);
     if (!await mine(`r.settings.theme === '' && r.settings.say === null && r.settings.flash === null`)) throw new Error('chosen already');

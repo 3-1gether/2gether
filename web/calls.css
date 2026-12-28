@@ -518,7 +518,7 @@ button.row-main { padding: 0; border: 0; background: none; color: inherit; font:
 .pick { width: 100%; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; border-radius: 12px; }
 .pick:hover, .pick:focus-visible { background: var(--surface-2); }
 
-/* Dialogs over a call (calls.js, showModal): dark glass that slides up from the bottom edge. */
+/* Dialogs over a call (common.js, openDialog): dark glass that slides up from the bottom edge. */
 .dialog.over-call {
   margin: auto auto calc(env(safe-area-inset-bottom) + 12px); width: min(440px, calc(100% - 24px)); border-radius: 26px;
   border-color: rgb(255 255 255 / .12); background: rgb(22 26 37 / .9); -webkit-backdrop-filter: blur(24px); backdrop-filter: blur(24px);

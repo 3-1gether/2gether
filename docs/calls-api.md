@@ -481,7 +481,7 @@ tokens anyway); what has an answer (`appVersion`, `onScreen`, `ring`) the bridge
   phone's clock, at each start of the page and when it changes. The camera light doesn't blink then.
 - `TwogetherNative.setLanguage(lang)`: `"system"`, `"en"` or `"fa"`, the choice in Settings →
   Language (stored as `twogether-lang`; the web app follows the device's language until then,
-  web/i18n.js), so the app's own screens and notifications follow it (Android 13 and later).
+  ts/i18n.ts), so the app's own screens and notifications follow it (Android 13 and later).
 - `TwogetherNative.setSimple(on)` (Android, 1.9.13+): simple mode, at each start of the page and when
   it changes. The app's incoming-call screen, also over the lock screen, then has one wide **Answer**
   button beside Decline, instead of a round Accept. On iOS that screen is CallKit's.

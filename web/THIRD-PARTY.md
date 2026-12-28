@@ -7,9 +7,8 @@ its web client.  Galène is Copyright (c) 2020-2026 by Juliusz Chroboczek and
 is distributed under the MIT licence (reproduced below and in the header of
 each file).
 
-Used unchanged:
-
-- `protocol.js` – the Galène client library.
+- `protocol.js` – the Galène client library, turned into TypeScript for 2gether (`ts/protocol.ts`):
+  typed, with classes, and checking what it receives.
 
 ```
 Copyright (c) 2020 by Juliusz Chroboczek.
