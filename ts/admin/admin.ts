@@ -8,20 +8,14 @@ const API = '/calls-api/v1/';
 const SESSION_KEY = 'twogether-admin-session';
 const LOCALE = 'en-GB';
 
-/** Fills {placeholders}. */
-const t = (s: string, vars?: Record<string, string | number>) => vars ? s.replace(/\{(\w+)\}/g, (m, k: string) => k in vars ? String(vars[k]) : m) : s;
-const digits = (n: string | number) => String(n);
+/** Fills {placeholders}: the back office is English only. */
+const t = (s: string, vars: Record<string, string | number> = {}) => s.replace(/\{(\w+)\}/g, (m, k: string) => k in vars ? String(vars[k]) : m);
 
 const TITLE = document.title;
-let session: string | null = null, me = '', accounts: Account[] = [], serverName = '';
-let timer: number | undefined, toastTimer: number | undefined;
+let session = load(SESSION_KEY), me = '', accounts: Account[] = [], serverName = '';
+let timer: number | undefined;
 /** The account whose window is open. */
 let current: Account | null = null;
-try {
-    session = localStorage.getItem(SESSION_KEY);
-} catch {
-    /* private mode: sign in every time */
-}
 
 /* ---------- what the server sends (docs/calls-api.md, Back office) ---------- */
 
@@ -66,20 +60,13 @@ const newAccount = (username: string, name: string): Account => ({
 });
 
 /** Someone's connection in one direction: bit/s, the share lost (0 to 1) and ms. */
-interface Link {
-    bitrate: number;
-    loss: number;
-    jitter: number;
-    rtt: number;
-    codecs: string[];
-}
-
-const readLink = (x: unknown): Link => {
+const readLink = (x: unknown) => {
     let o = asRecord(x);
     return {
         bitrate: asNumber(o.bitrate), loss: asNumber(o.loss), jitter: asNumber(o.jitter), rtt: asNumber(o.rtt), codecs: asList(o.codecs, asText),
     };
 };
+type Link = ReturnType<typeof readLink>;
 
 /** What a call going on and a past one have in common. */
 const readAnyCall = (x: unknown) => {
@@ -121,55 +108,20 @@ const readCode = (x: unknown) => {
 /* ---------- the API ---------- */
 
 async function api(method: string, path: string, body?: unknown): Promise<unknown> {
-    let headers: Record<string, string> = {};
-    if(session)
-        headers.Authorization = `Bearer ${session}`;
-    if(body !== undefined)
-        headers['Content-Type'] = body instanceof Blob ? body.type : 'application/json';
-    let r: Response;
-    try {
-        r = await fetch(API + path, {method, headers, body: body === undefined || body instanceof Blob ? body : JSON.stringify(body)});
-    } catch {
-        throw new ApiError(0, t("Couldn't reach the server. Check your internet connection and try again."));
-    }
-    let data: unknown = null;
-    if(r.status !== 204) {
-        try {
-            data = await r.json();
-        } catch {
-            data = null;
-        }
-    }
+    let {r, data} = await request(method, path, body);
     if(!r.ok) {
         // A proxy's 502 or 503 (the server is down) has no JSON.
         let message = (isRecord(data) && optText(data.error)) || (r.status >= 500 ? "The server isn't working right now. Try again later." : `${r.status} ${r.statusText}`);
         if(session && path !== 'login' && (r.status === 401 || message === 'this account is not an administrator'))
-            signedOut(t(r.status === 401 ? 'You have been signed out. Please sign in again.' : 'This account is not an administrator.'));
-        throw new ApiError(r.status, t(message));
+            signedOut(r.status === 401 ? 'You have been signed out. Please sign in again.' : 'This account is not an administrator.');
+        throw new ApiError(r.status, message);
     }
     return data;
 }
 
-function toast(message: string) {
-    let e = $('toast');
-    // Into the open window, if any: behind it a message is dimmed, and a screen reader skips it.
-    (openDialogs().at(-1) ?? document.body).append(e);
-    e.textContent = message;
-    e.hidden = false;
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(() => { e.hidden = true; }, 4000);
-}
-
 function saveSession(s: string | null) {
     session = s;
-    try {
-        if(s)
-            localStorage.setItem(SESSION_KEY, s);
-        else
-            localStorage.removeItem(SESSION_KEY);
-    } catch {
-        /* private mode */
-    }
+    save(SESSION_KEY, s);
 }
 
 function show(id: 'in-app' | 'auth' | 'office') {
@@ -184,16 +136,15 @@ const nameOf = (u: string) => shown(accounts.find(a => a.username === u) || {use
 
 /** A time of day today, "yesterday 21:18", or a date. */
 function when(ms: number) {
-    let d = new Date(ms), now = new Date();
-    let time = d.toLocaleTimeString(LOCALE, {hour: '2-digit', minute: '2-digit'});
-    if(d.toDateString() === now.toDateString())
+    let d = new Date(ms), time = d.toLocaleTimeString(LOCALE, {hour: '2-digit', minute: '2-digit'});
+    if(isToday(d))
         return time;
-    if(d.toDateString() === new Date(now.getTime() - 86400000).toDateString())
+    if(isYesterday(d))
         return t('yesterday {time}', {time});
     return d.toLocaleDateString(LOCALE, {day: 'numeric', month: 'short'});
 }
 
-const PLATFORMS: Record<string, string | undefined> = {android: 'Android', ios: 'iPhone', 'ios-sandbox': 'iPhone (development)'};
+const PLATFORMS: Record<string, string> = {android: 'Android', ios: 'iPhone', 'ios-sandbox': 'iPhone (development)'};
 
 /** "Android 1.3 (4)"; with details, when it last registered (the apps do on every start). */
 function device(d: Device, details: boolean) {
@@ -207,11 +158,11 @@ function device(d: Device, details: boolean) {
 function stateOf(a: Account, details = false) {
     let parts: string[] = [];
     if(!a.password)
-        parts.push(a.invite ? t('Invited, not joined yet') : t('Not joined; the invite has expired'));
+        parts.push(a.invite ? 'Invited, not joined yet' : 'Not joined; the invite has expired');
     else if(a.online)
-        parts.push(t('Online'));
+        parts.push('Online');
     else
-        parts.push(a.seen ? t('Seen {time}', {time: when(a.seen)}) : t('Never seen'));
+        parts.push(a.seen ? t('Seen {time}', {time: when(a.seen)}) : 'Never seen');
     if(a.lastCall)
         parts.push(t('last call {when}', {when: when(Date.parse(a.lastCall))}));
     for(let d of a.devices)
@@ -228,7 +179,7 @@ function rate(bps: number) {
 }
 
 const percent = (x: number) => new Intl.NumberFormat(LOCALE, {style: 'percent', maximumFractionDigits: 1}).format(x);
-const ms = (x: number) => digits(Math.round(x));
+const ms = (x: number) => String(Math.round(x));
 const codecs = (list: string[]) => list.length ? ` (${list.map(c => c === 'opus' ? 'Opus' : c === 'red' ? 'Opus + RED' : c).join(', ')})` : '';
 /** Highlighted: over 5 % of packets lost, or a round trip over 300 ms. */
 const poor = (s: {loss: number, rtt: number | null} | null) => !!s && (s.loss > 0.05 || (s.rtt ?? 0) > 300);
@@ -236,64 +187,32 @@ const poor = (s: {loss: number, rtt: number | null} | null) => !!s && (s.loss > 
 function elapsed(ms: number) {
     let s = Math.max(0, Math.floor(ms / 1000));
     let mm = String(Math.floor(s / 60) % 60).padStart(2, '0'), ss = String(s % 60).padStart(2, '0');
-    return digits(s >= 3600 ? `${Math.floor(s / 3600)}:${mm}:${ss}` : `${mm}:${ss}`);
-}
-
-/* ---------- avatars ---------- */
-
-const pictures = new Map<string, Promise<string | null>>();
-
-function avatar(e: HTMLElement, a: {username: string, name?: string, avatar?: number}) {
-    let label = shown(a);
-    e.textContent = [...label][0] || '?';
-    tint(e, label);
-    if(!a.avatar)
-        return;
-    let key = `${a.username}:${a.avatar}`;
-    e.dataset.picture = key;
-    let picture = pictures.get(key);
-    if(!picture) {
-        picture = fetch(`${API}avatars/${encodeURIComponent(a.username)}?v=${a.avatar}`, {headers: {Authorization: `Bearer ${session}`}})
-            .then(r => r.ok ? r.blob() : null).then(b => b && URL.createObjectURL(b)).catch(() => null);
-        pictures.set(key, picture);
-    }
-    picture.then(url => {
-        if(url && e.dataset.picture === key) {
-            let img = el('img');
-            img.alt = '';
-            img.src = url;
-            e.prepend(img);
-        }
-    });
+    return s >= 3600 ? `${Math.floor(s / 3600)}:${mm}:${ss}` : `${mm}:${ss}`;
 }
 
 /* ---------- lists ---------- */
 
 function renderAccounts() {
-    $('accounts-title').textContent = t('Accounts ({count})', {count: digits(accounts.length)});
+    $('accounts-title').textContent = t('Accounts ({count})', {count: String(accounts.length)});
     let ul = $('accounts');
     ul.textContent = '';
     let sorted = [...accounts].sort((a, b) => (activity(b) - activity(a)) || shown(a).localeCompare(shown(b)));
     for(let a of sorted) {
         let li = el('li', 'row');
         li.dataset.username = a.username;
-        let pic = el('span', 'avatar');
-        pic.setAttribute('aria-hidden', 'true');
-        avatar(pic, a);
-        if(a.online)
-            pic.append(el('span', 'dot online'));
+        let pic = avatar(shown(a), a.username, a.avatar, a.online || undefined);
         let main = el('div', 'row-main');
         let title = el('span', 'row-title', shown(a));
         if(a.name)
             title.append(el('span', 'row-username', a.username));
         if(a.admin)
-            title.append(el('span', 'tag', t('Admin')));
+            title.append(el('span', 'tag', 'Admin'));
         let sub = el('span', 'row-sub' + (a.online ? ' online' : ''));
         let state = el('span');
         state.append(...stateOf(a));
         sub.append(state);
         main.append(title, sub);
-        let more = el('button', 'btn ghost small', t('Manage'));
+        let more = el('button', 'btn ghost small', 'Manage');
         more.type = 'button';
         more.setAttribute('aria-label', t('Manage {name}', {name: shown(a)}));
         more.onclick = () => openAccount(a.username);
@@ -307,7 +226,7 @@ function quality(p: ReturnType<typeof readCaller>) {
         + (s.rtt ? t(', RTT {rtt} ms', {rtt: ms(s.rtt)}) : '') + codecs(s.codecs);
     let parts = [side(p.up, 'sends {rate}, {loss} lost, jitter {jitter} ms'), side(p.down, 'gets {rate}, {loss} lost, jitter {jitter} ms')];
     let line = el('span', 'row-sub quality' + ([p.up, p.down].some(poor) ? ' bad' : ''));
-    line.append(el('span', '', `${p.username}: ${parts.filter(Boolean).join(' · ') || t('connecting')}`));
+    line.append(el('span', '', `${p.username}: ${parts.filter(Boolean).join(' · ') || 'connecting'}`));
     return line;
 }
 
@@ -321,7 +240,7 @@ function renderCalls(calls: ReturnType<typeof readCall>[]) {
         let main = el('div', 'row-main');
         let added = c.added.map(a => nameOf(a.username) + (a.state === 'ringing' ? ' (ringing)' : ''));
         main.append(el('span', 'row-title', `${nameOf(c.caller)} → ${nameOf(c.callee)}` + (added.length ? ` + ${added.join(', ')}` : '')));
-        let what = [t(c.video ? 'Video call' : 'Voice call'), c.answered ? elapsed(Date.now() - Date.parse(c.answered)) : t('Ringing…')];
+        let what = [c.video ? 'Video call' : 'Voice call', c.answered ? elapsed(Date.now() - Date.parse(c.answered)) : 'Ringing…'];
         let sub = el('span', 'row-sub');
         sub.append(el('span', '', what.join(' · ')));
         main.append(sub, ...c.people.map(quality));
@@ -330,7 +249,7 @@ function renderCalls(calls: ReturnType<typeof readCall>[]) {
     }
 }
 
-const STATUS: Record<string, string | undefined> = {completed: 'Completed', missed: 'Missed', declined: 'Declined', cancelled: 'Cancelled', busy: 'Busy'};
+const STATUS: Record<string, string> = {completed: 'Completed', missed: 'Missed', declined: 'Declined', cancelled: 'Cancelled', busy: 'Busy'};
 
 /** One person's connection over a past call. */
 function pastQuality(p: ReturnType<typeof readQuality>) {
@@ -342,7 +261,7 @@ function pastQuality(p: ReturnType<typeof readQuality>) {
     parts.push(t('sends {up}, gets {down}', {up: rate(p.up), down: rate(p.down)}));
     let line = el('span', 'quality' + (poor(p) ? ' bad' : ''), `${nameOf(p.username)}: ${parts.join(', ')}${codecs(p.codecs)}`);
     if(poor(p))
-        line.append(' ', el('span', 'tag warn', t('poor')));
+        line.append(' ', el('span', 'tag warn', 'poor'));
     return line;
 }
 
@@ -357,15 +276,15 @@ function renderPast(calls: ReturnType<typeof readPastCall>[]) {
         let started = el('time', '', new Date(c.started).toLocaleString(LOCALE, {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'}));
         started.dateTime = c.started;
         // Those who joined are just named; the others with what became of their ringing.
-        let added = c.added.map(a => nameOf(a.username) + (a.state === 'joined' || a.state === 'left' ? '' : ` (${t(a.state)})`));
+        let added = c.added.map(a => nameOf(a.username) + (a.state === 'joined' || a.state === 'left' ? '' : ` (${a.state})`));
         let people = `${nameOf(c.caller)} → ${nameOf(c.callee)}` + (added.length ? ` + ${added.join(', ')}` : '');
         let duration = c.answered ? elapsed(Date.parse(c.ended) - Date.parse(c.answered)) : '–';
         let quality = el('td');
         quality.append(...c.quality.map(pastQuality));
         let time = el('td');
         time.append(started);
-        tr.append(time, el('td', '', people), el('td', '', t(c.video ? 'Video' : 'Voice')),
-            el('td', 'status ' + c.status, t(STATUS[c.status] || c.status)), el('td', 'num', duration), quality);
+        tr.append(time, el('td', '', people), el('td', '', c.video ? 'Video' : 'Voice'),
+            el('td', 'status ' + c.status, STATUS[c.status] || c.status), el('td', 'num', duration), quality);
         body.append(tr);
     }
 }
@@ -408,8 +327,8 @@ async function start() {
     }
     $('office-user').textContent = me;
     api('GET', 'config').then(asRecord).then(c => {
-        $('push-off-text').textContent = !c.push ? t("Phones ring only while 2gether is open on them: this server can't send call notifications yet.") :
-            !c.firebase ? t('Android phones ring only while 2gether is open on them: the server has no data/google-services.json.') : '';
+        $('push-off-text').textContent = !c.push ? "Phones ring only while 2gether is open on them: this server can't send call notifications yet." :
+            !c.firebase ? 'Android phones ring only while 2gether is open on them: the server has no data/google-services.json.' : '';
         $('push-off').hidden = !$('push-off-text').textContent;
     }, () => {});
     show('office');
@@ -439,7 +358,7 @@ $('auth-form').onsubmit = async e => {
         $input('auth-password').value = '';
         await start();
     } catch(err) {
-        $('auth-error').textContent = statusOf(err) === 401 ? t('Wrong username or password.') : messageOf(err);
+        $('auth-error').textContent = statusOf(err) === 401 ? 'Wrong username or password.' : messageOf(err);
     }
 };
 
@@ -450,17 +369,17 @@ $('signout').onclick = () => signedOut('');
 /** The server's name is required: until it has one, the back office asks for it and can't be
  *  closed (refresh() opens it again if it was). */
 function renderServer() {
-    $('server-name').textContent = serverName || t('No name yet');
+    $('server-name').textContent = serverName || 'No name yet';
     if(!serverName && !$dialog('server-dialog').open)
         openServerDialog();
 }
 
 function openServerDialog() {
-    $('server-dialog-title').textContent = serverName ? t('Change the server name') : t('Name this server');
+    $('server-dialog-title').textContent = serverName ? 'Change the server name' : 'Name this server';
     $input('server-input').value = serverName;
     $('server-error').textContent = '';
     $('server-close').hidden = !serverName;
-    $dialog('server-dialog').showModal();
+    openDialog($dialog('server-dialog'));
 }
 
 $('server-edit').onclick = openServerDialog;
@@ -491,7 +410,7 @@ function confirmAction(text: string, action: string) {
         $('confirm-text').textContent = text;
         $('confirm-ok').textContent = action;
         $('confirm-ok').onclick = () => { $dialog('confirm-dialog').close(); resolve(true); };
-        $dialog('confirm-dialog').showModal();
+        openDialog($dialog('confirm-dialog'));
         // Not while it's open: that is the close event of an earlier question, on its way still.
         $dialog('confirm-dialog').onclose = () => $dialog('confirm-dialog').open || resolve(false);
     });
@@ -526,24 +445,24 @@ function showLink(a: Account, kind: keyof typeof LINKS, invite: ReturnType<typeo
         url += `?${kind === 'signin' ? 'signin' : 'code'}=${encodeURIComponent(invite.code)}`;
     let until = (expires: string) => new Date(expires).toLocaleString(LOCALE,
         kind === 'signin' ? {day: 'numeric', month: 'short', hour: '2-digit', minute: '2-digit'} : {day: 'numeric', month: 'short'});
-    $('link-title').textContent = t(LINKS[kind].title);
+    $('link-title').textContent = LINKS[kind].title;
     $('link-text').textContent = invite ?
         t('Send this link to {name}. It works once, until {date}.', {name: shown(a), date: until(invite.expires)}) :
         t('Send this link to {name}, with the password you gave them. Nothing changes on their account.', {name: shown(a)});
-    $('link-points').replaceChildren(...LINKS[kind].points.map(p => el('li', '', t(p))));
+    $('link-points').replaceChildren(...LINKS[kind].points.map(p => el('li', '', p)));
     $input('link-url').value = url;
-    $('link-copy').onclick = () => navigator.clipboard.writeText(url).then(() => toast(t('Copied')), () => $input('link-url').select());
+    $('link-copy').onclick = () => navigator.clipboard.writeText(url).then(() => toast('Copied'), () => $input('link-url').select());
     $('link-share').hidden = !navigator.share;
-    let text = kind === 'signin' ? t('Your sign-in link for 2gether') : t('Join me on 2gether');
+    let text = kind === 'signin' ? 'Your sign-in link for 2gether' : 'Join me on 2gether';
     $('link-share').onclick = () => navigator.share({title: '2gether', text, url}).catch(() => {});
-    $dialog('link-dialog').showModal();
+    openDialog($dialog('link-dialog'));
     $input('link-url').select();
 }
 
 $('add-button').onclick = () => {
     $form('add-form').reset();
     $('add-error').textContent = '';
-    $dialog('add-dialog').showModal();
+    openDialog($dialog('add-dialog'));
 };
 
 $('add-form').onsubmit = async e => {
@@ -554,7 +473,7 @@ $('add-form').onsubmit = async e => {
         $dialog('add-dialog').close();
         current = newAccount(username, name);
         $('added-title').textContent = t('{name} has an account now', {name: shown(current)});
-        $dialog('added-dialog').showModal();
+        openDialog($dialog('added-dialog'));
         await refresh();
     } catch(err) {
         $('add-error').textContent = messageOf(err);
@@ -563,7 +482,7 @@ $('add-form').onsubmit = async e => {
 
 function openAccount(username: string) {
     if(fillAccount(username))
-        $dialog('account-dialog').showModal();
+        openDialog($dialog('account-dialog'));
 }
 
 /** The account dialog, again after each refresh. */
@@ -572,16 +491,16 @@ function fillAccount(username: string) {
     if(!a)
         return false;
     current = a;
-    avatar($('account-avatar'), a);
+    setAvatar($('account-avatar'), shown(a), a.username, a.avatar);
     $('account-name').textContent = shown(a);
     $('account-status').replaceChildren(...(a.name ? [a.username + ' · '] : []), ...stateOf(a, true));
-    $('account-password').textContent = a.password ? t('Change password') : t('Set password');
+    $('account-password').textContent = a.password ? 'Change password' : 'Set password';
     $('account-reset').hidden = !a.password;
-    $('account-role').textContent = a.admin ? t('Remove admin role') : t('Make admin');
+    $('account-role').textContent = a.admin ? 'Remove admin role' : 'Make admin';
     $('account-role').hidden = a.admin && a.username === me;
     $('account-delete').hidden = a.username === me;
     $('account-photo-remove').hidden = !a.avatar;
-    $('account-contacts-count').textContent = digits(a.contacts.length);
+    $('account-contacts-count').textContent = String(a.contacts.length);
     for(let name of SWITCHES)
         $input(`account-${name}`).checked = !!a.settings[name];
     for(let [name, {now}] of Object.entries(CHOICES)) {
@@ -590,7 +509,7 @@ function fillAccount(username: string) {
         $(`account-${name}-value`).lang = label.lang;
     }
     let {from, to} = a.settings.night;
-    $('account-night-value').textContent = from === to ? t('Off') : `${from}:00 – ${to}:00`;
+    $('account-night-value').textContent = from === to ? 'Off' : `${from}:00 – ${to}:00`;
     return true;
 }
 
@@ -615,19 +534,19 @@ $input('account-photo-input').onchange = () => act(async () => {
     try {
         photo = await choosePhoto(file);
     } catch {
-        throw new Error(t("Couldn't read that picture."));
+        throw new Error("Couldn't read that picture.");
     }
     if(!photo)
         return;
     await api('PUT', `admin/avatars/${user()}`, photo);
-    toast(t('Photo changed'));
+    toast('Photo changed');
 });
 
 $('account-photo-remove').onclick = () => act(async () => {
-    if(!await confirmAction(t("Remove {name}'s photo? People see their initial instead.", {name: shown(managed())}), t('Remove')))
+    if(!await confirmAction(t("Remove {name}'s photo? People see their initial instead.", {name: shown(managed())}), 'Remove'))
         return;
     await api('DELETE', `admin/avatars/${user()}`);
-    toast(t('Photo removed'));
+    toast('Photo removed');
 });
 
 const SWITCHES = ['simple', 'say', 'flash'] as const;
@@ -645,7 +564,7 @@ const CHOICES: Record<string, {now: () => string, change: (value: string) => Par
 for(let [name, {now, change}] of Object.entries(CHOICES)) {
     $(`account-${name}`).onclick = () => {
         $input(`${name}-${now()}`).checked = true;
-        $dialog(`${name}-dialog`).showModal();
+        openDialog($dialog(`${name}-dialog`));
     };
     for(let radio of findAll(document, `input[name=${name}]`, HTMLInputElement)) {
         radio.onchange = () => {
@@ -655,13 +574,11 @@ for(let [name, {now, change}] of Object.entries(CHOICES)) {
     }
 }
 
-const chosenNight = (): Night => ({from: Number($select('night-from').value), to: Number($select('night-to').value)});
-
 /** How long the chosen night is: 10:00 to 9:00 is easily a slip. */
 function showNightLength() {
     let {from, to} = chosenNight(), hours = (to - from + 24) % 24;
-    $('night-length').textContent = !hours ? t('No night') :
-        t(hours === 1 ? '1 hour' : '{hours} hours', {hours}) + (from < to ? '' : t(', until the next day'));
+    $('night-length').textContent = !hours ? 'No night' :
+        t(hours === 1 ? '1 hour' : '{hours} hours', {hours}) + (from < to ? '' : ', until the next day');
 }
 
 for(let select of [$select('night-from'), $select('night-to')]) {
@@ -674,7 +591,7 @@ $('account-night').onclick = () => {
     $select('night-from').value = String(from);
     $select('night-to').value = String(to);
     showNightLength();
-    $dialog('night-dialog').showModal();
+    openDialog($dialog('night-dialog'));
 };
 
 $('night-form').onsubmit = e => {
@@ -685,7 +602,7 @@ $('night-form').onsubmit = e => {
 
 $('account-contacts').onclick = () => {
     fillContacts();
-    $dialog('contacts-dialog').showModal();
+    openDialog($dialog('contacts-dialog'));
 };
 
 function fillContacts() {
@@ -695,14 +612,13 @@ function fillContacts() {
     ul.textContent = '';
     for(let u of a.contacts) {
         let li = el('li', 'row');
-        let pic = el('span', 'avatar small');
-        pic.setAttribute('aria-hidden', 'true');
-        avatar(pic, accounts.find(x => x.username === u) || {username: u});
-        let remove = el('button', 'btn ghost small', t('Remove'));
+        let pic = avatar(nameOf(u), u, accounts.find(x => x.username === u)?.avatar ?? 0);
+        pic.classList.add('small');
+        let remove = el('button', 'btn ghost small', 'Remove');
         remove.type = 'button';
         remove.setAttribute('aria-label', t('Remove {name}', {name: nameOf(u)}));
         remove.onclick = () => act(async () => {
-            if(await confirmAction(t("Remove {contact} from {name}'s contacts? You can add them again later.", {contact: nameOf(u), name: shown(managed())}), t('Remove')))
+            if(await confirmAction(t("Remove {contact} from {name}'s contacts? You can add them again later.", {contact: nameOf(u), name: shown(managed())}), 'Remove'))
                 await api('DELETE', `admin/contacts/${user()}/${encodeURIComponent(u)}`);
         });
         let main = el('div', 'row-main');
@@ -750,7 +666,7 @@ $('account-invite').onclick = $('added-invite').onclick = () => act(async () => 
 
 $('account-reset').onclick = () => act(async () => {
     let a = managed();
-    if(!await confirmAction(t('{name} will be signed out on all their phones and choose a new password with the new link.', {name: shown(a)}), t('Make a new link')))
+    if(!await confirmAction(t('{name} will be signed out on all their phones and choose a new password with the new link.', {name: shown(a)}), 'Make a new link'))
         return;
     let invite = readCode(await api('POST', `admin/invites/${encodeURIComponent(a.username)}`, {reset: true}));
     showLink(a, 'reset', invite);
@@ -788,13 +704,13 @@ function askPassword(forLink: boolean) {
         "A sign-in link needs an account with a password. {name} won't have to type it. Any link you sent them before stops working."] :
         a.password ? ['Change password', 'Save', "{name}'s phones stay signed in. A sign-in link made for them stops working."] :
         ['Set password', 'Save', '{name} can sign in with it. Their invite link stops working.'];
-    $('password-title').textContent = t(title);
-    $('password-save').textContent = t(save);
+    $('password-title').textContent = title;
+    $('password-save').textContent = save;
     $('password-text').textContent = t(text, {name: shown(a)});
     $input('password-input').value = '';
     showNewPassword(false);
     $('password-error').textContent = '';
-    $dialog('password-dialog').showModal();
+    openDialog($dialog('password-dialog'));
 }
 
 $('account-password').onclick = () => askPassword(false);
@@ -812,7 +728,7 @@ $('password-form').onsubmit = async e => {
             await signInLink();
         } else {
             $dialog('password-dialog').close();
-            toast(t('Password saved'));
+            toast('Password saved');
         }
         await refresh();
     } catch(err) {
@@ -823,7 +739,7 @@ $('password-form').onsubmit = async e => {
 $('account-rename').onclick = () => {
     $input('rename-input').value = managed().name;
     $('rename-error').textContent = '';
-    $dialog('rename-dialog').showModal();
+    openDialog($dialog('rename-dialog'));
 };
 
 $('rename-form').onsubmit = async e => {
@@ -842,7 +758,7 @@ $('account-role').onclick = () => act(async () => {
     let a = managed();
     if(!await confirmAction(a.admin ? t('{name} will no longer be able to manage accounts on this server.', {name: shown(a)}) :
         t('{name} will be able to manage every account on this server, including yours.', {name: shown(a)}),
-        a.admin ? t('Remove admin role') : t('Make admin')))
+        a.admin ? 'Remove admin role' : 'Make admin'))
         return;
     await api('PUT', `admin/roles/${encodeURIComponent(a.username)}`, {admin: !a.admin});
     $dialog('account-dialog').close();
@@ -851,7 +767,7 @@ $('account-role').onclick = () => act(async () => {
 
 $('account-delete').onclick = () => act(async () => {
     let a = managed();
-    if(!await confirmAction(t("Delete {name}? Their contacts, call history and picture go too. This can't be undone.", {name: shown(a)}), t('Delete')))
+    if(!await confirmAction(t("Delete {name}? Their contacts, call history and picture go too. This can't be undone.", {name: shown(a)}), 'Delete'))
         return;
     await api('DELETE', `admin/accounts/${encodeURIComponent(a.username)}`);
     $dialog('account-dialog').close();

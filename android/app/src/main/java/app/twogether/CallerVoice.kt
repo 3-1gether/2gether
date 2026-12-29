@@ -1,6 +1,5 @@
 package app.twogether
 
-import android.app.NotificationManager
 import android.content.Context
 import android.content.res.Configuration
 import android.media.AudioAttributes
@@ -34,8 +33,6 @@ object CallerVoice {
     private var speaking: Pair<Incoming, TextToSpeech>? = null
     private var focus: AudioFocusRequest? = null
 
-    private fun prefs(context: Context) = context.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE)
-
     fun on(context: Context) = prefs(context).getBoolean(KEY, false)
 
     fun set(context: Context, on: Boolean) = prefs(context).edit().putBoolean(KEY, on).apply()
@@ -54,7 +51,7 @@ object CallerVoice {
 
     private fun silent(context: Context) =
         context.getSystemService(AudioManager::class.java).ringerMode != AudioManager.RINGER_MODE_NORMAL ||
-            context.getSystemService(NotificationManager::class.java).currentInterruptionFilter > NotificationManager.INTERRUPTION_FILTER_ALL
+            doNotDisturb(context)
 
     /** Stops, if it speaks for call [id]. Never waits for the voice. */
     fun stop(context: Context, id: String) {

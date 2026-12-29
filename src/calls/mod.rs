@@ -26,7 +26,8 @@ use std::{fmt, io, thread};
 use axum::Router;
 use axum::body::Bytes;
 use axum::extract::ws::{Message, WebSocket, WebSocketUpgrade};
-use axum::extract::{FromRequest, Path as UrlPath, Query, Request};
+use axum::extract::{FromRequest, FromRequestParts, Path as UrlPath, Query, Request};
+use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use axum::routing::{delete, get, post, put};
@@ -321,6 +322,12 @@ async fn change_accounts<T: Send + 'static>(
     .await
 }
 
+/// Sets an account's password; an empty one removes it.
+async fn save_password(user: &str, pw: Password) -> Result<Result<(), ConfError>, ApiError> {
+    let (group, user) = (settings().group, user.to_owned());
+    change_accounts(move |store| store.set_password(&group, UserRef::Named(&user), pw)).await
+}
+
 fn fingerprint(pw: &Password) -> String {
     hex(&Sha256::digest(serde_json::to_vec(pw).unwrap_or_default()))
 }
@@ -386,20 +393,21 @@ fn name_key(n: &str) -> String {
 fn name_taken(st: &mut State, user: &str, name: &str) -> bool {
     let key = name_key(name);
     // shortcut: reads every account's name, fine for a family-sized server; index the keys if that grows.
-    let users = config::store()
-        .description(&settings().group)
-        .ok()
-        .and_then(|d| d.users.clone())
-        .unwrap_or_default();
+    let group = config::store().description(&settings().group);
+    let accounts = group.iter().flat_map(|d| &d.users).flat_map(BTreeMap::keys);
     !key.is_empty()
-        && users
-            .keys()
+        && accounts
             .filter(|u| *u != user)
             .any(|u| name_key(u) == key || name_key(&st.user(u).name) == key)
 }
 
 fn now() -> OffsetDateTime {
     OffsetDateTime::now_utc()
+}
+
+/// Now, in ms since the epoch.
+fn now_ms() -> u64 {
+    (now().unix_timestamp_nanos() / 1_000_000) as u64
 }
 
 // ---------- HTTP helpers ----------
@@ -409,6 +417,10 @@ pub struct ApiError(StatusCode, String);
 
 fn err(code: StatusCode, m: impl Into<String>) -> ApiError {
     ApiError(code, m.into())
+}
+
+fn no_such_user() -> ApiError {
+    err(StatusCode::NOT_FOUND, "no such user")
 }
 
 fn internal(e: impl fmt::Display) -> ApiError {
@@ -484,8 +496,13 @@ fn session_auth(token: &str) -> Result<Auth, ApiError> {
     })
 }
 
-fn auth(headers: &HeaderMap) -> Result<Auth, ApiError> {
-    session_auth(&web::bearer(headers))
+/// A handler that takes one is for signed-in users only: anyone else gets 401.
+impl<S: Sync> FromRequestParts<S> for Auth {
+    type Rejection = ApiError;
+
+    async fn from_request_parts(parts: &mut Parts, _: &S) -> Result<Auth, ApiError> {
+        session_auth(&web::bearer(&parts.headers))
+    }
 }
 
 /// The most sessions an account keeps (its phones and browsers): each login makes one.
@@ -741,22 +758,25 @@ async fn verify(
     good.ok_or_else(|| err(StatusCode::UNAUTHORIZED, "wrong username or password"))
 }
 
+/// The answer to someone who signed in: their new session, and who they are.
+fn signed_in(user: &str, session: &str) -> ApiResult {
+    let Profile { name, avatar } = lock().profile(user);
+    ok(json!({"session": session, "username": user, "name": name, "avatar": avatar}))
+}
+
 async fn login(Sender(who): Sender, body: Bytes) -> ApiResult {
     let c: Credentials = parse(&body)?;
     let pw = verify(&settings().group, &c.username, c.password, who).await?;
     let session = new_session(&c.username, &pw);
-    let Profile { name, avatar } = lock().profile(&c.username);
-    ok(json!({"session": session, "username": c.username, "name": name, "avatar": avatar}))
+    signed_in(&c.username, &session)
 }
 
-async fn logout(headers: HeaderMap) -> ApiResult {
-    let a = auth(&headers)?;
+async fn logout(a: Auth) -> ApiResult {
     lock().revoke(|h, _| h == a.session);
     no_content()
 }
 
-async fn me(headers: HeaderMap) -> ApiResult {
-    let a = auth(&headers)?;
+async fn me(a: Auth) -> ApiResult {
     let mut st = lock();
     let Profile { name, avatar } = st.profile(&a.user);
     let d = st.user(&a.user);
@@ -780,8 +800,7 @@ struct SettingsChange {
 
 /// Everything the app's settings offer, which the back office can set too; the user's devices get a
 /// `settings` event.
-async fn set_settings(headers: HeaderMap, body: Bytes) -> ApiResult {
-    let a = auth(&headers)?;
+async fn set_settings(a: Auth, body: Bytes) -> ApiResult {
     change_settings(&a.user, &body)
 }
 
@@ -801,21 +820,11 @@ fn change_settings(user: &str, body: &Bytes) -> ApiResult {
     }
     let mut st = lock();
     let d = st.user(user);
-    if let Some(simple) = s.simple {
-        d.simple = simple;
-    }
-    if let Some(lang) = s.lang {
-        d.lang = lang;
-    }
-    if let Some(voice) = s.voice {
-        d.voice = voice;
-    }
-    if let Some(theme) = s.theme {
-        d.theme = theme;
-    }
-    if let Some(clock) = s.clock {
-        d.clock = clock;
-    }
+    d.simple = s.simple.unwrap_or(d.simple);
+    d.lang = s.lang.unwrap_or(d.lang);
+    d.voice = s.voice.unwrap_or(d.voice);
+    d.theme = s.theme.unwrap_or(d.theme);
+    d.clock = s.clock.unwrap_or(d.clock);
     d.say = s.say.or(d.say);
     d.flash = s.flash.or(d.flash);
     let other_night = s.night.filter(|n| *n != d.night);
@@ -847,8 +856,7 @@ struct TimezoneChange {
 
 /// The time zone the user's device is in, which it tells whenever it connects. Only people who have
 /// each other as contacts see it, as the time it is there.
-async fn set_timezone(headers: HeaderMap, body: Bytes) -> ApiResult {
-    let a = auth(&headers)?;
+async fn set_timezone(a: Auth, body: Bytes) -> ApiResult {
     let TimezoneChange { timezone } = parse(&body)?;
     // Such as "Asia/Tehran". The browser showing the time knows which zones there are.
     if timezone.is_empty()
@@ -876,8 +884,7 @@ struct NameChange {
 }
 
 /// Sets the name others see; empty goes back to the username.
-async fn set_name(headers: HeaderMap, body: Bytes) -> ApiResult {
-    let a = auth(&headers)?;
+async fn set_name(a: Auth, body: Bytes) -> ApiResult {
     rename(&a.user, &body)
 }
 
@@ -940,19 +947,16 @@ async fn claim(body: Bytes) -> ApiResult {
     }
     // Gone from the disk before the password is set: after a crash it would sign in without it.
     // Whole: a request dropped while it waits would leave the invite used and no password.
-    let (g, u, p) = (group.clone(), c.username.clone(), pw.clone());
+    let (u, p) = (c.username.clone(), pw.clone());
     whole(async move {
         blocking(store::written).await?;
-        change_accounts(move |store| store.set_password(&g, UserRef::Named(&u), p))
-            .await?
-            .map_err(internal)?;
+        save_password(&u, p).await?.map_err(internal)?;
         log::info!("Calls: an account chose its password with an invite");
         Ok(())
     })
     .await??;
     let session = new_session(&c.username, &pw);
-    let Profile { name, avatar } = lock().profile(&c.username);
-    ok(json!({"session": session, "username": c.username, "name": name, "avatar": avatar}))
+    signed_in(&c.username, &session)
 }
 
 #[derive(Deserialize)]
@@ -994,8 +998,7 @@ async fn sign_in(body: Bytes) -> ApiResult {
     // out once the link is gone from the disk: after a crash it would sign in again.
     let session = new_session(&c.username, &pw);
     blocking(store::written).await?;
-    let Profile { name, avatar } = lock().profile(&c.username);
-    ok(json!({"session": session, "username": c.username, "name": name, "avatar": avatar}))
+    signed_in(&c.username, &session)
 }
 
 const MAX_AVATAR: usize = 256 * 1024;
@@ -1030,10 +1033,10 @@ fn jpeg_size(b: &[u8]) -> Option<(u16, u16)> {
 }
 
 /// A JPEG of at most 256 KiB and 2048 pixels a side, kept as sent: the server reads only its
-/// size, and serves it only as image/jpeg with nosniff.
-async fn set_avatar(headers: HeaderMap, body: Bytes) -> ApiResult {
-    let a = auth(&headers)?;
-    store_avatar(&a.user, body).await
+/// size, and serves it only as image/jpeg with nosniff. The picture is read before anyone is refused:
+/// a connection closed in the middle of it would lose the answer.
+async fn set_avatar(a: Result<Auth, ApiError>, body: Bytes) -> ApiResult {
+    store_avatar(&a?.user, body).await
 }
 
 async fn store_avatar(user: &str, body: Bytes) -> ApiResult {
@@ -1071,22 +1074,21 @@ async fn store_avatar(user: &str, body: Bytes) -> ApiResult {
     if account(&settings().group, user).is_none() {
         // Deleted meanwhile: nothing of it stays.
         store::remove_file(&file);
-        return Err(err(StatusCode::NOT_FOUND, "no such user"));
+        return Err(no_such_user());
     }
     if !file.exists() {
         // Removed meanwhile (`DELETE avatar`), after this was written: that came last.
         return ok(json!({"avatar": st.user(user).avatar}));
     }
     let d = st.user(user);
-    d.avatar = ((now().unix_timestamp_nanos() / 1_000_000) as u64).max(d.avatar + 1);
+    d.avatar = now_ms().max(d.avatar + 1);
     let version = d.avatar;
     st.save_user(user);
     profile_changed(&mut st, user);
     ok(json!({"avatar": version}))
 }
 
-async fn del_avatar(headers: HeaderMap) -> ApiResult {
-    let a = auth(&headers)?;
+async fn del_avatar(a: Auth) -> ApiResult {
     remove_avatar(&a.user)
 }
 
@@ -1104,8 +1106,7 @@ fn remove_avatar(user: &str) -> ApiResult {
 
 /// Any account's picture, to any signed-in user (as names are).  Clients ask for
 /// `?v=<version>`, so a response can be cached for good.
-async fn get_avatar(headers: HeaderMap, UrlPath(name): UrlPath<String>) -> ApiResult {
-    auth(&headers)?;
+async fn get_avatar(_: Auth, UrlPath(name): UrlPath<String>) -> ApiResult {
     let none = || err(StatusCode::NOT_FOUND, "no picture");
     if !valid_username(&name) {
         return Err(none());
@@ -1145,8 +1146,7 @@ struct PasswordChange {
 }
 
 /// Revokes the user's other sessions; this one stays valid.
-async fn change_password(Sender(who): Sender, headers: HeaderMap, body: Bytes) -> ApiResult {
-    let a = auth(&headers)?;
+async fn change_password(Sender(who): Sender, a: Auth, body: Bytes) -> ApiResult {
     let p: PasswordChange = parse(&body)?;
     check_password(&p.new)?;
     let group = settings().group;
@@ -1157,8 +1157,7 @@ async fn change_password(Sender(who): Sender, headers: HeaderMap, body: Bytes) -
         return Err(accounts_fixed());
     }
     let pw = hash_password(p.new).await?;
-    let (g, u, pp) = (group, a.user.clone(), pw.clone());
-    change_accounts(move |store| store.set_password(&g, UserRef::Named(&u), pp))
+    save_password(&a.user, pw.clone())
         .await?
         .map_err(internal)?;
     let mut st = lock();
@@ -1170,8 +1169,7 @@ async fn change_password(Sender(who): Sender, headers: HeaderMap, body: Bytes) -
     no_content()
 }
 
-async fn contacts(headers: HeaderMap) -> ApiResult {
-    let a = auth(&headers)?;
+async fn contacts(a: Auth) -> ApiResult {
     let group = settings().group;
     let mut st = lock();
     let list = st.user(&a.user).contacts.clone();
@@ -1198,8 +1196,7 @@ async fn contacts(headers: HeaderMap) -> ApiResult {
     ok(json!(v))
 }
 
-async fn add_contact(headers: HeaderMap, UrlPath(name): UrlPath<String>) -> ApiResult {
-    let a = auth(&headers)?;
+async fn add_contact(a: Auth, UrlPath(name): UrlPath<String>) -> ApiResult {
     add_contact_of(&a.user, &name)
 }
 
@@ -1209,7 +1206,7 @@ fn add_contact_of(user: &str, name: &str) -> ApiResult {
         return Err(err(StatusCode::BAD_REQUEST, "that's you"));
     }
     if !valid_username(name) || account(&settings().group, name).is_none() {
-        return Err(err(StatusCode::NOT_FOUND, "no such user"));
+        return Err(no_such_user());
     }
     let mut st = lock();
     let d = st.user(user);
@@ -1221,8 +1218,7 @@ fn add_contact_of(user: &str, name: &str) -> ApiResult {
     no_content()
 }
 
-async fn del_contact(headers: HeaderMap, UrlPath(name): UrlPath<String>) -> ApiResult {
-    let a = auth(&headers)?;
+async fn del_contact(a: Auth, UrlPath(name): UrlPath<String>) -> ApiResult {
     del_contact_of(&a.user, &name)
 }
 
@@ -1238,8 +1234,7 @@ fn del_contact_of(user: &str, name: &str) -> ApiResult {
     no_content()
 }
 
-async fn history(headers: HeaderMap) -> ApiResult {
-    let a = auth(&headers)?;
+async fn history(a: Auth) -> ApiResult {
     let mut st = lock();
     let h = st.user(&a.user).history.clone();
     // The peer's current name, not the one at the time of the call.
@@ -1275,8 +1270,7 @@ struct PushRegistration {
 /// The most devices an account gets its calls on.
 const MAX_PUSH_TOKENS: usize = 8;
 
-async fn add_push(headers: HeaderMap, body: Bytes) -> ApiResult {
-    let a = auth(&headers)?;
+async fn add_push(a: Auth, headers: HeaderMap, body: Bytes) -> ApiResult {
     let p: PushRegistration = parse(&body)?;
     // Firebase gives no format for its tokens: at least text without spaces, as it sends them.
     if p.token.is_empty() || p.token.len() > 4096 || !p.token.bytes().all(|b| b.is_ascii_graphic())
@@ -1319,7 +1313,6 @@ async fn add_push(headers: HeaderMap, body: Bytes) -> ApiResult {
             st.save_user(&u);
         }
     }
-    let registered = (now().unix_timestamp_nanos() / 1_000_000) as u64;
     let d = st.user(&a.user);
     // Android 1.0 sent no version and can't update itself, so it was reinstalled by hand: once a newer app
     // registers, the user's version-less entries are leftovers that would never check in again.
@@ -1335,7 +1328,7 @@ async fn add_push(headers: HeaderMap, body: Bytes) -> ApiResult {
         server: server_url(&headers),
         version,
         device: p.device,
-        registered,
+        registered: now_ms(),
     });
     // The oldest go: pushes are sent in turn, so one account's pile would delay everyone's ringing.
     let extra = d.push.len().saturating_sub(MAX_PUSH_TOKENS);
@@ -1344,8 +1337,7 @@ async fn add_push(headers: HeaderMap, body: Bytes) -> ApiResult {
     no_content()
 }
 
-async fn del_push(headers: HeaderMap, UrlPath(token): UrlPath<String>) -> ApiResult {
-    let a = auth(&headers)?;
+async fn del_push(a: Auth, UrlPath(token): UrlPath<String>) -> ApiResult {
     drop_push_token(&a.user, &token);
     no_content()
 }
@@ -1534,15 +1526,14 @@ struct NewCall {
 const CALLS_AT_ONCE: f64 = 20.0;
 const CALL_EVERY: Duration = Duration::from_secs(6);
 
-async fn new_call(headers: HeaderMap, body: Bytes) -> ApiResult {
-    let a = auth(&headers)?;
+async fn new_call(a: Auth, body: Bytes) -> ApiResult {
     let c: NewCall = parse(&body)?;
     let group = settings().group;
     if c.to == a.user {
         return Err(err(StatusCode::BAD_REQUEST, "you can't call yourself"));
     }
     if !valid_username(&c.to) || account(&group, &c.to).is_none() {
-        return Err(err(StatusCode::NOT_FOUND, "no such user"));
+        return Err(no_such_user());
     }
     let id = random(16);
     let t = now();
@@ -1697,16 +1688,10 @@ async fn ring_timer(id: String, ring: Duration) {
 fn finish(mut st: MutexGuard<'_, State>, id: &str, status: Status, by: Option<&str>) {
     let Some(c) = st.calls.remove(id) else { return };
     let t = now();
-    let mut ended: Vec<String> = [&c.caller, &c.callee]
-        .into_iter()
-        .filter(|u| !c.left.contains(u))
-        .cloned()
-        .collect();
-    for a in c.added.iter().filter(|a| a.state == AddedState::Joined) {
-        if !ended.contains(&a.user) {
-            ended.push(a.user.clone());
-        }
-    }
+    let ended = match c.answered {
+        Some(_) => c.joined(),
+        None => vec![c.caller.clone(), c.callee.clone()],
+    };
     let ev = match status {
         Status::Completed => json!({"type": "ended", "id": id}),
         _ => json!({"type": status, "id": id}),
@@ -1798,11 +1783,10 @@ fn no_such_call() -> ApiError {
 }
 
 async fn call_action(
-    headers: HeaderMap,
+    a: Auth,
     UrlPath((id, action)): UrlPath<(String, String)>,
     body: Bytes,
 ) -> ApiResult {
-    let a = auth(&headers)?;
     let action = Action::parse(&action);
     // The answerer's pass first, without the lock (see new_token), if it rings for them.
     let group = match action {
@@ -1857,10 +1841,7 @@ fn act(
     };
     let callee = c.callee == a.user;
     let added = c.added.iter().find(|x| x.user == a.user).map(|x| x.state);
-    let ringing_for_me = match added {
-        Some(s) => s == AddedState::Ringing,
-        None => callee && c.answered.is_none(),
-    };
+    let ringing_for_me = c.ringing_for(&a.user);
     let in_call = c.joined().contains(&a.user);
     let conflict = |m: &str| -> ApiResult { Err(err(StatusCode::CONFLICT, m)) };
     let r = match action {
@@ -1868,10 +1849,12 @@ fn act(
             conflict("only the callee can do that")
         }
         Action::Accept | Action::Decline if !ringing_for_me => conflict("the call is not ringing"),
-        Action::Cancel if a.user != c.caller || added.is_some() => {
+        Action::Cancel | Action::Louder if a.user != c.caller || added.is_some() => {
             conflict("only the caller can do that")
         }
-        Action::Cancel if c.answered.is_some() => conflict("the call is not ringing"),
+        Action::Cancel | Action::Louder if c.answered.is_some() => {
+            conflict("the call is not ringing")
+        }
         Action::End | Action::Add if c.answered.is_none() => {
             conflict("the call has not been answered")
         }
@@ -1907,10 +1890,6 @@ fn act(
         Action::Add => add(st, id, a, body),
         Action::Ringer if !callee || !ringing_for_me => conflict("the call is not ringing"),
         Action::Ringer => ringer(st, id, body),
-        Action::Louder if a.user != c.caller || added.is_some() => {
-            conflict("only the caller can do that")
-        }
-        Action::Louder if c.answered.is_some() => conflict("the call is not ringing"),
         Action::Louder => louder(st, id, a),
     };
     (r, pass)
@@ -1931,9 +1910,7 @@ fn ringer(mut st: MutexGuard<'_, State>, id: &str, body: &Bytes) -> ApiResult {
     let Some(new) = Ringer::parse(&r.ringer) else {
         return Err(err(StatusCode::BAD_REQUEST, "unknown ringer"));
     };
-    let Some(c) = st.calls.get_mut(id) else {
-        return Err(no_such_call());
-    };
+    let c = st.calls.get_mut(id).ok_or_else(no_such_call)?;
     if c.ringer.is_some_and(|old| old > new) {
         return no_content();
     }
@@ -1948,9 +1925,7 @@ fn ringer(mut st: MutexGuard<'_, State>, id: &str, body: &Bytes) -> ApiResult {
 /// (docs/calls-api.md, Ring status): only someone in the callee's contacts, once a call, and not in
 /// their night.
 fn louder(mut st: MutexGuard<'_, State>, id: &str, a: &Auth) -> ApiResult {
-    let Some(c) = st.calls.get(id) else {
-        return Err(no_such_call());
-    };
+    let c = st.calls.get(id).ok_or_else(no_such_call)?;
     let (callee, video, started, louder) = (c.callee.clone(), c.video, c.started, c.louder);
     let them = st.user(&callee);
     if !them.contacts.contains(&a.user) {
@@ -2051,13 +2026,8 @@ fn leave(mut st: MutexGuard<'_, State>, id: &str, user: &str) {
         Some(a) => a.state = AddedState::Left,
         None => c.left.push(user.to_owned()),
     }
-    let theirs: Vec<String> = c
-        .tokens
-        .iter()
-        .filter(|p| p.user == user)
-        .map(|p| p.token.clone())
-        .collect();
-    c.tokens.retain(|p| p.user != user);
+    let theirs = c.tokens.extract_if(.., |p| p.user == user);
+    let theirs: Vec<String> = theirs.map(|p| p.token).collect();
     let t = now();
     st.update_history(user, id, |e| {
         e.status = Status::Completed;
@@ -2072,24 +2042,20 @@ fn leave(mut st: MutexGuard<'_, State>, id: &str, user: &str) {
 /// Takes someone out of every call, as if they'd hung up, or declined or cancelled one still
 /// ringing: their account is deleted, or its password reset.  Takes the lock and gives it back.
 pub(super) fn out_of_calls(mut st: MutexGuard<'_, State>, user: &str) {
-    enum Out {
-        Leave,
-        Decline,
-        Finish(Status),
-    }
     let ids: Vec<String> = st.calls.keys().cloned().collect();
     for id in ids {
-        let out = match st.calls.get(&id) {
-            Some(c) if c.joined().iter().any(|u| u == user) => Out::Leave,
-            Some(c) if c.ringing_added().any(|a| a.user == user) => Out::Decline,
-            Some(c) if c.answered.is_none() && c.caller == user => Out::Finish(Status::Cancelled),
-            Some(c) if c.answered.is_none() && c.callee == user => Out::Finish(Status::Declined),
+        match st.calls.get(&id) {
+            Some(c) if c.joined().iter().any(|u| u == user) => leave(st, &id, user),
+            Some(c) if c.ringing_added().any(|a| a.user == user) => {
+                not_joining(st, &id, user, Status::Declined, None)
+            }
+            Some(c) if c.answered.is_none() && c.caller == user => {
+                finish(st, &id, Status::Cancelled, None)
+            }
+            Some(c) if c.answered.is_none() && c.callee == user => {
+                finish(st, &id, Status::Declined, None)
+            }
             _ => continue,
-        };
-        match out {
-            Out::Leave => leave(st, &id, user),
-            Out::Decline => not_joining(st, &id, user, Status::Declined, None),
-            Out::Finish(s) => finish(st, &id, s, None),
         }
         st = lock();
     }
@@ -2108,12 +2074,10 @@ struct AddPerson {
 fn add(mut st: MutexGuard<'_, State>, id: &str, a: &Auth, body: &Bytes) -> ApiResult {
     let p: AddPerson = parse(body)?;
     if !valid_username(&p.to) || account(&settings().group, &p.to).is_none() {
-        return Err(err(StatusCode::NOT_FOUND, "no such user"));
+        return Err(no_such_user());
     }
     let busy = st.calls.values().any(|x| x.rings(&p.to));
-    let Some(c) = st.calls.get_mut(id) else {
-        return Err(no_such_call());
-    };
+    let c = st.calls.get_mut(id).ok_or_else(no_such_call)?;
     let joined = c.joined();
     if joined.contains(&p.to) || c.ringing_added().any(|x| x.user == p.to) {
         return Err(err(StatusCode::CONFLICT, "already in the call"));
@@ -2223,9 +2187,7 @@ fn not_joining(
 
 /// Someone added joins: their pass to the call's group (`token`); everyone's history names them.
 fn accept_added(mut st: MutexGuard<'_, State>, id: &str, a: &Auth, token: &str) -> ApiResult {
-    let Some(c) = st.calls.get_mut(id) else {
-        return Err(no_such_call());
-    };
+    let c = st.calls.get_mut(id).ok_or_else(no_such_call)?;
     let group = c.group.clone();
     let t = now();
     c.tokens.push(Pass {
@@ -2257,9 +2219,7 @@ fn accept_added(mut st: MutexGuard<'_, State>, id: &str, a: &Auth, token: &str) 
 }
 
 fn accept(mut st: MutexGuard<'_, State>, id: &str, a: &Auth, token: &str) -> ApiResult {
-    let Some(c) = st.calls.get_mut(id) else {
-        return Err(no_such_call());
-    };
+    let c = st.calls.get_mut(id).ok_or_else(no_such_call)?;
     let group = c.group.clone();
     let t = now();
     c.answered = Some(t);
@@ -2429,7 +2389,7 @@ fn disconnect(user: &str, id: u64) {
     if list.is_empty() {
         st.conns.remove(user);
         if account(&settings().group, user).is_some() {
-            st.user(user).seen = (now().unix_timestamp_nanos() / 1_000_000) as u64;
+            st.user(user).seen = now_ms();
             st.save_user(user);
         }
         presence(&mut st, user, false);

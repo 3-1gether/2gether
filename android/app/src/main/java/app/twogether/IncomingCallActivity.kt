@@ -147,8 +147,6 @@ class IncomingCallActivity : ComponentActivity() {
     companion object {
         private const val KEY_SIMPLE = "incoming.simple"
 
-        private fun prefs(context: Context) = context.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE)
-
         /** Simple mode, as the calls page last said. */
         fun setSimple(context: Context, on: Boolean) = prefs(context).edit().putBoolean(KEY_SIMPLE, on).apply()
     }

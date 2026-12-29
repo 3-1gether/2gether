@@ -144,10 +144,7 @@ pub fn configured() -> bool {
 }
 
 fn unix_now() -> u64 {
-    SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs()
+    super::now().unix_timestamp().unsigned_abs()
 }
 
 struct Job {

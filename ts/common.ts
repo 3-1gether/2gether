@@ -1,4 +1,5 @@
-// What the calls app and the back office share: finding elements, and checking data from outside.
+// What the calls app and the back office share: finding elements, asking the server and checking what comes from
+// outside. Each has its own `API`, `session` and `t()`.
 
 'use strict';
 
@@ -35,10 +36,9 @@ function el<K extends keyof HTMLElementTagNameMap>(tag: K, className?: string, t
     return e;
 }
 
-/** The windows (dialogs) that are open. */
-const openDialogs = () => findAll(document, 'dialog[open]', HTMLDialogElement);
+/** The windows (dialogs) that are open; the one on top, opened last, comes last. */
+const openDialogs = () => findAll(document, 'dialog[open]', HTMLDialogElement).sort((a, b) => Number(a.dataset.order) - Number(b.dataset.order));
 
-// Which one is on top: the one opened last.
 let dialogOrder = 0;
 function openDialog(d: HTMLDialogElement) {
     d.dataset.order = String(++dialogOrder);
@@ -48,6 +48,48 @@ function openDialog(d: HTMLDialogElement) {
     d.classList.toggle('theme-dark', over);
     d.showModal();
 }
+
+let toastTimer: number | undefined;
+function hideToast() {
+    clearTimeout(toastTimer);
+    $('toast').hidden = true;
+}
+function toast(message: string) {
+    let t = $('toast');
+    // Into the open window, if any: behind it a message is dimmed, and a screen reader skips it.
+    (openDialogs().at(-1) ?? document.body).append(t);
+    t.textContent = message;
+    t.hidden = false;
+    clearTimeout(toastTimer);
+    toastTimer = setTimeout(hideToast, 4000);
+}
+
+/* ---------- what the browser keeps ---------- */
+
+function load(key: string): string | null {
+    try {
+        return localStorage.getItem(key);
+    } catch {
+        return null;
+    }
+}
+
+function save(key: string, value: string | null) {
+    try {
+        if(value === null)
+            localStorage.removeItem(key);
+        else
+            localStorage.setItem(key, value);
+    } catch(e) {
+        console.warn(e);
+    }
+}
+
+/* ---------- days ---------- */
+
+const DAY_MS = 86400000;
+const isToday = (d: Date) => d.toDateString() === new Date().toDateString();
+const isYesterday = (d: Date) => d.toDateString() === new Date(Date.now() - DAY_MS).toDateString();
 
 /* ---------- data from outside ----------
    What the server, the app or another device sends is `unknown` until one of these has looked at it.
@@ -115,6 +157,22 @@ const messageOf = (e: unknown): string => isRecord(e) && typeof e.message === 's
 
 const statusOf = (e: unknown): number => e instanceof ApiError ? e.status : 0;
 
+/** Asks the server, as whoever is signed in: its answer, and the JSON in it (null without any). */
+async function request(method: string, path: string, body?: unknown): Promise<{r: Response, data: unknown}> {
+    let headers: Record<string, string> = {};
+    if(session)
+        headers.Authorization = `Bearer ${session}`;
+    if(body !== undefined)
+        headers['Content-Type'] = body instanceof Blob ? body.type : 'application/json';
+    let r: Response;
+    try {
+        r = await fetch(API + path, {method, headers, body: body === undefined || body instanceof Blob ? body : JSON.stringify(body)});
+    } catch {
+        throw new ApiError(0, t("Couldn't reach the server. Check your internet connection and try again."));
+    }
+    return {r, data: r.status === 204 ? null : await r.json().catch(() => null)};
+}
+
 /* ---------- an account's settings, in the app and in the back office ---------- */
 
 interface Night {
@@ -146,3 +204,6 @@ const readSettings = (x: unknown): Settings => {
         night: readNight(o.night), say: maybe(o.say, asFlag) ?? null, flash: maybe(o.flash, asFlag) ?? null,
     };
 };
+
+/** What the window for the night has chosen. */
+const chosenNight = (): Night => ({from: Number($select('night-from').value), to: Number($select('night-to').value)});

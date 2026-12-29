@@ -1,4 +1,4 @@
-// Profile photos, for the calls app's settings and the back office.
+// Profile photos, in the calls app and the back office: showing them, and cropping a new one.
 
 'use strict';
 
@@ -21,6 +21,50 @@ function tint(e: HTMLElement, name: string) {
     let [h, l] = nameColour(name);
     e.style.setProperty('--h', String(h));
     e.style.setProperty('--l', `${l}%`);
+}
+
+/** Object URLs of pictures by "username:version"; fetched with the session, so not an <img src>. */
+const pictures = new Map<string, Promise<string | null>>();
+
+function picture(username: string, version: number): Promise<string | null> {
+    let key = `${username}:${version}`;
+    let url = pictures.get(key);
+    if(!url) {
+        url = fetch(`${API}avatars/${encodeURIComponent(username)}?v=${version}`, {headers: {Authorization: `Bearer ${session}`}})
+            .then(r => r.ok ? r.blob() : Promise.reject(new Error(String(r.status))))
+            .then(b => URL.createObjectURL(b), () => {
+                pictures.delete(key); // try again next time
+                return null;
+            });
+        pictures.set(key, url);
+    }
+    return url;
+}
+
+/** The user's picture if they have one (version > 0), over the initial of their label. */
+function setAvatar(e: HTMLElement, label: string, username: string, version: number) {
+    e.textContent = [...label][0] || '?';
+    tint(e, label);
+    let key = version ? `${username}:${version}` : '';
+    e.dataset.picture = key;
+    if(key)
+        picture(username, version).then(url => {
+            if(url && e.dataset.picture === key) {
+                let img = el('img');
+                img.alt = '';
+                img.src = url;
+                e.prepend(img);
+            }
+        });
+}
+
+function avatar(label: string, username: string, version: number, online?: boolean) {
+    let a = el('span', 'avatar');
+    a.setAttribute('aria-hidden', 'true');
+    setAvatar(a, label, username, version);
+    if(online !== undefined)
+        a.append(el('span', 'dot' + (online ? ' online' : '')));
+    return a;
 }
 
 /** Asks which square of the picture to keep (the middle one at first): the square as a JPEG,

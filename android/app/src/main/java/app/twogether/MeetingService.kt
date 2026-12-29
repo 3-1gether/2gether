@@ -32,14 +32,7 @@ class MeetingService : Service() {
             if (granted(Manifest.permission.CAMERA)) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_CAMERA
         }
         if (projecting) types = types or ServiceInfo.FOREGROUND_SERVICE_TYPE_MEDIA_PROJECTION
-        startForeground(
-            NOTIFICATION_ID,
-            notification(
-                getString(R.string.in_call),
-                if (projecting) getString(R.string.sharing_screen) else null,
-            ),
-            types,
-        )
+        startForeground(NOTIFICATION_ID, notification(), types)
         onProjecting?.let {
             onProjecting = null
             it()
@@ -49,7 +42,7 @@ class MeetingService : Service() {
 
     private fun granted(p: String) = ContextCompat.checkSelfPermission(this, p) == PackageManager.PERMISSION_GRANTED
 
-    private fun notification(title: String, text: String?): Notification {
+    private fun notification(): Notification {
         val manager = getSystemService(NotificationManager::class.java)
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL, getString(R.string.channel_name), NotificationManager.IMPORTANCE_LOW)
@@ -70,8 +63,8 @@ class MeetingService : Service() {
         }
         return builder
             .setSmallIcon(R.drawable.ic_call)
-            .setContentTitle(title)
-            .setContentText(text)
+            .setContentTitle(getString(R.string.in_call))
+            .setContentText(if (projecting) getString(R.string.sharing_screen) else null)
             .setContentIntent(open)
             .setOngoing(true)
             .setCategory(Notification.CATEGORY_CALL)
@@ -88,7 +81,7 @@ class MeetingService : Service() {
         /** "In a call". */
         fun start(context: Context) {
             running = true
-            ContextCompat.startForegroundService(context, Intent(context, MeetingService::class.java))
+            refresh(context)
         }
 
         /** Re-claims service types after the user granted camera or microphone. */
@@ -100,8 +93,7 @@ class MeetingService : Service() {
         fun startProjection(context: Context, ready: () -> Unit) {
             projecting = true
             onProjecting = ready
-            running = true
-            ContextCompat.startForegroundService(context, Intent(context, MeetingService::class.java))
+            start(context)
         }
 
         fun stopProjection(context: Context) {

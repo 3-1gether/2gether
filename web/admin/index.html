@@ -17,6 +17,7 @@
 <script src="/admin/admin.js" defer></script>
 </head>
 <body>
+<svg hidden><symbol id="x" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></symbol></svg>
 
 <section id="in-app" class="auth" hidden>
   <span class="brand"><img class="logo" src="/favicon.svg" alt="" width="26" height="26">2gether</span>
@@ -92,7 +93,7 @@
 
 <dialog id="server-dialog" class="dialog" aria-labelledby="server-dialog-title">
   <form id="server-form" class="dialog-form" method="dialog">
-    <button type="button" id="server-close" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+    <button type="button" id="server-close" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg aria-hidden="true"><use href="#x"/></svg></button>
     <h2 id="server-dialog-title">Name this server</h2>
     <p class="muted">Every server needs a name. It shows in everyone's 2gether app, in Settings, so
       they know which server they're on: for example "Our family".</p>
@@ -114,7 +115,7 @@
 </dialog>
 <dialog id="add-dialog" class="dialog" aria-labelledby="add-title">
   <form id="add-form" class="dialog-form" method="dialog">
-    <button type="button" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+    <button type="button" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg aria-hidden="true"><use href="#x"/></svg></button>
     <h2 id="add-title">Add account</h2>
     <div class="field"><label for="add-username">Username</label><input id="add-username" autocapitalize="none" spellcheck="false" autocomplete="off" required></div>
     <div class="field"><label for="add-name">Name (optional)</label><input id="add-name" maxlength="64" autocomplete="off"></div>
@@ -127,7 +128,7 @@
 
 <dialog id="added-dialog" class="dialog" aria-labelledby="added-title">
   <form class="dialog-form" method="dialog">
-    <button type="button" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+    <button type="button" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg aria-hidden="true"><use href="#x"/></svg></button>
     <h2 id="added-title"></h2>
     <p class="muted">Which link do you want to send them? You can also do this later.</p>
     <div class="settings-card">
@@ -139,7 +140,7 @@
 
 <dialog id="link-dialog" class="dialog" aria-labelledby="link-title">
   <form class="dialog-form" method="dialog">
-    <button type="button" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+    <button type="button" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg aria-hidden="true"><use href="#x"/></svg></button>
     <h2 id="link-title">Invite link</h2>
     <p id="link-text" class="muted"></p>
     <input id="link-url" readonly dir="ltr" aria-labelledby="link-title">
@@ -156,7 +157,7 @@
 
 <dialog id="account-dialog" class="dialog" aria-labelledby="account-name">
   <form class="dialog-form" method="dialog">
-    <button type="button" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+    <button type="button" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg aria-hidden="true"><use href="#x"/></svg></button>
     <div class="account-head">
       <span id="account-avatar" class="avatar" aria-hidden="true"></span>
       <div class="row-main">
@@ -208,7 +209,7 @@
 
 <dialog id="tap-dialog" class="dialog" aria-labelledby="tap-title">
   <form class="dialog-form" method="dialog">
-    <button type="button" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+    <button type="button" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg aria-hidden="true"><use href="#x"/></svg></button>
     <h2 id="tap-title">Tapping a photo starts</h2>
     <fieldset class="choices" aria-labelledby="tap-title">
       <div class="choice"><input type="radio" name="tap" id="tap-video" value="video"><label for="tap-video">A video call</label></div>
@@ -219,7 +220,7 @@
 
 <dialog id="night-dialog" class="dialog" aria-labelledby="night-title">
   <form id="night-form" class="dialog-form" method="dialog">
-    <button type="button" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+    <button type="button" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg aria-hidden="true"><use href="#x"/></svg></button>
     <h2 id="night-title">Night</h2>
     <p class="muted">Their contacts see a moon then, are asked before they call, and can't make their phone ring louder. Choose the same time twice for no night.</p>
     <div class="night-hours">
@@ -235,7 +236,7 @@
 
 <dialog id="theme-dialog" class="dialog" aria-labelledby="theme-title">
   <form class="dialog-form" method="dialog">
-    <button type="button" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+    <button type="button" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg aria-hidden="true"><use href="#x"/></svg></button>
     <h2 id="theme-title">Theme</h2>
     <fieldset class="choices" aria-labelledby="theme-title">
       <div class="choice"><input type="radio" name="theme" id="theme-system" value="system"><label for="theme-system">The phone's theme</label></div>
@@ -247,7 +248,7 @@
 
 <dialog id="lang-dialog" class="dialog" aria-labelledby="lang-title">
   <form class="dialog-form" method="dialog">
-    <button type="button" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+    <button type="button" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg aria-hidden="true"><use href="#x"/></svg></button>
     <h2 id="lang-title">Language</h2>
     <fieldset class="choices" aria-labelledby="lang-title">
       <div class="choice"><input type="radio" name="lang" id="lang-system" value="system"><label for="lang-system">The phone's language</label></div>
@@ -259,7 +260,7 @@
 
 <dialog id="clock-dialog" class="dialog" aria-labelledby="clock-title">
   <form class="dialog-form" method="dialog">
-    <button type="button" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+    <button type="button" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg aria-hidden="true"><use href="#x"/></svg></button>
     <h2 id="clock-title">Show the time in</h2>
     <fieldset class="choices" aria-labelledby="clock-title">
       <div class="choice"><input type="radio" name="clock" id="clock-system" value="system"><label for="clock-system">Usual for the language</label></div>
@@ -271,7 +272,7 @@
 
 <dialog id="contacts-dialog" class="dialog" aria-labelledby="contacts-title">
   <form id="contacts-form" class="dialog-form" method="dialog">
-    <button type="button" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+    <button type="button" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg aria-hidden="true"><use href="#x"/></svg></button>
     <h2 id="contacts-title"></h2>
     <p class="muted">In this order on their phone in simple mode.</p>
     <ul id="contact-list" class="list"></ul>
@@ -285,7 +286,7 @@
 
 <dialog id="rename-dialog" class="dialog" aria-labelledby="rename-title">
   <form id="rename-form" class="dialog-form" method="dialog">
-    <button type="button" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+    <button type="button" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg aria-hidden="true"><use href="#x"/></svg></button>
     <h2 id="rename-title">Rename</h2>
     <div class="field"><label for="rename-input">Name</label><input id="rename-input" maxlength="64" autocomplete="off"></div>
     <p id="rename-error" class="error" role="alert"></p>
@@ -297,7 +298,7 @@
 
 <dialog id="password-dialog" class="dialog" aria-labelledby="password-title">
   <form id="password-form" class="dialog-form" method="dialog">
-    <button type="button" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+    <button type="button" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg aria-hidden="true"><use href="#x"/></svg></button>
     <h2 id="password-title"></h2>
     <p id="password-text" class="muted"></p>
     <div class="field"><label for="password-input">New password</label><input id="password-input" type="password" minlength="8" required autocomplete="new-password" dir="ltr"></div>
@@ -311,7 +312,7 @@
 
 <dialog id="confirm-dialog" class="dialog" aria-labelledby="confirm-text">
   <form class="dialog-form" method="dialog">
-    <button type="button" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M18 6 6 18"/><path d="m6 6 12 12"/></svg></button>
+    <button type="button" class="icon-btn subtle dialog-close" data-close aria-label="Close" title="Close"><svg aria-hidden="true"><use href="#x"/></svg></button>
     <p id="confirm-text"></p>
     <div class="dialog-actions">
       <button id="confirm-ok" type="button" class="btn danger"></button>

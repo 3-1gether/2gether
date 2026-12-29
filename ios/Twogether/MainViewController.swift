@@ -5,10 +5,10 @@ import UIKit
 import WebKit
 
 /// A thin shell around the server's web UI, as on Android: it adds what a browser tab lacks on a
-/// phone (ringing while closed, calls on the lock screen, file transfer) and leaves everything
+/// phone (ringing while closed, calls on the lock screen) and leaves everything
 /// else to the web page.
 final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDelegate, WKScriptMessageHandler,
-    WKDownloadDelegate, UITextFieldDelegate {
+    UITextFieldDelegate {
     static let keyTheme = "theme"
     private static let keyServer = "server"
     /// The one server the user let use the camera and microphone.
@@ -73,7 +73,6 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
     /// Connecting from the server picker: a failure shows it again.
     private var fromPicker = false
     private var failedUrl: URL?
-    private var downloads: [ObjectIdentifier: URL] = [:]
 
     /// A call in the calls web app (TwogetherNative.callState).
     private(set) var inCall = false
@@ -169,7 +168,7 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
         // "family.example:443@evil.example" is evil.example.
         guard c.user == nil, c.password == nil else { return false }
         guard let url = c.url, let host = c.host, let scheme = c.scheme else { return false }
-        let name = host.contains(":") ? "[\(host)]" : host
+        let name = host.contains(":") && !host.hasPrefix("[") ? "[\(host)]" : host
         let authority = c.port.map { "\(name):\($0)" } ?? name
         let target = "\(scheme)://\(authority)/"
         if sameOrigin(target, server) {
@@ -494,7 +493,6 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
 
     func webView(_ webView: WKWebView, decidePolicyFor action: WKNavigationAction,
                  decisionHandler: @escaping (WKNavigationActionPolicy) -> Void) {
-        if action.shouldPerformDownload { return decisionHandler(.download) }
         guard let url = action.request.url, let scheme = url.scheme?.lowercased() else { return decisionHandler(.cancel) }
         if ["about", "blob", "data"].contains(scheme) || (["http", "https"].contains(scheme) && sameOrigin(url.absoluteString, server)) {
             return decisionHandler(.allow)
@@ -519,8 +517,7 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
             decisionHandler(.cancel)
             return showSetup(L("not_twogether"))
         }
-        let attachment = http?.value(forHTTPHeaderField: "Content-Disposition")?.lowercased().hasPrefix("attachment") == true
-        decisionHandler(attachment || !response.canShowMIMEType ? .download : .allow)
+        decisionHandler(.allow)
     }
 
     func webView(_ webView: WKWebView, didStartProvisionalNavigation navigation: WKNavigation!) {
@@ -575,38 +572,6 @@ final class MainViewController: UIViewController, WKNavigationDelegate, WKUIDele
             defaults.set(asking, forKey: Self.keyMediaServer)
             decisionHandler(.grant)
         })
-        show(alert)
-    }
-
-    // MARK: Downloads (none of the server's pages offers one now)
-
-    func webView(_ webView: WKWebView, navigationAction: WKNavigationAction, didBecome download: WKDownload) {
-        download.delegate = self
-    }
-
-    func webView(_ webView: WKWebView, navigationResponse: WKNavigationResponse, didBecome download: WKDownload) {
-        download.delegate = self
-    }
-
-    func download(_ download: WKDownload, decideDestinationUsing response: URLResponse, suggestedFilename: String,
-                  completionHandler: @escaping (URL?) -> Void) {
-        let dir = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString, isDirectory: true)
-        try? FileManager.default.createDirectory(at: dir, withIntermediateDirectories: true)
-        let file = dir.appendingPathComponent(suggestedFilename.isEmpty ? "download" : suggestedFilename)
-        downloads[ObjectIdentifier(download)] = file
-        completionHandler(file)
-    }
-
-    /// The user picks where to keep it (Files, iCloud Drive…): iOS has no shared Downloads folder.
-    func downloadDidFinish(_ download: WKDownload) {
-        guard let file = downloads.removeValue(forKey: ObjectIdentifier(download)) else { return }
-        (presentedViewController ?? self).present(UIDocumentPickerViewController(forExporting: [file], asCopy: false), animated: true)
-    }
-
-    func download(_ download: WKDownload, didFailWithError error: Error, resumeData: Data?) {
-        let name = downloads.removeValue(forKey: ObjectIdentifier(download))?.lastPathComponent ?? ""
-        let alert = UIAlertController(title: nil, message: L("save_failed", name), preferredStyle: .alert)
-        alert.addAction(UIAlertAction(title: L("ok"), style: .default))
         show(alert)
     }
 }

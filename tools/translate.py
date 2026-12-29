@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
-"""The German and Persian home pages, made from the English one (docs/index.html).
+"""The German and Persian home pages, made from the English one (docs/index.html), and the
+files the website has in common with the server's own pages, copied from web/.
 
 Run from the repository root: python3 tools/translate.py
 Every English text must be found, so a changed English page fails here until its text is
@@ -181,7 +182,7 @@ T = [
      'سرور بر پایهٔ <a href="https://github.com/3-1gether/galene">نسخهٔ Rust</a> از <a href="https://galene.org">Galène</a> ساخته شده است. آدم‌های تصاویر طراحی شده‌اند.'),
 ]
 
-LANGS = {'de': ('Deutsch', 'de_DE', ''), 'fa': ('فارسی', 'fa_IR', ' dir="rtl"')}
+LANGS = {'de': ('de_DE', ''), 'fa': ('fa_IR', ' dir="rtl"')}
 
 
 def page(lang):
@@ -197,9 +198,9 @@ def page(lang):
 
     for row in T:
         sub(row[0], row[col])
-    sub('<html lang="en">', f'<html lang="{lang}"{LANGS[lang][2]}>', 1)
+    sub('<html lang="en">', f'<html lang="{lang}"{LANGS[lang][1]}>', 1)
     sub('<meta property="og:url" content="' + SITE + '">', f'<meta property="og:url" content="{SITE}{lang}/">', 1)
-    sub('content="en_US"', f'content="{LANGS[lang][1]}"', 1)
+    sub('content="en_US"', f'content="{LANGS[lang][0]}"', 1)
     # One level down: the shared files, and the Persian screenshots.
     for f in ['theme.js', 'common.css', 'home.css', 'home.js', 'favicon.svg', 'privacy.html']:
         sub(f'="{f}"', f'="../{f}"')
@@ -207,13 +208,14 @@ def page(lang):
     # The language links, from here.
     sub('<a href="./" lang="en" hreflang="en" aria-current="page">', '<a href="../" lang="en" hreflang="en">', 1)
     for other in LANGS:
-        name = LANGS[other][0]
         sub(f'<a href="{other}/" lang="{other}" hreflang="{other}">',
             f'<a href="./" lang="{other}" hreflang="{other}" aria-current="page">' if other == lang
             else f'<a href="../{other}/" lang="{other}" hreflang="{other}">', 1)
     return s
 
 
+for name in ('privacy.html', 'favicon.svg'):
+    (DOCS / name).write_bytes((pathlib.Path('web') / name).read_bytes())
 for lang in LANGS:
     (DOCS / lang).mkdir(exist_ok=True)
     (DOCS / lang / 'index.html').write_text(page(lang))

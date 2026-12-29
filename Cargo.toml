@@ -2,7 +2,7 @@
 [package]
 name = "twogether"
 # The Android app's versionName (a test compares them); the back office shows it.
-version = "1.9.16"
+version = "1.9.17"
 edition = "2024"
 license = "MIT"
 
@@ -30,7 +30,7 @@ serde = { version = "1", features = ["derive"] }
 serde_json = "1"
 sha2 = "0.11.3"
 time = { version = "0.3", features = ["formatting", "parsing", "serde"] }
-tokio = { version = "1", features = ["fs", "macros", "rt-multi-thread", "net", "signal", "sync", "time"] }
+tokio = { version = "1", features = ["macros", "rt-multi-thread", "net", "sync", "time"] }
 tokio-rustls = { version = "0.26", default-features = false, features = ["ring", "tls12"] }
 ureq = "3.6.0"
 url = "2"

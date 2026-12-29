@@ -196,6 +196,14 @@ object Phone {
         return lit
     }
 
+    /** A slow phone: while [during] runs, the app gets to its screen only every second and a half. */
+    fun busy(during: () -> Unit) {
+        val until = SystemClock.elapsedRealtime() + 20_000
+        var done = false
+        val work = thread { while (!done && SystemClock.elapsedRealtime() < until) { instrumentation.runOnMainSync { SystemClock.sleep(1500) }; SystemClock.sleep(20) } }
+        try { during() } finally { done = true; work.join() }
+    }
+
     fun photograph(name: String) = shell("screencap -p /data/local/tmp/$name.png")
 
     // ---------- the phone itself ----------

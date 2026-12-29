@@ -71,6 +71,18 @@ class RingingTest : Grandma() {
         Sam.sees("Call declined")
     }
 
+    /** A slow phone, busy while the app opens: put away as soon as she's signed in, it still rings. */
+    @Test
+    fun ringsOnASlowPhoneRightAfterSigningIn() {
+        Phone.busy { signsIn() }
+        Phone.home()
+        Sam.callsGrandma("Voice")
+        Phone.sees("Incoming voice call")
+        Phone.starts("ringing", Phone::rings)
+        Phone.tap("Decline")
+        Sam.sees("Call declined")
+    }
+
     /** She taps the notification itself, with the phone held sideways. */
     @Test
     fun opensTheRingingScreenFromTheNotification() {

@@ -444,7 +444,9 @@ The WebView exposes `window.TwogetherNative` when running in an app. Versions be
 app's; "Android" alone means iOS has no such function, and the page hides what needs it. On iOS
 (1.9.10) each function posts a message to the app (`webkit.messageHandlers.twogether`) and returns at
 once, so there `unregisterPush` doesn't wait for `DELETE push` (`POST logout` drops the session's
-tokens anyway); what has an answer (`appVersion`, `onScreen`, `ring`) the bridge script answers itself:
+tokens anyway); what has an answer (`appVersion`, `onScreen`, `ring`) the bridge script answers itself.
+The Android app (1.9.16+) takes a page for 2gether's, and keeps its address, if it has the function
+`signedIn`, so that name never changes:
 
 - `TwogetherNative.appVersion()` (1.9.2+): the app's version and build, `"1.9.2 (12)"`, which
   Settings shows at the bottom, before small links to the website and the privacy policy.

@@ -40,12 +40,10 @@ html, body { overscroll-behavior-x: none; }
 .settings-card { background: var(--surface); border: 1px solid var(--border); border-radius: var(--radius); overflow: hidden; }
 .settings-row { display: flex; align-items: center; gap: 14px; width: 100%; min-height: 56px; padding: 10px 16px; text-align: start; color: var(--text); }
 .settings-row + .settings-row { border-top: 1px solid var(--border); }
-button.settings-row:hover, a.settings-row:hover { background: var(--surface-2); }
-a.settings-row { text-decoration: none; }
+button.settings-row:hover { background: var(--surface-2); }
 .settings-row > svg { color: var(--muted); }
 .settings-row .chevron { margin-inline-start: auto; width: 16px; height: 16px; }
 .settings-row.danger, .settings-row.danger > svg { color: var(--danger-text); }
-.settings-theme { padding: 14px 16px 16px; }
 #incoming-username { margin: 0 0 4px; overflow-wrap: anywhere; }
 .tabs { display: flex; border-bottom: 1px solid var(--border); position: sticky; top: calc(env(safe-area-inset-top) + 60px); z-index: 4; background: var(--bar-bg); backdrop-filter: blur(8px); }
 .tab { flex: 1; padding: 12px 12px 14px; color: var(--muted); font-weight: 600; transition: color .2s; display: inline-flex; align-items: center; justify-content: center; }
@@ -104,7 +102,6 @@ a.settings-row { text-decoration: none; }
   display: flex; align-items: center; justify-content: center; gap: 8px; align-self: stretch; min-height: 48px; margin-top: auto; padding: 4px 6px;
   border-radius: 14px; background: #10865a; color: #fff; font-weight: 600; font-size: 16px;
 }
-.big-hint svg { width: 20px; height: 20px; }
 .big-name { font-size: 21px; font-weight: 600; max-width: 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 /* Held in simple mode: a finger drifting while held mustn't turn into a scroll, which cancels the hold. */
 #settings-button { -webkit-touch-callout: none; user-select: none; touch-action: none; }
@@ -168,8 +165,8 @@ label.settings-row, .settings-row label { cursor: pointer; color: var(--text); f
 .pair { position: relative; flex: none; width: 46px; height: 46px; display: block; }
 .pair .avatar { position: absolute; top: 0; inset-inline-start: 0; width: 31px; height: 31px; font-size: 13px; }
 .pair .avatar + .avatar { top: auto; bottom: 0; inset-inline: auto 0; box-shadow: 0 0 0 2px var(--bg); }
-.photo-open { flex: none; padding: 0; border: 0; border-radius: 50%; background: none; color: inherit; font: inherit; cursor: pointer; }
-button.row-main { padding: 0; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.photo-open { flex: none; padding: 0; border-radius: 50%; }
+button.row-main { padding: 0; text-align: start; }
 /* No account yet: grey, nothing to call */
 .not-joined .avatar { filter: grayscale(1); opacity: .5; }
 .not-joined .row-title, .not-joined .big-name { color: var(--muted); }
@@ -279,7 +276,6 @@ button.row-main { padding: 0; border: 0; background: none; color: inherit; font:
 .pop-in { animation: pop-in .6s ease-out; }
 @keyframes wobble { 30% { scale: 1.08 .93; } 55% { scale: .96 1.04; } 75% { scale: 1.02 .99; } }
 @keyframes pop-in { 0% { scale: .4; } 45% { scale: 1.15 .9; } 65% { scale: .94 1.06; } 82% { scale: 1.03 .98; } 100% { scale: 1; } }
-@media (prefers-reduced-motion: reduce) { #local-video, #local-video.to-icon, .tile.float, .tile.float video, .tab, .tab-line { transition: none; } .wobble, .pop-in { animation: none; } }
 #self-icon { position: absolute; z-index: 2; top: calc(env(safe-area-inset-top) + 68px); inset-inline-end: 16px;
   width: 56px; height: 56px; font-size: 22px; box-shadow: 0 10px 30px -8px rgb(0 0 0 / .7);
   touch-action: none; cursor: grab; transition: translate .2s ease-out, top var(--spring), bottom var(--spring); }
@@ -305,7 +301,7 @@ button.row-main { padding: 0; border: 0; background: none; color: inherit; font:
 .call-info h2 { font-size: 26px; margin: 18px 0 4px; overflow-wrap: anywhere; }
 .call-info p { margin: 0; color: #d6dbe7; font-size: 15px; }
 .timer { font-variant-numeric: tabular-nums; }
-#call-timer { pointer-events: auto; padding: 2px 0; border: 0; background: none; color: #d6dbe7; font: inherit; font-size: 15px; text-shadow: inherit; cursor: pointer; }
+#call-timer { pointer-events: auto; padding: 2px 0; color: #d6dbe7; font-size: 15px; text-shadow: inherit; }
 .call-details { pointer-events: auto; display: inline-grid; gap: 3px; margin-top: 8px; padding: 8px 12px; border-radius: 12px; background: rgb(0 0 0 / .5); text-align: start; text-shadow: none; }
 .call-info .call-details p { font-size: 13px; font-variant-numeric: tabular-nums; }
 .call-details bdi { white-space: nowrap; }
@@ -331,11 +327,9 @@ button.row-main { padding: 0; border: 0; background: none; color: inherit; font:
 #call-avatar { width: 136px; height: 136px; font-size: 54px; box-shadow: 0 0 0 8px rgb(255 255 255 / .07), 0 0 0 18px rgb(255 255 255 / .035), 0 20px 70px -10px hsl(var(--h) 65% 50% / .75); }
 .call.peer-camera-off #call-avatar { animation: breathe 3.2s ease-in-out infinite; }
 @keyframes breathe { 50% { box-shadow: 0 0 0 12px rgb(255 255 255 / .08), 0 0 0 26px rgb(255 255 255 / .03), 0 20px 80px -6px hsl(var(--h) 65% 55% / .85); } }
-@media (prefers-reduced-motion: reduce) { .call.peer-camera-off #call-avatar { animation: none; } }
 .camera-off { display: none; }
 /* Under the timer, never over video (there is none): a light chip shows on the dark background. */
 .call.peer-camera-off .camera-off { display: flex; width: fit-content; align-items: center; gap: 8px; margin: 10px auto 0; padding: 6px 14px; border-radius: 99px; background: rgb(255 255 255 / .14); color: #fff; font-size: 16px; }
-.camera-off svg { flex: none; width: 20px; height: 20px; }
 .call-info, .call-controls, .call-top { transition: opacity .25s, visibility .25s, translate .3s ease-out; }
 /* A tap hides the buttons and brings them back: they sink away, and spring back one after the
    other with the self view's wobble (calls.js). The buttons move, not the bar: a bar that
@@ -384,7 +378,6 @@ button.row-main { padding: 0; border: 0; background: none; color: inherit; font:
   display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: 12px; padding: 12px 8px 12px 14px;
   border: 1px solid var(--border); border-radius: var(--radius); background: var(--surface-3); box-shadow: var(--shadow);
 }
-.again[hidden] { display: none; }
 #again-text { min-width: 0; font-size: 15px; overflow-wrap: anywhere; white-space: pre-line; }
 #again-call, #again-add { grid-column: 1 / -1; display: inline-flex; align-items: center; justify-content: center; gap: 8px; min-height: 48px; margin-inline-end: 6px; }
 #again-close { grid-area: 1 / 3; }
@@ -480,19 +473,16 @@ button.row-main { padding: 0; border: 0; background: none; color: inherit; font:
 .call.remote-video .alert { gap: 10px; }
 .call.remote-video .alert-sign { width: auto; height: auto; background: none; }
 .call.remote-video .alert-words b { font-size: 16px; font-weight: 500; }
-.ring-louder { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-width: 250px; min-height: 52px; margin-top: 14px; padding: 12px 26px; border: 0; border-radius: 99px; background: #fff; color: #11151f; font: inherit; font-size: 17px; font-weight: 700; cursor: pointer; pointer-events: auto; transition: transform .1s, filter .1s; }
+.ring-louder { display: flex; align-items: center; justify-content: center; gap: 10px; width: 100%; min-width: 250px; min-height: 52px; margin-top: 14px; padding: 12px 26px; border-radius: 99px; background: #fff; color: #11151f; font-size: 17px; font-weight: 700; pointer-events: auto; transition: transform .1s, filter .1s; }
 .ring-louder:hover { filter: brightness(.93); }
 .ring-louder:active { transform: scale(.96); }
 .ring-louder:focus-visible { outline: 3px solid #fff; outline-offset: 3px; }
-.ring-louder[hidden] { display: none; }
-.ring-louder svg { width: 20px; height: 20px; }
 /* Someone's shared screen: drawn on, to point at things. */
 .tile.screen { touch-action: none; cursor: crosshair; }
 .tile canvas.drawing { position: absolute; inset: 0; width: 100%; height: 100%; pointer-events: none; }
-@media (prefers-reduced-motion: reduce) { .tile.ringing .tile-avatar { animation: none; } }
 
 /* A contact: the row opens their card. */
-.row-open { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; padding: 0; border: 0; border-radius: 12px; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; }
+.row-open { display: flex; align-items: center; gap: 12px; flex: 1; min-width: 0; padding: 0; border-radius: 12px; text-align: start; }
 .contact-card { text-align: center; }
 .contact-card .dialog-form { align-items: center; gap: 6px; position: relative; }
 .contact-card .dialog-close + * { padding-inline-end: 0; }
@@ -515,7 +505,7 @@ button.row-main { padding: 0; border: 0; background: none; color: inherit; font:
 .pick .route svg { width: 22px; height: 22px; flex: none; }
 .pick .route bdi { flex: 1; }
 .picks { margin: 0; padding: 0; max-height: 50vh; overflow-y: auto; }
-.pick { width: 100%; border: 0; background: none; color: inherit; font: inherit; text-align: start; cursor: pointer; border-radius: 12px; }
+.pick { width: 100%; text-align: start; border-radius: 12px; }
 .pick:hover, .pick:focus-visible { background: var(--surface-2); }
 
 /* Dialogs over a call (common.js, openDialog): dark glass that slides up from the bottom edge. */
@@ -543,4 +533,4 @@ button.row-main { padding: 0; border: 0; background: none; color: inherit; font:
 @keyframes sheet-in { from { translate: 0 60%; opacity: 0; } }
 @keyframes menu-in { from { scale: .5; opacity: 0; } }
 @keyframes fade-in { from { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .dialog.over-call, .dialog.over-call::backdrop { animation: none; } }
+@media (prefers-reduced-motion: reduce) { .dialog.over-call::backdrop { animation: none; } } /* common.css has the rest */

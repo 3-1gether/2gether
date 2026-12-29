@@ -8,6 +8,8 @@
     "rootDir": ".",
     "outDir": "../web",
     "newLine": "lf",
+    "removeComments": true, // but a licence stays: /*! … */, in a file that leaves 'use strict' to the compiler
+    "skipDefaultLibCheck": true,
     "noEmitOnError": true,
     "strict": true,
     "noUncheckedIndexedAccess": true,

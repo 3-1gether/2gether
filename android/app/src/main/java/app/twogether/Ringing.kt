@@ -1,6 +1,5 @@
 package app.twogether
 
-import android.Manifest
 import android.annotation.SuppressLint
 import android.app.KeyguardManager
 import android.app.LocaleManager
@@ -12,7 +11,7 @@ import android.app.Service
 import android.content.BroadcastReceiver
 import android.content.Context
 import android.content.Intent
-import android.content.pm.PackageManager
+import android.content.SharedPreferences
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.BitmapFactory
@@ -34,7 +33,6 @@ import android.os.VibratorManager
 import android.provider.Settings
 import androidx.core.app.NotificationCompat
 import androidx.core.app.Person
-import androidx.core.content.ContextCompat
 import androidx.core.graphics.drawable.IconCompat
 import com.google.android.gms.tasks.Tasks
 import com.google.firebase.FirebaseApp
@@ -66,8 +64,6 @@ object Push {
     private const val KEY_FIREBASE = "calls.firebase"
     /** The server [KEY_FIREBASE] was fetched from; absent while it's one an older version saved. */
     private const val KEY_FIREBASE_SERVER = "calls.firebase-server"
-
-    private fun prefs(context: Context) = context.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE)
 
     /** False until Firebase is set up (a server without it: only the open web app rings). */
     fun available(context: Context) = runCatching { FirebaseApp.getApps(context).isNotEmpty() }.getOrDefault(false)
@@ -317,13 +313,6 @@ object Ringer {
         if (here?.first == call.id) stopHere(context) // the app went to the background: the notification rings
         val manager = context.getSystemService(NotificationManager::class.java)
         val audio = context.getSystemService(AudioManager::class.java)
-        val report = { blocked: Boolean ->
-            val stream = if (call.loud) AudioManager.STREAM_ALARM else AudioManager.STREAM_RING
-            ringerReport(blocked, call.loud, audio.ringerMode, audio.getStreamVolume(stream), audio.getStreamMaxVolume(stream), manager.currentInterruptionFilter)
-        }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) return report(true)
         val words = context.inAppLanguage()
         manager.deleteNotificationChannel(OLD_LOUD_CHANNEL)
         for ((id, name) in listOf(CHANNEL to R.string.ringing_channel, LOUD_CHANNEL to R.string.loud_ringing_channel)) manager.createNotificationChannel(
@@ -337,7 +326,7 @@ object Ringer {
         )
         val channel = if (call.loud) LOUD_CHANNEL else CHANNEL
         if (!manager.areNotificationsEnabled() || manager.getNotificationChannel(channel)?.importance == NotificationManager.IMPORTANCE_NONE) {
-            return report(true)
+            return report(context, call.loud, blocked = true)
         }
         if (call.loud) louden(context, audio, call.id)
         val code = call.id.hashCode()
@@ -379,7 +368,7 @@ object Ringer {
         manager.notify(call.id, NOTIFICATION_ID, notification) // a louder one replaces it, and its sound
         CallerVoice.start(context, call)
         CallerFlash.start(context, call.id, call.loud)
-        return report(false)
+        return report(context, call.loud)
     }
 
     /**
@@ -392,18 +381,15 @@ object Ringer {
     fun ringHere(screen: Context, id: String, loud: Boolean): String? {
         if (loud && finished(screen, id)) return null
         val context = screen.applicationContext // the ringing may outlive the screen
-        val manager = context.getSystemService(NotificationManager::class.java)
         val audio = context.getSystemService(AudioManager::class.java)
-        val stream = if (loud) AudioManager.STREAM_ALARM else AudioManager.STREAM_RING
-        val report = { ringerReport(false, loud, audio.ringerMode, audio.getStreamVolume(stream), audio.getStreamMaxVolume(stream), manager.currentInterruptionFilter) }
         if (!loud && MainActivity.resumedUrl == null) { // it left the screen as the call came
             leave(context)
-            return report()
+            return report(context, loud)
         }
         if (here?.first != id) {
             stopHere(context)
             // Do Not Disturb would hold the notification's sound back too.
-            val ring = if (manager.currentInterruptionFilter > NotificationManager.INTERRUPTION_FILTER_ALL) null
+            val ring = if (doNotDisturb(context)) null
             else RingtoneManager.getRingtone(context, RingtoneManager.getDefaultUri(RingtoneManager.TYPE_RINGTONE))?.apply {
                 audioAttributes = attributes(AudioAttributes.USAGE_NOTIFICATION_RINGTONE)
                 isLooping = true
@@ -420,7 +406,15 @@ object Ringer {
             louden(context, audio, id)
         }
         CallerFlash.start(context, id, loud)
-        return report()
+        return report(context, loud)
+    }
+
+    /** What the caller is told ([ringerReport]). */
+    private fun report(context: Context, loud: Boolean, blocked: Boolean = false): String {
+        val audio = context.getSystemService(AudioManager::class.java)
+        val stream = if (loud) AudioManager.STREAM_ALARM else AudioManager.STREAM_RING
+        val filter = context.getSystemService(NotificationManager::class.java).currentInterruptionFilter
+        return ringerReport(blocked, loud, audio.ringerMode, audio.getStreamVolume(stream), audio.getStreamMaxVolume(stream), filter)
     }
 
     /** Says who calls, for the call [ringHere] rings for ([CallerVoice]). */
@@ -508,7 +502,7 @@ object Ringer {
      *  it stops if Android ends the process meanwhile; change that if phones turn out to cut it short. */
     @SuppressLint("ApplySharedPref") // on disk before the volume rises: a process that dies ringing gives it back at its next start (TwogetherApp)
     private fun louden(context: Context, audio: AudioManager, id: String) {
-        val prefs = context.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE)
+        val prefs = prefs(context)
         if (!prefs.contains(KEY_ALARM_VOLUME)) prefs.edit().putInt(KEY_ALARM_VOLUME, audio.getStreamVolume(AudioManager.STREAM_ALARM)).commit()
         runCatching { audio.setStreamVolume(AudioManager.STREAM_ALARM, audio.getStreamMaxVolume(AudioManager.STREAM_ALARM), 0) }
         if (loud?.first == id) return // asked again
@@ -541,20 +535,20 @@ object Ringer {
         if (expected?.first?.id == id) expected = null
         if (here?.first == id) stopHere(context)
         stop(context, id)
-        val prefs = context.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE)
+        val prefs = prefs(context)
         prefs.edit().putString(KEY_FINISHED, finishedCalls(prefs.getString(KEY_FINISHED, null), System.currentTimeMillis(), id)).apply()
     }
 
     /** Whether [id] is over on this phone ([finish]). */
     fun finished(context: Context, id: String) = isFinished(
-        context.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE).getString(KEY_FINISHED, null), System.currentTimeMillis(), id,
+        prefs(context).getString(KEY_FINISHED, null), System.currentTimeMillis(), id,
     )
 
     /** The alarm volume as it was before a louder ring, unless one is ringing. Android 17 lets no app out of sight set it,
      *  so it's kept until that worked: also at the app's start, and whenever it comes to the front. */
     fun restoreAlarmVolume(context: Context) {
         if (loud != null) return // another call's: it gives the volume back when it stops
-        val prefs = context.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE)
+        val prefs = prefs(context)
         val volume = prefs.getInt(KEY_ALARM_VOLUME, -1)
         if (volume >= 0) {
             val audio = context.getSystemService(AudioManager::class.java)
@@ -586,6 +580,13 @@ object Ringer {
         Intent(context, DeclineReceiver::class.java).putExtra(EXTRA_ID, id)
 }
 
+/** What this phone keeps, for every part of the app. */
+fun prefs(context: Context): SharedPreferences = context.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE)
+
+/** Do Not Disturb, in any of its kinds. */
+fun doNotDisturb(context: Context) =
+    context.getSystemService(NotificationManager::class.java).currentInterruptionFilter > NotificationManager.INTERRUPTION_FILTER_ALL
+
 /** This in the language chosen in the settings, for notifications and the voice: Android gives it to the app's screens only. */
 fun Context.inAppLanguage(): Context {
     if (Build.VERSION.SDK_INT < Build.VERSION_CODES.TIRAMISU) return this
@@ -600,10 +601,8 @@ object Missed {
     private const val NOTIFICATION_ID = 3
 
     fun notify(context: Context, call: Incoming, server: String, picture: File? = null) {
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(context, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED
-        ) return
         val manager = context.getSystemService(NotificationManager::class.java)
+        if (!manager.areNotificationsEnabled()) return
         val words = context.inAppLanguage()
         manager.createNotificationChannel(
             NotificationChannel(CHANNEL, words.getString(R.string.missed_channel), NotificationManager.IMPORTANCE_DEFAULT)

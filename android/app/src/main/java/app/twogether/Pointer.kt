@@ -112,10 +112,12 @@ private class Strokes(context: Context) : View(context) {
             canvas.drawPath(s.path, outline)
             canvas.drawPath(s.path, ink)
         }
-        if (strokes.isNotEmpty()) postInvalidateOnAnimation()
+        val oldest = strokes.minOfOrNull { it.last } ?: return
+        // Nothing changes until the first one fades; every frame drawn here is one more to share.
+        if (now - oldest < HOLD_MS) postInvalidateDelayed(oldest + HOLD_MS - now) else postInvalidateOnAnimation()
     }
 }
 
-// As the drawer sees them (calls.js DRAW_HOLD and DRAW_FADE).
+// As the drawer sees them (calls.ts DRAW_HOLD and DRAW_FADE).
 private const val HOLD_MS = 2000L
 private const val FADE_MS = 1000L

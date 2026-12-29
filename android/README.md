@@ -52,6 +52,14 @@ Requires Android 10 (API 29) or newer.
 a person does, on a running emulator: signing in, calls that ring on a locked phone, talking, sharing the
 screen, settings. The other person is a real browser, and a stand-in for Google delivers the calls.
 
+The Google Play build is made smaller by R8, Android's own tool: it leaves out code nothing uses and
+shortens names (6.6 MB → 0.9 MB). To try that code before a release, add `-Pshrunk`, with an
+emulator running:
+
+```sh
+SERIAL=emulator-5554 node tests/android-e2e.mjs android/gradlew -p android -q -Pshrunk connectedDebugAndroidTest
+```
+
 ### Ringing while closed (Firebase)
 
 The app has no Firebase project built in, and the build needs no `google-services.json`. Each

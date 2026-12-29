@@ -38,6 +38,8 @@ class ScreenShare(
     private var last = 0L
     private var scheduled = false
     @Volatile private var stopped = false
+    /** Reused for every frame; only on [thread]. */
+    private var whole: Bitmap? = null
 
     /** The phone turned: the capture takes the new shape, so the others see it the right way up. */
     private val turned = object : DisplayManager.DisplayListener {
@@ -107,10 +109,11 @@ class ScreenShare(
 
     private fun encode(image: Image): ByteArray {
         val plane = image.planes[0]
-        // Rows may be padded beyond the image's width.
-        val padded = Bitmap.createBitmap(plane.rowStride / plane.pixelStride, image.height, Bitmap.Config.ARGB_8888)
+        val width = plane.rowStride / plane.pixelStride // rows may be padded beyond the image's width
+        val padded = whole?.takeIf { it.width == width && it.height == image.height }
+            ?: Bitmap.createBitmap(width, image.height, Bitmap.Config.ARGB_8888).also { whole = it }
         padded.copyPixelsFromBuffer(plane.buffer)
-        val bitmap = if (padded.width == image.width) padded else Bitmap.createBitmap(padded, 0, 0, image.width, image.height)
+        val bitmap = if (width == image.width) padded else Bitmap.createBitmap(padded, 0, 0, image.width, image.height)
         return ByteArrayOutputStream().also { bitmap.compress(Bitmap.CompressFormat.JPEG, QUALITY, it) }.toByteArray()
     }
 

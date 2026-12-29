@@ -9,8 +9,6 @@ This document has two parts:
 1. [After optimisation](#after-optimisation): twogether after the CPU and memory work of 2026-12-13, with every change measured on its own, including the ones that did not pay off and were dropped.
 2. [Original comparison](#original-comparison-before-optimisation): the first, detailed comparison of 2026-12-12/13, before any optimisation. The setup, method, fairness checks and huge-page analysis there also apply to part 1.
 
-Raw results (JSON) are in `/tmp/claude-1000/s/281327703383/scratchpad/bench/` (original) and `/tmp/claude-1000/s/281327703383/scratchpad/perfsteps/` (optimisation). These scratch directories will not survive a reboot. Rerun the script to reproduce the results.
-
 ## After optimisation
 
 Same machine and method as the original comparison (server pinned to CPUs 0–3), with identical media on both servers: client "send: lowest", 150 kbit/s per camera, simulcast off. Each value is the median of interleaved runs: every build and Galène in turn, scenario by scenario, with nothing else running. The window is 30 s after a 10 s warm-up.

@@ -675,7 +675,8 @@ try {
     written.length = 0;
     offers('odd', { replace: 'none' });
     await until(() => olga.streams.some((s) => s.id === 'odd' && s.log.includes('error')), 'the error');
-    same(written, ['Replacing unknown stream'], 'written');
+    // The end of `mine` may reach mia only now, before she heard of it.
+    same(written.filter((x) => x !== `unknown down stream ${mine.id}`), ['Replacing unknown stream'], 'written');
     await until(() => !olga.down.odd, 'its end');
     // One of our own IDs, or no way to connect.
     const own = olga.newUpStream();

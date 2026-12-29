@@ -156,10 +156,7 @@ pub fn configured() -> bool {
 }
 
 fn jwt(k: &Key, aud: &str) -> String {
-    let now = SystemTime::now()
-        .duration_since(SystemTime::UNIX_EPOCH)
-        .unwrap_or_default()
-        .as_secs();
+    let now = super::now().unix_timestamp();
     let claims = json!({
         "iss": k.client_email,
         "scope": "https://www.googleapis.com/auth/firebase.messaging",

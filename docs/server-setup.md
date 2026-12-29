@@ -137,12 +137,31 @@ HTTPS, one of:
       proxy_set_header Host $host;
       proxy_set_header X-Forwarded-For $proxy_add_x_forwarded_for;
       proxy_read_timeout 1h;
+
+      # Smaller pages: see below. The map goes above the server { … } block.
+      gzip on;
+      gzip_vary on;
+      gzip_types text/css text/javascript application/json image/svg+xml;
+      proxy_set_header If-None-Match $page_tag;
+  }
+  ```
+
+  ```nginx
+  map $http_if_none_match $page_tag {
+      default                $http_if_none_match;
+      "~^W/(?<tag>\".+\")$"  $tag;
   }
   ```
 
   The `X-Forwarded-For` line tells the server who is asking, so that someone guessing at a
   password makes only themselves wait, not the account's owner. The server only compares that
   address; it never stores or logs it.
+
+  **Smaller pages.** The server sends its pages as they are, and the proxy compresses them: about
+  85 to 95 KB instead of 300 KB when a phone first opens them, or after an update. With Caddy it's
+  one line, `encode zstd gzip`, already in `deploy/Caddyfile`. With nginx it's the `gzip` lines and
+  the `map`: nginx puts `W/` before the tag by which a phone asks whether a page has changed, and the
+  `map` takes it off again. Without it, every visit loads everything anew.
 
 Behind a home router, add `-turn <public address>:1194` to `ExecStart`, and forward the
 [ports](#ports) in the router. The other flags are in the [README](../README.md#run).

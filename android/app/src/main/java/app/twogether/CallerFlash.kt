@@ -1,7 +1,6 @@
 package app.twogether
 
 import android.app.ActivityManager
-import android.app.NotificationManager
 import android.content.Context
 import android.hardware.camera2.CameraCharacteristics
 import android.hardware.camera2.CameraManager
@@ -29,9 +28,8 @@ object CallerFlash {
     private val main = Handler(Looper.getMainLooper())
     /** The call it blinks for. */
     private var call: String? = null
-    private var lit = false
-
-    private fun prefs(context: Context) = context.getSharedPreferences(MainActivity.PREFS, Context.MODE_PRIVATE)
+    /** The camera whose light is on. */
+    private var lit: String? = null
 
     fun on(context: Context) = prefs(context).getBoolean(KEY, false)
 
@@ -57,7 +55,7 @@ object CallerFlash {
     fun start(context: Context, id: String, loud: Boolean) {
         val app = context.applicationContext // the ringing may outlive the screen
         if (!on(app) || night(app) || call == id) return
-        if (!loud && app.getSystemService(NotificationManager::class.java).currentInterruptionFilter > NotificationManager.INTERRUPTION_FILTER_ALL) return
+        if (!loud && doNotDisturb(app)) return
         val camera = light(app) ?: return
         stop(app)
         call = id
@@ -80,13 +78,13 @@ object CallerFlash {
     fun stop(context: Context, id: String? = null) {
         if (call == null || id != null && call != id) return
         call = null
-        if (lit) light(context)?.let { shine(context, it, false) }
+        lit?.let { shine(context, it, false) }
     }
 
     /** False if the light can't be had: another app has the camera, or the battery is too low. */
     private fun shine(context: Context, camera: String, on: Boolean): Boolean = runCatching {
         context.getSystemService(CameraManager::class.java).setTorchMode(camera, on)
-        lit = on
+        lit = camera.takeIf { on }
     }.isSuccess
 
     private fun visible() = ActivityManager.RunningAppProcessInfo().also(ActivityManager::getMyMemoryState)

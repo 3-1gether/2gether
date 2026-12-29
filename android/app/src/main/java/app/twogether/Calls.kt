@@ -181,10 +181,10 @@ fun typedUrl(text: String): String? {
     return "${server}calls/#$invite"
 }
 
-/** web/photo.js's colours behind the first letter of someone without a photo. */
+/** ts/photo.ts's colours behind the first letter of someone without a photo. */
 private val NAME_COLOURS = longArrayOf(0xFFAC5E39, 0xFF2B8241, 0xFF2D7E86, 0xFF3D66B8, 0xFF3D3DB8, 0xFF7A3DB8, 0xFFB83DAD, 0xFFB83D66)
 
-/** The same colour for [name] as in the web app (nameColour in web/photo.js). */
+/** The same colour for [name] as in the web app (nameColour in ts/photo.ts). */
 fun nameColour(name: String): Int =
     NAME_COLOURS[name.codePoints().reduce(0) { h, c -> (h * 31 + c) % 1009 } % NAME_COLOURS.size].toInt()
 
@@ -235,7 +235,6 @@ fun isFinished(saved: String?, now: Long, id: String) = finished(saved, now).any
 fun serverName(server: String): String? {
     if (origin(server) == null) return null
     val uri = runCatching { URI(server) }.getOrNull() ?: return null
-    if (uri.rawUserInfo != null) return null
     val host = uri.host ?: return null
     return if (uri.port == -1) host else "$host:${uri.port}"
 }
@@ -260,55 +259,45 @@ class CallsAccount(val server: String, val session: String) {
      * a failure if it couldn't be asked.
      */
     fun firebase(): Result<String?> = runCatching {
-        val conn = URL(apiUrl(server, "config")).openConnection() as HttpURLConnection
-        try {
-            conn.connectTimeout = TIMEOUT_MS
-            conn.readTimeout = TIMEOUT_MS
-            if (conn.responseCode != 200) throw IOException("HTTP ${conn.responseCode}")
-            JSONObject(conn.inputStream.use { String(it.readBytes()) }).optJSONObject("firebase")?.toString()
-        } finally {
-            conn.disconnect()
+        ask(apiUrl(server, "config")) {
+            if (responseCode != 200) throw IOException("HTTP $responseCode")
+            JSONObject(inputStream.use { String(it.readBytes()) }).optJSONObject("firebase")?.toString()
         }
     }
 
     /** Blocking, a few seconds at most: a user's picture (a small JPEG), or null. */
-    fun picture(user: String, version: Long): ByteArray? {
+    fun picture(user: String, version: Long): ByteArray? = runCatching {
         val name = URLEncoder.encode(user, "UTF-8").replace("+", "%20")
-        val conn = runCatching { URL(apiUrl(server, "avatars/$name?v=$version")).openConnection() as HttpURLConnection }
-            .getOrNull() ?: return null
-        return try {
-            // Short: the phone doesn't ring until this returns.
-            conn.connectTimeout = PICTURE_MS
-            conn.readTimeout = PICTURE_MS
-            conn.setRequestProperty("Authorization", "Bearer $session")
-            if (conn.responseCode != 200 || conn.contentLengthLong !in 1..MAX_PICTURE) return null
-            conn.inputStream.use { it.readBytes() }
-        } catch (e: IOException) {
-            null
-        } finally {
-            conn.disconnect()
+        // Short: the phone doesn't ring until this returns.
+        ask(apiUrl(server, "avatars/$name?v=$version"), PICTURE_MS) {
+            setRequestProperty("Authorization", "Bearer $session")
+            if (responseCode == 200 && contentLengthLong in 1..MAX_PICTURE) inputStream.use { it.readBytes() } else null
         }
-    }
+    }.getOrNull()
 
     /** Blocking; the HTTP status, or 0 if the server couldn't be reached. */
-    fun send(method: String, url: String, body: String? = null): Int {
-        val conn = runCatching { URL(url).openConnection() as HttpURLConnection }.getOrNull() ?: return 0
-        return try {
-            conn.connectTimeout = TIMEOUT_MS
-            conn.readTimeout = TIMEOUT_MS
-            conn.requestMethod = method
-            conn.setRequestProperty("Authorization", "Bearer $session")
+    fun send(method: String, url: String, body: String? = null): Int = runCatching {
+        ask(url) {
+            requestMethod = method
+            setRequestProperty("Authorization", "Bearer $session")
             if (method == "POST") {
                 // Always a Content-Length, even when empty: some proxies refuse a POST without one.
                 val bytes = (body ?: "").toByteArray()
-                if (body != null) conn.setRequestProperty("Content-Type", "application/json")
-                conn.doOutput = true
-                conn.setFixedLengthStreamingMode(bytes.size)
-                conn.outputStream.use { it.write(bytes) }
+                if (body != null) setRequestProperty("Content-Type", "application/json")
+                doOutput = true
+                setFixedLengthStreamingMode(bytes.size)
+                outputStream.use { it.write(bytes) }
             }
-            conn.responseCode
-        } catch (e: IOException) {
-            0
+            responseCode
+        }
+    }.getOrDefault(0)
+
+    private fun <T> ask(url: String, timeout: Int = TIMEOUT_MS, use: HttpURLConnection.() -> T): T {
+        val conn = URL(url).openConnection() as HttpURLConnection
+        try {
+            conn.connectTimeout = timeout
+            conn.readTimeout = timeout
+            return conn.use()
         } finally {
             conn.disconnect()
         }

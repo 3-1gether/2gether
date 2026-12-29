@@ -5,6 +5,21 @@ and on the server (the calls app and back office come from the server, so a serv
 every phone without a new app). The iOS app is source only, not built or released yet; it carries
 the same version.
 
+## 1.9.17 (2026-12-29)
+
+- A setting changed in the back office, or on another phone, at the very moment a phone connects is no
+  longer lost until it connects the next time.
+- A slow phone put away right after signing in could stay silent for calls until the app was opened
+  the next time: the app missed what the page told it while it was busy. (Needs app 1.9.17.)
+- The digits of a call's timer have one width, so the time no longer shifts from second to second.
+- The code of the server, the pages and both apps was cleaned up: about 600 lines less, nothing else
+  changes. The pages' scripts are a fifth smaller, and the start page appears without waiting for the
+  server's configuration.
+- The Android app is much smaller: 0.9 MB instead of 6.6 MB. (Needs app 1.9.17.)
+- For who runs a server: the pages can be sent compressed, about 85 to 95 KB instead of 300 KB. The Docker
+  setup's `Caddyfile` does it now (one line, to add to an existing one); for nginx see
+  [the setup guide](docs/server-setup.md#without-docker-linux-raspberry-pi).
+
 ## 1.9.16 (2026-12-28)
 
 - **Connecting to a server stays on the screen with the address** until the server has answered. What's

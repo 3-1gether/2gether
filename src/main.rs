@@ -53,8 +53,8 @@ fn routes() -> Router {
     Router::new()
         .nest("/calls-api/v1", calls::router())
         .route("/calls", get(|| async { Redirect::permanent("/calls/") }))
-        .route("/calls/", get(calls_page))
-        .route("/admin/", get(admin_page))
+        .route("/calls/", get(|r: Request| page("calls.html", r)))
+        .route("/admin/", get(|r: Request| page("admin/index.html", r)))
         .route("/version.js", get(version))
         .route(
             "/calls.html",
@@ -67,11 +67,6 @@ fn routes() -> Router {
         .route("/invite/{username}", get(calls::invite))
 }
 
-/// The calls app.
-async fn calls_page(req: Request) -> Response {
-    page("calls.html", req).await
-}
-
 /// The commit ([`COMMIT`]), for the page that loads it.
 async fn version() -> impl IntoResponse {
     (
@@ -81,11 +76,6 @@ async fn version() -> impl IntoResponse {
         ],
         format!("window.COMMIT = '{COMMIT}';\n"),
     )
-}
-
-/// The back office.
-async fn admin_page(req: Request) -> Response {
-    page("admin/index.html", req).await
 }
 
 /// A page's file name leads to its route: as a static file it would go without page()'s headers.
@@ -126,7 +116,7 @@ async fn page(asset: &str, req: Request) -> Response {
         "cross-origin-opener-policy",
         HeaderValue::from_static("same-origin"),
     );
-    res.into_response()
+    res
 }
 
 /// Calls (docs/calls-api.md): better video codecs and audio redundancy (for lossy links). The web

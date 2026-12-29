@@ -43,7 +43,6 @@ const ICONS = {
     contrast: '<circle cx="12" cy="12" r="10"/><path d="M12 18a6 6 0 0 0 0-12v12z"/>',
     server: '<rect width="20" height="8" x="2" y="2" rx="2" ry="2"/><rect width="20" height="8" x="2" y="14" rx="2" ry="2"/><path d="M6 6h.01"/><path d="M6 18h.01"/>',
     globe: '<circle cx="12" cy="12" r="10"/><path d="M12 2a14.5 14.5 0 0 0 0 20 14.5 14.5 0 0 0 0-20"/><path d="M2 12h20"/>',
-    image: '<rect width="18" height="18" x="3" y="3" rx="2" ry="2"/><circle cx="9" cy="9" r="2"/><path d="m21 15-3.086-3.086a2 2 0 0 0-2.828 0L6 21"/>',
     pencil: '<path d="M21.174 6.812a1 1 0 0 0-3.986-3.987L3.842 16.174a2 2 0 0 0-.5.83l-1.321 4.352a.5.5 0 0 0 .623.622l4.353-1.32a2 2 0 0 0 .83-.497z"/><path d="m15 5 4 4"/>',
     x: '<path d="M18 6 6 18"/><path d="m6 6 12 12"/>',
     check: '<path d="M20 6 9 17l-5-5"/>',
@@ -84,72 +83,9 @@ function icon(name: IconName) {
 
 /* ---------- small helpers ---------- */
 
-function load(key: string): string | null {
-    try {
-        return localStorage.getItem(key);
-    } catch {
-        return null;
-    }
-}
-
-function save(key: string, value: string | null) {
-    try {
-        if(value === null)
-            localStorage.removeItem(key);
-        else
-            localStorage.setItem(key, value);
-    } catch(e) {
-        console.warn(e);
-    }
-}
-
 /** What to call a user: their name, or their username if they have none. */
 function shown(name: string | undefined, username: string): string {
     return name || username;
-}
-
-/** Object URLs of pictures by "username:version"; fetched with the session, so not an <img src>. */
-const pictures = new Map<string, Promise<string | null>>();
-
-function picture(username: string, version: number): Promise<string | null> {
-    let key = `${username}:${version}`;
-    let url = pictures.get(key);
-    if(!url) {
-        url = fetch(`${API}avatars/${encodeURIComponent(username)}?v=${version}`, {headers: {Authorization: `Bearer ${session}`}})
-            .then(r => r.ok ? r.blob() : Promise.reject(new Error(String(r.status))))
-            .then(b => URL.createObjectURL(b), () => {
-                pictures.delete(key); // try again next time
-                return null;
-            });
-        pictures.set(key, url);
-    }
-    return url;
-}
-
-/** The user's picture if they have one (version > 0), over the initial of their label. */
-function setAvatar(e: HTMLElement, label: string, username: string, version: number) {
-    e.textContent = [...label][0] || '?';
-    tint(e, label);
-    let key = version ? `${username}:${version}` : '';
-    e.dataset.picture = key;
-    if(key)
-        picture(username, version).then(url => {
-            if(url && e.dataset.picture === key) {
-                let img = el('img');
-                img.alt = '';
-                img.src = url;
-                e.prepend(img);
-            }
-        });
-}
-
-function avatar(label: string, username: string, version: number, online?: boolean) {
-    let a = el('span', 'avatar');
-    a.setAttribute('aria-hidden', 'true');
-    setAvatar(a, label, username, version);
-    if(online !== undefined)
-        a.append(el('span', 'dot' + (online ? ' online' : '')));
-    return a;
 }
 
 function iconButton(name: IconName, label: string, onclick: () => void) {
@@ -160,21 +96,6 @@ function iconButton(name: IconName, label: string, onclick: () => void) {
     b.append(icon(name));
     b.onclick = onclick;
     return b;
-}
-
-let toastTimer: number | undefined;
-function hideToast() {
-    clearTimeout(toastTimer);
-    $('toast').hidden = true;
-}
-function toast(message: string) {
-    let t = $('toast');
-    // Into the open window, if any: behind it a message is dimmed, and a screen reader skips it.
-    (openDialogs().at(-1) ?? document.body).append(t);
-    t.textContent = message;
-    t.hidden = false;
-    clearTimeout(toastTimer);
-    toastTimer = setTimeout(hideToast, 4000);
 }
 
 function announce(message: string) {
@@ -201,16 +122,21 @@ function took(seconds: number, unitDisplay: 'short' | 'long' = 'short') {
     return unitDisplay === 'long' ? new Intl.ListFormat(locale).format(parts) : parts.join(' ');
 }
 
-const DAY_MS = 86400000;
 /** '12' or '24' hours, as chosen in the settings; until then as the language has it. */
 type Hours = '12' | '24';
 const LANGUAGE_CLOCK: Hours = new Intl.DateTimeFormat(LOCALE, {hour: 'numeric'}).resolvedOptions().hour12 ? '12' : '24';
 const hoursOf = (choice: string | null): Hours => choice === '12' || choice === '24' ? choice : LANGUAGE_CLOCK;
 let clockHours = hoursOf(load(CLOCK_KEY));
-const clock = (d: Date, timeZone?: string, hours = clockHours) =>
-    d.toLocaleTimeString(LOCALE, {hour: 'numeric', minute: '2-digit', timeZone, hourCycle: hours === '12' ? 'h12' : 'h23'});
-const isToday = (d: Date) => d.toDateString() === new Date().toDateString();
-const isYesterday = (d: Date) => d.toDateString() === new Date(Date.now() - DAY_MS).toDateString();
+/** Made once each, as Recent shows hundreds of times; by the offset here, as phones travel. */
+const clocks = new Map<string, Intl.DateTimeFormat>();
+function clock(d: Date, timeZone?: string, hours = clockHours) {
+    let key = `${hours} ${timeZone ?? new Date().getTimezoneOffset()}`, format = clocks.get(key);
+    if(!format) {
+        format = new Intl.DateTimeFormat(LOCALE, {hour: 'numeric', minute: '2-digit', timeZone, hourCycle: hours === '12' ? 'h12' : 'h23'});
+        clocks.set(key, format);
+    }
+    return format.format(d);
+}
 
 /** A day as a heading: "Today", "Yesterday", "Monday, 21 December". */
 function dayText(d: Date) {
@@ -255,17 +181,19 @@ function thereLabel(contact: Contact) {
     fillThere(e);
     return e;
 }
-setInterval(() => findAll(document, '.there', HTMLElement).forEach(fillThere), 10000);
+setInterval(() => current || findAll(document, '.there', HTMLElement).forEach(fillThere), 10000); // a call covers them
 
-/** The Android or iOS app's bridge (window.TwogetherNative), when running in one. */
-function native<F extends keyof TwogetherNative>(fn: F, ...args: Parameters<NonNullable<TwogetherNative[F]>>) {
+/** Asks the Android or iOS app (window.TwogetherNative), when running in one: its answer, or undefined
+ *  if it has no such function. */
+function native<F extends keyof TwogetherNative>(fn: F, ...args: Parameters<NonNullable<TwogetherNative[F]>>): unknown {
     let n = window.TwogetherNative, f = n?.[fn];
     if(typeof f !== 'function')
-        return;
+        return undefined;
     try {
-        Reflect.apply(f, n, args);
+        return Reflect.apply(f, n, args);
     } catch(e) {
         console.warn(`TwogetherNative.${fn}:`, e);
+        return undefined;
     }
 }
 
@@ -291,7 +219,7 @@ const readMe = (x: unknown) => {
 
 const readConfig = (x: unknown) => {
     let o = asRecord(x);
-    return {registration: !!o.registration, push: !!o.push};
+    return {registration: !!o.registration};
 };
 
 interface Contact extends Person {
@@ -311,11 +239,8 @@ const readContact = (x: unknown): Contact => {
     };
 };
 
-interface Member extends Person {
-    state: string;
-}
-
-const readMember = (x: unknown): Member => ({...readPerson(x), state: asText(asRecord(x).state)});
+const readMember = (x: unknown) => ({...readPerson(x), state: asText(asRecord(x).state)});
+type Member = ReturnType<typeof readMember>;
 
 interface IncomingCall {
     id: string;
@@ -334,29 +259,18 @@ const readIncoming = (x: unknown): IncomingCall => {
     };
 };
 
-interface HistoryEntry {
-    id: string;
-    peer: string;
-    name: string;
-    avatar: number;
-    direction: 'in' | 'out';
-    video: boolean;
-    started: string;
-    answered: string | null;
-    ended: string | null;
-    status: string;
-    with?: Person[];
-}
-
-const readHistory = (x: unknown): HistoryEntry[] => asList(x, y => {
-    let o = asRecord(y);
+const readHistoryEntry = (x: unknown) => {
+    let o = asRecord(x);
     return {
         id: asText(o.id), peer: asText(o.peer), name: optText(o.name), avatar: maybe(o.avatar, asNumber) ?? 0,
         direction: o.direction === 'in' ? 'in' : 'out', video: !!o.video, started: asText(o.started),
         answered: maybe(o.answered, asText) ?? null, ended: maybe(o.ended, asText) ?? null,
         status: asText(o.status), with: maybe(o.with, l => asList(l, readPerson)),
     };
-});
+};
+type HistoryEntry = ReturnType<typeof readHistoryEntry>;
+
+const readHistory = (x: unknown) => asList(x, readHistoryEntry);
 
 /** How a phone rings: 'blocked', 'silent', 'vibrate', 'sound' (at a volume in percent), 'open' or 'loud'. */
 interface Ringer {
@@ -416,30 +330,10 @@ let resumed = false; // signed in already when this page opened, not anew
 let me = load(USER_KEY) || '';
 let myName = load(NAME_KEY) || '';
 let myAvatar = Number(load(AVATAR_KEY)) || 0;
-let config = {registration: false, push: false};
+let config = {registration: false};
 
 async function api(method: string, path: string, body?: unknown): Promise<unknown> {
-    let headers: Record<string, string> = {};
-    if(session)
-        headers.Authorization = `Bearer ${session}`;
-    if(body !== undefined)
-        headers['Content-Type'] = body instanceof Blob ? body.type : 'application/json';
-    let r: Response;
-    try {
-        r = await fetch(API + path, {
-            method, headers, body: body === undefined || body instanceof Blob ? body : JSON.stringify(body),
-        });
-    } catch {
-        throw new ApiError(0, t("Couldn't reach the server. Check your internet connection and try again."));
-    }
-    let data: unknown = null;
-    if(r.status !== 204) {
-        try {
-            data = await r.json();
-        } catch {
-            data = null;
-        }
-    }
+    let {r, data} = await request(method, path, body);
     if(!r.ok) {
         if(r.status === 401 && session && path !== 'login' && path !== 'register')
             signedOut(t('You have been signed out. Please sign in again.'));
@@ -464,7 +358,7 @@ function showScreen(name: 'auth' | 'home' | 'settings' | '') {
 
 /** An invite code for an account without a password ({user, code}): the form chooses it. With
  * `direct`, a sign-in link's code: no password at all. */
-let claiming: {user: string, code: string, direct: boolean} | null = null;
+let claiming: {code: string, direct: boolean} | null = null;
 
 /** Whether the form asks for a password. */
 function askPassword(on: boolean) {
@@ -492,21 +386,18 @@ function setRegistering(r: boolean) {
 
 function setClaiming(user: string, code: string, direct = false) {
     setRegistering(false);
-    claiming = {user, code, direct};
+    claiming = {code, direct};
+    $input('auth-username').value = user;
+    $input('auth-username').readOnly = true;
+    $('auth-switch').hidden = true;
     if(direct) {
-        $input('auth-username').value = user;
-        $input('auth-username').readOnly = true;
         askPassword(false);
-        $('auth-switch').hidden = true;
         return;
     }
     $('auth-title').textContent = t('Choose your password');
     $('auth-submit').textContent = t('Set password and sign in');
-    $input('auth-username').value = user;
-    $input('auth-username').readOnly = true;
     $input('auth-password').autocomplete = 'new-password';
     $('auth-hint').hidden = false;
-    $('auth-switch').hidden = true;
     $('auth-help').hidden = true;
 }
 
@@ -552,6 +443,7 @@ async function signIn() {
     }
 }
 
+/** Its name is how the Android app (1.9.16+) knows a page is 2gether's: never rename it. */
 function signedIn(s: string, username: string, name: string, avatar: number) {
     resumed = s === session;
     session = s;
@@ -674,11 +566,7 @@ $('photo-remove').onclick = async () => {
 /* ---------- settings ---------- */
 
 // Faint at the bottom of Settings, before the links: the app's version (1.9.2+), and the commit these pages are from.
-try {
-    $('app-version').textContent = ['2gether', window.TwogetherNative?.appVersion?.(), window.COMMIT].filter(Boolean).join(' ');
-} catch(e) {
-    console.warn('TwogetherNative.appVersion:', e);
-}
+$('app-version').textContent = ['2gether', native('appVersion'), window.COMMIT].filter(Boolean).join(' ');
 
 // A history entry, so that the back button (the phone's too) closes the settings.
 function openSettings() {
@@ -744,10 +632,10 @@ const RECORD_MS = 4000;
 const CHECK_RING_MS = 9000;
 
 /** The camera and the microphone, or the one there is, and what's wrong with the other. */
-async function checkMedia(): Promise<{stream: MediaStream, errors: {audio?: Error, video?: Error}}> {
-    let errors: {audio?: Error, video?: Error} = {}, tracks: MediaStreamTrack[] = [];
+async function checkMedia(): Promise<{stream: MediaStream, errors: {audio?: string, video?: string}}> {
+    let errors: {audio?: string, video?: string} = {}, tracks: MediaStreamTrack[] = [];
     if(!navigator.mediaDevices)
-        return {stream: new MediaStream(), errors: {audio: new Error(t('Calls need a secure (https) connection to use the microphone.'))}};
+        return {stream: new MediaStream(), errors: {audio: t('Calls need a secure (https) connection to use the microphone.')}};
     try {
         return {stream: await navigator.mediaDevices.getUserMedia({audio: true, video: {facingMode: 'user'}}), errors};
     } catch {
@@ -755,9 +643,9 @@ async function checkMedia(): Promise<{stream: MediaStream, errors: {audio?: Erro
     }
     for(let kind of ['audio', 'video'] as const) {
         try {
-            tracks.push(...(await navigator.mediaDevices.getUserMedia(kind === 'audio' ? {audio: true} : {video: true})).getTracks());
+            tracks.push(...(await navigator.mediaDevices.getUserMedia({[kind]: true})).getTracks());
         } catch(e) {
-            errors[kind] = new Error(t(kind === 'audio' ? "Couldn't use the microphone: {error}" : "Couldn't use the camera: {error}", {error: messageOf(e)}));
+            errors[kind] = t(kind === 'audio' ? "Couldn't use the microphone: {error}" : "Couldn't use the camera: {error}", {error: messageOf(e)});
         }
     }
     return {stream: new MediaStream(tracks), errors};
@@ -782,10 +670,10 @@ $('check-button').onclick = async () => {
     $video('check-video').hidden = !stream.getVideoTracks().length;
     $video('check-video').srcObject = new MediaStream(stream.getVideoTracks()); // as showSelf
     $('check-camera-error').hidden = !errors.video;
-    $('check-camera-error').textContent = errors.video ? errors.video.message : '';
+    $('check-camera-error').textContent = errors.video ?? '';
     let voice = stream.getAudioTracks();
     $('check-mic').hidden = !voice.length;
-    $('check-mic-text').textContent = errors.audio ? errors.audio.message : t('Say something: the bar moves when your microphone hears you.');
+    $('check-mic-text').textContent = errors.audio ?? t('Say something: the bar moves when your microphone hears you.');
     if(!voice.length)
         return;
     c.voice = new MediaStream(voice);
@@ -935,24 +823,15 @@ function phoneSwitch(name: 'say' | 'flash', on: boolean, setter: 'setSayCaller' 
 }
 
 /* Say who is calling (the Android app, 1.9.9+). */
-try {
-    let n = window.TwogetherNative;
-    if(typeof n?.setSayCaller === 'function')
-        phoneSwitch('say', !!n.saysCaller?.(), 'setSayCaller');
-} catch(e) {
-    console.warn('TwogetherNative.saysCaller:', e);
-}
+if(typeof window.TwogetherNative?.setSayCaller === 'function')
+    phoneSwitch('say', !!native('saysCaller'), 'setSayCaller');
 
 /* Blink while it rings (the Android app, 1.9.10+): "on", "off", or "" on a phone without a light. */
-try {
-    let blinks = window.TwogetherNative?.ringFlash?.();
-    if(blinks)
-        phoneSwitch('flash', blinks === 'on', 'setRingFlash');
-    if(typeof window.TwogetherNative?.setNight === 'function')
-        $('flash-hint').textContent = t('The camera light blinks when someone calls, on silent too, but not at night');
-} catch(e) {
-    console.warn('TwogetherNative.ringFlash:', e);
-}
+const blinks = native('ringFlash');
+if(blinks)
+    phoneSwitch('flash', blinks === 'on', 'setRingFlash');
+if(typeof window.TwogetherNative?.setNight === 'function')
+    $('flash-hint').textContent = t('The camera light blinks when someone calls, on silent too, but not at night');
 
 /* Theme and language: a row with the current choice; tapping it opens a menu of the options. */
 const THEMES = {system: 'System', light: 'Light', dark: 'Dark'} as const;
@@ -969,7 +848,7 @@ function showChoices() {
 showChoices();
 
 for(let [button, dialog, chosen] of [['theme-button', 'theme-dialog', twogetherTheme.chosen], ['lang-button', 'lang-dialog', langChoice],
-                                     ['clock-button', 'clock-dialog', () => clockHours]] as const) {
+                                     ['clock-button', 'clock-dialog', () => clockHours], ['tap-button', 'tap-dialog', () => voiceTaps ? 'voice' : 'video']] as const) {
     $(button).onclick = () => {
         // Tick the stored choice: a page restored from history (the app does that when a new
         // language restarts its screen) brings its old radios back.
@@ -1062,13 +941,10 @@ function setSimple(on: boolean) {
 
 $input('simple-toggle').onchange = async () => {
     let on = $input('simple-toggle').checked;
-    try {
-        await api('PUT', 'settings', {simple: on});
+    if(await saveSettings({simple: on}))
         setSimple(on);
-    } catch(err) {
+    else
         $input('simple-toggle').checked = simple;
-        toast(messageOf(err));
-    }
 };
 
 function setVoiceTaps(on: boolean) {
@@ -1079,20 +955,12 @@ function setVoiceTaps(on: boolean) {
         renderContacts();
 }
 
-$('tap-button').onclick = () => {
-    for(let radio of findAll($dialog('tap-dialog'), 'input', HTMLInputElement))
-        radio.checked = radio.value === (voiceTaps ? 'voice' : 'video');
-    openDialog($dialog('tap-dialog'));
-};
 for(let radio of findAll(document, 'input[name=tap]', HTMLInputElement)) {
     radio.onchange = async () => {
         $dialog('tap-dialog').close();
-        try {
-            await api('PUT', 'settings', {voice: radio.value === 'voice'});
-            setVoiceTaps(radio.value === 'voice');
-        } catch(err) {
-            toast(messageOf(err));
-        }
+        let voice = radio.value === 'voice';
+        if(await saveSettings({voice}))
+            setVoiceTaps(voice);
     };
 }
 
@@ -1106,7 +974,6 @@ function setNight(night: Night) {
     $('night-value').textContent = night.from === night.to ? t('Off') : `${hourText(night.from)} – ${hourText(night.to)}`;
 }
 
-const chosenNight = (): Night => ({from: Number($select('night-from').value), to: Number($select('night-to').value)});
 
 /** How long the chosen night is: "10 AM to 9 AM" is easily a slip. */
 function showNightLength() {
@@ -1190,6 +1057,8 @@ $('name-form').onsubmit = async e => {
 let events: WebSocket | null = null;
 let eventsDelay = 1000;
 let eventsTimer: number | undefined;
+/** How often the settings came through the socket. */
+let settingsEvents = 0;
 
 function openEvents() {
     closeEvents();
@@ -1205,8 +1074,10 @@ function openEvents() {
         $('offline').hidden = true;
         refreshContacts();
         refreshHistory();
+        let before = settingsEvents;
         api('GET', 'me').then(readMe).then(r => {
-            applySettings(r.settings);
+            if(settingsEvents === before) // else changed while this was on its way
+                applySettings(r.settings);
             setServerName(r.server);
             newCommit = r.commit === window.COMMIT ? null : r.commit;
             renewPage();
@@ -1237,7 +1108,6 @@ function openEvents() {
 
 function closeEvents() {
     clearTimeout(eventsTimer);
-    eventsTimer = undefined;
     if(events) {
         let ws = events;
         events = null;
@@ -1328,7 +1198,8 @@ function handleEvent(ev: ServerEvent) {
         }
         if(current && current.id === ev.id)
             endCall(ENDED[ev.type][current.dir]);
-        refreshHistory();
+        else
+            refreshHistory();
         break;
     }
     case 'members':
@@ -1347,6 +1218,7 @@ function handleEvent(ev: ServerEvent) {
         profileChanged(ev.username, ev.name, ev.avatar);
         break;
     case 'settings':
+        settingsEvents++;
         applySettings(ev.settings);
         break;
     case 'server': // renamed in the back office
@@ -1569,14 +1441,13 @@ $('add-form').onsubmit = async e => {
     }
 };
 
-/** Asks a yes/no question in a modal dialog; resolves to true if confirmed. */
 for(let b of findAll(document, '[data-close]', HTMLElement))
     b.onclick = () => b.closest('dialog')?.close('cancel');
 
 /** Android's back button (MainActivity): closes the dialog on top as its ✕ or Escape does, one a
  *  press; false when none is open, and the app goes back as before. */
 function closeTopDialog() {
-    let top = openDialogs().sort((a, b) => Number(b.dataset.order) - Number(a.dataset.order))[0];
+    let top = openDialogs().at(-1);
     if(!top)
         return false;
     if(top.dispatchEvent(new Event('cancel', {cancelable: true})))
@@ -1601,6 +1472,7 @@ function closing(d: HTMLDialogElement): Promise<string> {
     });
 }
 
+/** Asks a yes/no question in a modal dialog; resolves to true if confirmed. */
 function confirmDialog(title: string, text: string, ok: string, safe = false): Promise<boolean> {
     let d = $dialog('confirm-dialog');
     $('confirm-title').textContent = title;
@@ -1638,7 +1510,7 @@ function fillContact(username: string) {
     $('contact-username').textContent = c.username;
     $('contact-username').hidden = !c.name;
     $('contact-presence').textContent = presenceText(c);
-    $('contact-presence').classList.toggle('online', !!c.online);
+    $('contact-presence').classList.toggle('online', c.online);
     $('contact-there').replaceChildren(thereLabel(c));
     $('contact-calls').replaceChildren(...historyEntries.filter(h => h.peer === username).slice(0, 3).map(h => {
         let li = el('li'), line = callLine(h), d = new Date(h.started);
@@ -2031,7 +1903,6 @@ function tone(kind: 'ring' | 'ringback' | 'waiting') {
 function stopTone() {
     native('stopRinging');
     clearInterval(toneTimer);
-    toneTimer = undefined;
     if(toneGain) {
         toneGain.disconnect();
         toneGain = null;
@@ -2172,14 +2043,7 @@ function ringHere(id: string, seen: boolean) {
 }
 
 /** In the Android app while it's in the background: the phone rings instead, from the push. */
-function appHidden(): boolean {
-    let n = window.TwogetherNative;
-    try {
-        return !!n && typeof n.onScreen === 'function' && !n.onScreen();
-    } catch {
-        return false;
-    }
-}
+const appHidden = () => native('onScreen') === false;
 
 /** Called by the Android app when it comes to the front: the phone stopped ringing, so the page rings. */
 function appShown() {
@@ -2217,12 +2081,16 @@ function dismissIncoming(id: string) {
         showIncoming(next);
 }
 
+function decline(id: string) {
+    dismissIncoming(id);
+    api('POST', `calls/${id}/decline`).catch(e => console.warn(e));
+}
+
 $('decline').onclick = () => {
     let id = shownIncoming;
     if(!id)
         return;
-    dismissIncoming(id);
-    api('POST', `calls/${id}/decline`).catch(e => console.warn(e));
+    decline(id);
 };
 function acceptShown(video: boolean) {
     let call = incoming.get(shownIncoming ?? '');
@@ -2364,6 +2232,13 @@ async function runPendingLink() {
 
 /* ---------- the call ---------- */
 
+/** Someone's connection and battery, as they last told us. */
+interface PeerStatus {
+    username: string;
+    weak: boolean;
+    battery: number | null;
+}
+
 /** A call, from the moment we call or answer. */
 interface Call {
     /** From the server: not there until it answered that it rings. */
@@ -2379,7 +2254,7 @@ interface Call {
     state: 'ringing' | 'connecting' | 'active' | 'ended';
     /** Events that came before the ID (handleEvent). */
     early?: ServerEvent[];
-    members?: Member[];
+    members: Member[];
     /** It had more than two people in it. */
     wasGroup?: boolean;
     /** When it was answered. */
@@ -2388,9 +2263,9 @@ interface Call {
     sendVideo: boolean;
     facing?: 'user' | 'environment';
     /** The others' streams, by ID. */
-    remotes?: Map<string, Stream>;
+    remotes: Map<string, Stream>;
     /** Whose camera is off, by the ID of their connection. */
-    cameraOff?: Map<string, boolean>;
+    cameraOff: Map<string, boolean>;
     peerCameraOff?: boolean;
     /** The media server's refusals in a row, and the timer of the next try. */
     refusals?: number;
@@ -2405,23 +2280,28 @@ interface Call {
     weak?: boolean;
     statusTimer?: number;
     sentStatus?: {weak: boolean, battery: number | null};
-    status?: Map<string, {username: string, weak: boolean, battery: number | null}>;
+    status: Map<string, PeerStatus>;
 
     screen?: SharedScreen | null;
     /** Whose screen we asked for. */
     screenAsk?: {peer: string, asked: boolean, timer: number} | null;
     /** How often in a row we said no to each. */
-    screenRefused?: Map<string, number>;
+    screenRefused: Map<string, number>;
     drawAsked?: boolean;
     drawHint?: boolean;
     /** Who was told, and who told us, that a drawing can't be seen. */
-    drawOff?: Set<string>;
-    drawOffShown?: Set<string>;
+    drawOff: Set<string>;
+    drawOffShown: Set<string>;
 
     /** People in the media server's group that aren't in the call: since when, and those we warned about. */
-    strangerSince?: Map<string, number>;
-    strangersTold?: Set<string>;
+    strangerSince: Map<string, number>;
+    strangersTold: Set<string>;
 }
+
+const newCall = (c: Pick<Call, 'id' | 'peer' | 'name' | 'avatar' | 'video' | 'dir' | 'state' | 'sendVideo'>): Call => ({
+    ...c, members: [], remotes: new Map(), cameraOff: new Map(), status: new Map(), screenRefused: new Map(),
+    drawOff: new Set(), drawOffShown: new Set(), strangerSince: new Map(), strangersTold: new Set(),
+});
 
 /** Our shared screen. */
 interface SharedScreen {
@@ -2507,7 +2387,7 @@ function updateControls() {
     $('add-person').hidden = c.state !== 'active' || !c.id;
     let share = $('share-screen');
     share.hidden = c.state !== 'active' || !canShareScreen();
-    let theirScreen = [...(c.remotes?.values() ?? [])].some(s => s.label === 'screenshare');
+    let theirScreen = [...c.remotes.values()].some(s => s.label === 'screenshare');
     $('ask-screen').hidden = !screenPeer(c) || !!c.screen || theirScreen;
     find(share, 'bdi', HTMLElement).textContent = t(c.screen ? 'Stop sharing your screen' : 'Share your screen');
     setIcon(find(share, 'svg', SVGElement), c.screen ? 'screen-share-off' : 'screen-share');
@@ -2545,6 +2425,8 @@ function showSelf() {
     $video('local-video').srcObject = video?.length ? new MediaStream(video) : null;
 }
 
+const CAMERA: MediaTrackConstraints = {facingMode: 'user', width: {ideal: 1280}, height: {ideal: 720}};
+
 async function getMedia(c: Call): Promise<boolean> {
     if(!navigator.mediaDevices)
         throw new Error(t('Calls need a secure (https) connection to use the microphone.'));
@@ -2552,7 +2434,7 @@ async function getMedia(c: Call): Promise<boolean> {
     try {
         stream = await navigator.mediaDevices.getUserMedia({
             audio: true,
-            video: c.sendVideo ? {facingMode: 'user', width: {ideal: 1280}, height: {ideal: 720}} : false,
+            video: c.sendVideo && CAMERA,
         });
     } catch(e) {
         if(!c.sendVideo)
@@ -2578,7 +2460,6 @@ async function getMedia(c: Call): Promise<boolean> {
     return true;
 }
 
-/** Calls a username; `who` has their name and picture, if known. */
 /** The call opens as a circle around the photo that was tapped, which flies to its place in it. */
 function growFrom(username: string) {
     let from = findAll(document, `#home [data-username="${CSS.escape(username)}"] .avatar`, HTMLElement)
@@ -2593,6 +2474,7 @@ function growFrom(username: string) {
     $('call').animate({clipPath: [from.width / 2, Math.hypot(innerWidth, innerHeight)].map(r => `circle(${r}px at ${x}px ${y}px)`)}, timing);
 }
 
+/** Calls a username; `who` has their name and picture, if known. */
 async function startCall(peer: string, video: boolean, who: {name?: string, avatar?: number} = {}) {
     if(current)
         return;
@@ -2607,7 +2489,7 @@ async function startCall(peer: string, video: boolean, who: {name?: string, avat
             return;
     }
     unlockAudio();
-    let c: Call = {peer, name: who.name ?? '', avatar: who.avatar ?? 0, video, dir: 'out', state: 'ringing', sendVideo: video};
+    let c = newCall({peer, name: who.name ?? '', avatar: who.avatar ?? 0, video, dir: 'out', state: 'ringing', sendVideo: video});
     current = c;
     showCall();
     growFrom(peer);
@@ -2634,7 +2516,6 @@ async function startCall(peer: string, video: boolean, who: {name?: string, avat
         } else {
             endCall(messageOf(e));
         }
-        refreshHistory();
         return;
     }
     if(current !== c) {
@@ -2690,7 +2571,7 @@ async function accept(call: IncomingCall, video: boolean) {
         return;
     unlockAudio();
     dismissIncoming(call.id);
-    let c: Call = {id: call.id, peer: call.from, name: call.name, avatar: call.avatar, video: call.video, dir: 'in', state: 'connecting', sendVideo: video && call.video};
+    let c = newCall({id: call.id, peer: call.from, name: call.name, avatar: call.avatar, video: call.video, dir: 'in', state: 'connecting', sendVideo: video && call.video});
     current = c;
     showCall();
     try {
@@ -2699,7 +2580,6 @@ async function accept(call: IncomingCall, video: boolean) {
     } catch(e) {
         if(current === c)
             endCall(messageOf(e));
-        refreshHistory();
         return;
     }
     await answer(c);
@@ -2752,7 +2632,7 @@ function joinCall() {
             return;
         let said = isRecord(value) ? value : {};
         if(kind === 'camera') {
-            (c.cameraOff ||= new Map<string, boolean>()).set(id, !said.on);
+            c.cameraOff.set(id, !said.on);
             renderStage();
         } else if(kind === 'status') {
             gotStatus(id, username, value);
@@ -2772,7 +2652,7 @@ function joinCall() {
             gotDrawing(conn, id, username, said);
         } else if(kind === 'draw-off') {
             // once a call each: they can't see what we draw
-            if(!(c.drawOffShown ||= new Set<string>()).has(id)) {
+            if(!c.drawOffShown.has(id)) {
                 c.drawOffShown.add(id);
                 let why = said.why;
                 toast(t(why === 'permission' ? "{name} can't see your drawing yet: their phone must let 2gether display over other apps" :
@@ -2789,10 +2669,10 @@ function joinCall() {
         sendStatus(conn);
         s.ondowntrack = () => gotRemote(s);
         s.onclose = replace => {
-            if(replace || current !== c || !c.remotes || c.remotes.get(s.id) !== s)
+            if(replace || current !== c || c.remotes.get(s.id) !== s)
                 return;
             c.remotes.delete(s.id);
-            if(c.remotes.size === 0 && c.state === 'active' && !(c.members || []).some(m => m.state === 'ringing'))
+            if(c.remotes.size === 0 && c.state === 'active' && !c.members.some(m => m.state === 'ringing'))
                 setStatus(t('Reconnecting…'));
             renderStage();
         };
@@ -2875,13 +2755,18 @@ const num = (x: unknown): number => typeof x === 'number' ? x : NaN;
 
 /** What we notice of each stream: when its picture last moved, when it was last heard, when its person
  *  last talked, and what we say over the picture while it stands still. */
-const watched = new WeakMap<Stream, {movedAt: number, heardAt: number, talked: number, still: string}>();
+interface Watched {
+    movedAt: number;
+    heardAt: number;
+    talked: number;
+    still: string;
+}
+const watched = new WeakMap<Stream, Watched>();
 
 function gotRemote(s: Stream) {
     let c = current;
     if(!c)
         return;
-    c.remotes ||= new Map<string, Stream>();
     if(c.remotes.get(s.id) !== s) {
         c.remotes.set(s.id, s);
         keepLipSync(c, s);
@@ -2908,11 +2793,11 @@ function gotRemote(s: Stream) {
  *  catches up; Chrome does the rest. Never the sound: that would make people talk over each other. */
 function keepLipSync(c: Call, s: Stream) {
     const MARGIN = 60, FAR = 150;
-    watched.set(s, {movedAt: Date.now(), heardAt: Date.now(), talked: 0, still: ''});
-    let shownBefore: Stats | undefined, before: Stats | undefined, heard: Stats | undefined;
+    let w = {movedAt: Date.now(), heardAt: Date.now(), talked: 0, still: ''}, before: Playing = {};
+    watched.set(s, w);
     let held = 0, aheadBefore = 0, busy = false, wait = 0;
     let timer = setInterval(async () => {
-        if(current !== c || !c.remotes || c.remotes.get(s.id) !== s) {
+        if(current !== c || c.remotes.get(s.id) !== s) {
             clearInterval(timer);
             return;
         }
@@ -2930,22 +2815,19 @@ function keepLipSync(c: Call, s: Stream) {
             console.warn(e);
         }
         busy = false;
-        let {audio, video} = playing;
-        checkStill(c, s, {audio: heard, video: shownBefore}, playing);
-        shownBefore = video;
+        let {audio, video} = playing, last = before;
+        before = playing;
+        checkStill(c, s, w, last, playing);
         if(group)
-            showTalking(s, heard, audio);
-        heard = audio;
+            showTalking(s, w, last.audio, audio);
         if(!receiver || !('jitterBufferTarget' in receiver))
             return;
         // When what is seen and heard now was recorded: the picture later than the sound is ahead.
         let ahead = num(video?.estimatedPlayoutTimestamp) - num(audio?.estimatedPlayoutTimestamp);
-        let last = before;
-        before = video;
         // In the first moment the readings jump: the lower of two starts it.
         let sure = Math.min(ahead, aheadBefore);
         aheadBefore = ahead;
-        if(!last || !video || !(Math.abs(ahead) < 5000) || video.jitterBufferEmittedCount === last.jitterBufferEmittedCount)
+        if(!last.video || !video || !(Math.abs(ahead) < 5000) || video.jitterBufferEmittedCount === last.video.jitterBufferEmittedCount)
             return; // not known yet, or the picture stands still
         if(wait > 0) {
             wait--;
@@ -2953,8 +2835,8 @@ function keepLipSync(c: Call, s: Stream) {
         }
         if(!held && !(sure > FAR))
             return;
-        let delay = held || 1000 * (num(video.jitterBufferDelay) - num(last.jitterBufferDelay)) /
-            (num(video.jitterBufferEmittedCount) - num(last.jitterBufferEmittedCount));
+        let delay = held || 1000 * (num(video.jitterBufferDelay) - num(last.video.jitterBufferDelay)) /
+            (num(video.jitterBufferEmittedCount) - num(last.video.jitterBufferEmittedCount));
         let next = Math.min(Math.max(delay + (held ? ahead : sure) - MARGIN, 0), 2000);
         if(next > held + FAR)
             wait = 2; // until it shows in the readings, or the same step would be taken twice
@@ -2968,15 +2850,13 @@ function keepLipSync(c: Call, s: Stream) {
 /** Their picture stands still for a few seconds though their camera is on: it's blurred, and says
  *  why, also while the name and buttons are hidden. Without sound too, it's the connection (ours or
  *  theirs); with sound, only the picture is missing. Not a shared screen, which may well stand still. */
-function checkStill(c: Call, s: Stream, before: Playing, now: Playing) {
+function checkStill(c: Call, s: Stream, w: Watched, before: Playing, now: Playing) {
     const STILL = 2500, SILENT = 1000;
-    let time = Date.now(), w = watched.get(s);
-    if(!w)
-        return;
+    let time = Date.now();
     if(now.audio?.packetsReceived !== before.audio?.packetsReceived)
         w.heardAt = time;
     if(now.video?.framesDecoded !== before.video?.framesDecoded || document.hidden || s.label === 'screenshare' ||
-       !s.stream?.getVideoTracks().length || c.cameraOff?.get(s.source ?? ''))
+       !s.stream?.getVideoTracks().length || c.cameraOff.get(s.source ?? ''))
         w.movedAt = time;
     let still = time - w.movedAt < STILL ? '' : t(time - w.heardAt < SILENT ? 'Waiting for the picture…' : 'Weak connection…');
     if(still !== w.still) {
@@ -2989,7 +2869,7 @@ function checkStill(c: Call, s: Stream, before: Playing, now: Playing) {
 const tiles = () => findAll($('grid'), '.tile', HTMLElement);
 
 function showStill() {
-    let streams = [...(current?.remotes?.values() ?? [])], group = $('call').classList.contains('group');
+    let streams = [...(current?.remotes.values() ?? [])], group = $('call').classList.contains('group');
     let stillOf = (s: Stream | undefined) => s && watched.get(s)?.still || '';
     let still = group ? '' : stillOf(streams[0]);
     $('call').classList.toggle('still', !!still);
@@ -3003,11 +2883,8 @@ function showStill() {
 
 /** A ring around whoever is talking in a call of more people: how loud they were between two
  *  readings, kept over the pauses between words. */
-function showTalking(s: Stream, before: Stats | undefined, now: Stats | undefined) {
+function showTalking(s: Stream, w: Watched, before?: Stats, now?: Stats) {
     const LOUD = .01, PAUSE = 900;
-    let w = watched.get(s);
-    if(!w)
-        return;
     if(Math.sqrt((num(now?.totalAudioEnergy) - num(before?.totalAudioEnergy)) / (num(now?.totalSamplesDuration) - num(before?.totalSamplesDuration))) > LOUD)
         w.talked = Date.now();
     let tile = tiles().find(x => x.dataset.key === 's:' + s.id);
@@ -3023,11 +2900,11 @@ function renderStage() {
     let c = current;
     if(!c)
         return;
-    let streams = [...(c.remotes?.values() ?? [])];
+    let streams = [...c.remotes.values()];
     let isScreen = (s: Stream) => s.label === 'screenshare';
-    let others = (c.members || []).filter(m => m.username !== me);
+    let others = c.members.filter(m => m.username !== me);
     let group = others.length > 1 || streams.length > 1;
-    let cameraOff = (s: Stream) => !!c.cameraOff?.get(s.source ?? '');
+    let cameraOff = (s: Stream) => !!c.cameraOff.get(s.source ?? '');
     $('call').classList.toggle('group', group);
     let v = $video('remote-video');
     if(!group) {
@@ -3157,7 +3034,6 @@ function showDetails(on: boolean) {
     $('call-details').hidden = !on;
     $('call-timer').setAttribute('aria-expanded', String(on));
     clearInterval(detailsTimer);
-    detailsTimer = undefined;
     detailsPrev.clear();
     if(on) {
         $('call-details').textContent = t('Connecting…');
@@ -3260,8 +3136,7 @@ async function updateDetails() {
     for(let s of Object.values(sc.down)) {
         let m = await mediaStats(s.pc, 'inbound-rtp');
         conn ||= m;
-        let who = (c.members || []).find(o => o.username === s.username);
-        lines.push([s.username === c.peer ? shown(c.name, c.peer) : shown(who?.name, s.username ?? ''), mediaParts(m)]);
+        lines.push([nameIn(c, s.username ?? ''), mediaParts(m)]);
     }
     if(current !== c || $('call-details').hidden || !lines.length)
         return;
@@ -3286,7 +3161,6 @@ function endCall(reason?: string) {
     current = null;
     clearTimeout(c.retry);
     clearInterval(timer);
-    timer = undefined;
     showDetails(false);
     stopTone();
     closeConnection();
@@ -3295,12 +3169,9 @@ function endCall(reason?: string) {
     $video('remote-video').srcObject = null;
     $video('local-video').srcObject = null;
     clearGrid();
-    $dialog('call-menu').close();
-    $dialog('add-person-dialog').close();
-    $dialog('audio-dialog').close();
-    // Left open, these would keep the page under them from reacting.
-    $dialog('share-dialog').close();
-    $dialog('confirm-dialog').close();
+    // Left open, one would keep the page under it from reacting.
+    for(let d of openDialogs())
+        d.close('cancel');
     audioRoutes = null;
     updateAudioButton();
     $('waiting').hidden = true;
@@ -3396,7 +3267,7 @@ $('add-person').onclick = () => {
     let c = current;
     if(!c || c.state !== 'active')
         return;
-    let inCall = new Set([me, c.peer, ...(c.members || []).map(m => m.username)]);
+    let inCall = new Set([me, c.peer, ...c.members.map(m => m.username)]);
     let choices = contacts.filter(x => joined(x) && !inCall.has(x.username))
         .sort((a, b) => (Number(b.online) - Number(a.online)) || shown(a.name, a.username).localeCompare(shown(b.name, b.username)));
     let ul = $('add-person-list');
@@ -3565,7 +3436,7 @@ async function addCamera() {
         return false;
     let v: MediaStreamTrack | undefined;
     try {
-        let s = await navigator.mediaDevices.getUserMedia({video: {facingMode: 'user', width: {ideal: 1280}, height: {ideal: 720}}});
+        let s = await navigator.mediaDevices.getUserMedia({video: CAMERA});
         v = s.getVideoTracks()[0];
     } catch(e) {
         toast(t("Couldn't use the camera: {error}", {error: messageOf(e)}));
@@ -3644,7 +3515,7 @@ interface AudioRoute {
 /** From the app: the ways out for the sound, and the ID of the one in use. */
 let audioRoutes: {routes: AudioRoute[], current: string} | null = null;
 
-const ROUTE_ICONS: Record<string, IconName | undefined> = {earpiece: 'phone', speaker: 'volume-2', wired: 'headphones', bluetooth: 'bluetooth'};
+const ROUTE_ICONS: Record<string, IconName> = {earpiece: 'phone', speaker: 'volume-2', wired: 'headphones', bluetooth: 'bluetooth'};
 
 /** Called by the app when asked (TwogetherNative.audioRoutes()) and whenever the choice or the devices change. */
 function nativeAudio(state: unknown) {
@@ -3785,11 +3656,11 @@ $('share-screen').onclick = async () => {
 function shareDialog(c: Call, title: string, asker?: string): Promise<boolean> {
     let d = $dialog('share-dialog'), n = window.TwogetherNative;
     let pip = !!n && typeof n.setSharingPip === 'function';
-    let others = (c.members || []).filter(m => m.username !== me);
+    let others = c.members.filter(m => m.username !== me);
     $('share-title').textContent = title;
     $('share-avatar').hidden = !asker;
     if(asker) {
-        let m = (c.members || []).find(o => o.username === asker);
+        let m = c.members.find(o => o.username === asker);
         setAvatar($('share-avatar'), nameIn(c, asker), asker, asker === c.peer ? c.avatar : m?.avatar ?? 0);
     }
     $('share-pip-row').hidden = !pip;
@@ -3869,7 +3740,7 @@ function stopScreenShare() {
     if(!c || !s)
         return;
     c.screen = null;
-    if(s.up && s.up.sc)
+    if(s.up?.sc)
         s.up.close();
     stopStream(s.stream);
     if(s.stop)
@@ -3902,7 +3773,9 @@ window.addEventListener('message', e => {
             let data = pending;
             pending = null;
             try {
-                let bytes = Uint8Array.from(atob(data), ch => ch.charCodeAt(0));
+                let text = atob(data), bytes = new Uint8Array(text.length);
+                for(let i = 0; i < text.length; i++) // Uint8Array.from() takes thirty times as long, ten times a second
+                    bytes[i] = text.charCodeAt(i);
                 let bitmap = await createImageBitmap(new Blob([bytes], {type: 'image/jpeg'}));
                 if(canvas.width !== bitmap.width || canvas.height !== bitmap.height)
                     [canvas.width, canvas.height] = [bitmap.width, bitmap.height];
@@ -3948,7 +3821,7 @@ window.addEventListener('message', e => {
 function screenPeer(c: Call | null): string | null {
     if(!c || c.state !== 'active')
         return null;
-    let others = (c.members || []).filter(m => m.username !== me && m.state === 'joined');
+    let others = c.members.filter(m => m.username !== me && m.state === 'joined');
     return others.length > 1 ? null : others[0]?.username ?? c.peer;
 }
 
@@ -4005,7 +3878,7 @@ async function askedForScreen(username: string) {
     }
     // A modal dialog stops Hang up and Mute: never over an open one, and someone told no
     // MAX_REFUSALS times in a row isn't shown again in this call.
-    let refused = c.screenRefused ||= new Map<string, number>(), times = refused.get(username) || 0;
+    let refused = c.screenRefused, times = refused.get(username) || 0;
     if(times >= MAX_REFUSALS) {
         reply('declined');
         return;
@@ -4026,8 +3899,7 @@ async function askedForScreen(username: string) {
 /** Android shows the others' drawing over every app only once 2gether may display over other
  *  apps: asked once a call, when the screen is shared or someone draws. */
 async function offerDrawing(c: Call, name: string) {
-    let n = window.TwogetherNative;
-    if(!n || typeof n.canDrawOnScreen !== 'function' || n.canDrawOnScreen() || c.drawAsked)
+    if(native('canDrawOnScreen') !== false || c.drawAsked)
         return;
     c.drawAsked = true;
     if(await confirmDialog(t('Let {name} point at things on your screen?', {name}),
@@ -4047,7 +3919,7 @@ function gotDrawing(conn: ServerConnection, id: string, username: string, value:
         // Without it: an old Android app, or an iPhone, where no app may draw over others.
         typeof n?.drawOnScreen !== 'function' ? /Android/i.test(navigator.userAgent) ? 'update' : 'unsupported' :
         n.drawOnScreen(JSON.stringify(points), !!value.start) ? null : 'permission';
-    if(!why || (c.drawOff ||= new Set<string>()).has(id))
+    if(!why || c.drawOff.has(id))
         return;
     c.drawOff.add(id);
     conn.userMessage('draw-off', id, {why}, true);
@@ -4189,8 +4061,7 @@ $('waiting-decline').onclick = () => {
     let id = $('waiting').dataset.id ?? '';
     if(!incoming.has(id))
         return;
-    dismissIncoming(id);
-    api('POST', `calls/${id}/decline`).catch(e => console.warn(e));
+    decline(id);
 };
 
 $('waiting-answer').onclick = () => {
@@ -4288,10 +4159,10 @@ function gotStatus(id: string, username: string, value: unknown) {
     let c = current;
     if(!c || !isRecord(value))
         return;
-    let all = c.status ||= new Map<string, {username: string, weak: boolean, battery: number | null}>(), before = all.get(id);
+    let before = c.status.get(id);
     // A percentage, or nothing: it is shown as they sent it.
     let left = num(value.battery), low = left >= 0 && left <= 100 ? Math.round(left) : null;
-    all.set(id, {username, weak: !!value.weak, battery: low});
+    c.status.set(id, {username, weak: !!value.weak, battery: low});
     if(low != null && (!before || before.battery == null))
         toast(t("{name}'s battery is low ({n}%)", {name: nameIn(c, username), n: digits(low)}));
     renderAlerts();
@@ -4300,7 +4171,7 @@ function gotStatus(id: string, username: string, value: unknown) {
 function nameIn(c: Call, username: string) {
     if(username === c.peer)
         return shown(c.name, c.peer);
-    let m = (c.members || []).find(o => o.username === username);
+    let m = c.members.find(o => o.username === username);
     return shown(m?.name, username);
 }
 
@@ -4311,13 +4182,13 @@ const STRANGER_MS = 3000;
 /** People in the call's group that the server doesn't count in the call: only the call's tokens
  *  let anyone in, so never, unless something is wrong. */
 function strangers(c: Call) {
-    let known = new Set([me, c.peer, ...(c.members || []).filter(m => m.state === 'joined').map(m => m.username)]);
+    let known = new Set([me, c.peer, ...c.members.filter(m => m.state === 'joined').map(m => m.username)]);
     // Since when, by username and kept when they leave the group: reconnecting doesn't start the wait again.
-    let since = c.strangerSince ||= new Map<string, number>(), now = Date.now();
+    let since = c.strangerSince, now = Date.now();
     // Forgotten while the server counts them in: one who leaves is still connected for a moment.
     for(let name of known)
         since.delete(name);
-    let names = Object.values(sc && current === c ? sc.users : dictionary<User>()).filter(u => !known.has(u.username)).map(u => u.username || '?');
+    let names = Object.values(sc && current === c ? sc.users : {}).filter(u => !known.has(u.username)).map(u => u.username || '?');
     for(let name of names)
         if(!since.has(name)) {
             since.set(name, now);
@@ -4327,7 +4198,7 @@ function strangers(c: Call) {
 }
 
 /** What the caller reads for how the phone rings, where it's always the same. */
-const RINGERS: Record<string, [IconName, Phrase] | undefined> = {
+const RINGERS: Record<string, [IconName, Phrase]> = {
     loud: ['bell-ring', 'The phone is ringing loudly'],
     open: ['bell-ring', '{name} has 2gether open'],
     blocked: ['bell-off', "The phone can't ring"],
@@ -4364,7 +4235,7 @@ function renderAlerts() {
     for(let name of strangers(c)) {
         lines.push(['eye', t('{name} is listening in', {name})]);
         // Once each as a toast too: the line is hidden with the name and buttons (a tap on the video).
-        if(!(c.strangersTold ||= new Set<string>()).has(name)) {
+        if(!c.strangersTold.has(name)) {
             c.strangersTold.add(name);
             toast(t('{name} is listening in', {name}));
         }
@@ -4377,8 +4248,8 @@ function renderAlerts() {
     let low = batteryLow();
     if(low != null)
         lines.push(['battery-low', t('Your battery is low ({n}%)', {n: digits(low)})]);
-    let here = new Set([...(c.remotes?.values() ?? [])].map(s => s.source));
-    for(let [id, st] of c.status || []) {
+    let here = new Set([...c.remotes.values()].map(s => s.source));
+    for(let [id, st] of c.status) {
         if(!here.has(id))
             continue;
         let name = nameIn(c, st.username);
@@ -4446,11 +4317,7 @@ async function start() {
             setIcon(svg, svg.dataset.icon);
     setVoiceTaps(voiceTaps);
     setSimple(simple); // as last time, until the server says
-    try {
-        config = readConfig(await api('GET', 'config'));
-    } catch(e) {
-        console.warn(e);
-    }
+    let configured = api('GET', 'config').then(x => { config = readConfig(x); }).catch(e => console.warn(e)); // only for the form
     if(location.hash === '#settings')
         history.replaceState(null, '', location.pathname + location.search);
     readLink();
@@ -4470,6 +4337,7 @@ async function start() {
             }
         }
     }
+    await configured;
     showScreen('auth');
     setRegistering(false);
     // Read only now: a saved session that turned out to be dead (the 401 above) must not hide the link.

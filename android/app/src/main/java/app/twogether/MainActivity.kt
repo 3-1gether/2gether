@@ -72,11 +72,12 @@ class MainActivity : ComponentActivity() {
     private lateinit var setup: View
     private lateinit var offline: View
 
-    /** Connecting to a server: its picker stays on the screen until the server's page is there, and shows what's wrong with
-     *  the address, to correct it; success starts a fresh history. */
-    private var connecting = false
-        set(on) {
-            field = on
+    /** The server being connected to, saved only once its page is there: until then the picker stays on the screen, and shows
+     *  what's wrong with the address, to correct it; success starts a fresh history. */
+    @Volatile private var connecting: String? = null
+        set(server) {
+            field = server
+            val on = server != null
             web.removeCallbacks(giveUp)
             if (on) {
                 web.postDelayed(giveUp, ANSWER_MS)
@@ -91,6 +92,8 @@ class MainActivity : ComponentActivity() {
     private val giveUp = Runnable { loadFailed(null, getString(R.string.no_answer)) }
     private var failedUrl: String? = null
     private val prefs by lazy { getSharedPreferences(PREFS, MODE_PRIVATE) }
+    /** The server whose pages this shows. */
+    private val currentServer get() = connecting ?: prefs.getString(KEY_SERVER, null)
     private val audio by lazy { getSystemService(AudioManager::class.java) }
 
     /** The main frame's URL, readable from the JavaScript bridge's thread. */
@@ -193,7 +196,7 @@ class MainActivity : ComponentActivity() {
                 when {
                     setup.visibility == View.VISIBLE -> finish()
                     offline.visibility == View.VISIBLE -> moveTaskToBack(true)
-                    // The page's dialogs first, the top one a press (calls.js closeTopDialog).
+                    // The page's dialogs first, the top one a press (calls.ts closeTopDialog).
                     else -> web.evaluateJavascript("typeof closeTopDialog === 'function' && closeTopDialog()") {
                         if (it != "true") pageBack()
                     }
@@ -211,8 +214,7 @@ class MainActivity : ComponentActivity() {
             val server = prefs.getString(KEY_SERVER, null)
             if (server?.let(::serverName) == null) showSetup(null) else load(server + CALLS)
         }
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU &&
-            ContextCompat.checkSelfPermission(this, Manifest.permission.POST_NOTIFICATIONS) != PackageManager.PERMISSION_GRANTED) {
+        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU && !has(Manifest.permission.POST_NOTIFICATIONS)) {
             askPermissions.launch(arrayOf(Manifest.permission.POST_NOTIFICATIONS))
         }
     }
@@ -257,7 +259,6 @@ class MainActivity : ComponentActivity() {
         super.onResume()
         Ringer.restoreAlarmVolume(this)
         showing(if (web.visibility == View.VISIBLE) pageUrl else null)
-        web.removeCallbacks(updateTimer)
         updateTimer.run()
     }
 
@@ -280,7 +281,6 @@ class MainActivity : ComponentActivity() {
         MeetingService.stop(this)
         releaseProximity()
         playUpdates.unregisterListener(playDownloaded)
-        if (connecting) prefs.edit().remove(KEY_SERVER).apply() // left before it answered: the next start asks again
         web.removeCallbacks(giveUp)
         web.destroy()
         super.onDestroy()
@@ -307,7 +307,7 @@ class MainActivity : ComponentActivity() {
             else -> return false
         }
         val server = linkServer(url) ?: return false // "family.example:443@evil.example" is evil.example
-        val saved = prefs.getString(KEY_SERVER, null)
+        val saved = currentServer
         if (sameOrigin(server, saved)) {
             load(url)
             return true
@@ -344,20 +344,16 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun connect(server: String, url: String) {
-        prefs.edit().putString(KEY_SERVER, server).apply()
-        connecting = true
+        connecting = server
+        prefs.edit().remove(KEY_SERVER).apply() // maybe mistyped: left before it answers, the next start asks again
         load(url)
     }
 
     /** Back when no dialog of the page is open: never out of a call (only its red button hangs up);
-     *  otherwise back a page. */
-    private fun pageBack() {
-        if (!inCall) back()
-    }
-
-    /** Back through the page history; from the first page, out of the app, as other apps do.
+     *  otherwise through the page history, and from its first page out of the app, as other apps do.
      *  The server picker only comes with signing out (TwogetherNative.signedOut). */
-    private fun back() {
+    private fun pageBack() {
+        if (inCall) return
         if (web.canGoBack()) web.goBack() else moveTaskToBack(true)
     }
 
@@ -366,22 +362,17 @@ class MainActivity : ComponentActivity() {
         if (URLUtil.isHttpUrl(url) && !NetworkSecurityPolicy.getInstance().isCleartextTrafficPermitted) {
             return loadFailed(url, getString(R.string.https_only), unusable = true)
         }
-        setup.visibility = if (connecting) View.VISIBLE else View.GONE
+        setup.visibility = if (connecting != null) View.VISIBLE else View.GONE
         offline.visibility = View.GONE
-        web.visibility = if (connecting) View.INVISIBLE else View.VISIBLE
+        web.visibility = if (connecting != null) View.INVISIBLE else View.VISIBLE
         web.loadUrl(url)
     }
 
     /** The page at [url] (null: retry opens the calls page) couldn't be loaded: the picker while connecting from it, else a retry screen;
      *  for an [unusable] server (an invalid certificate, plain http), whose retry can't help, the picker too. */
     private fun loadFailed(url: String?, message: String, unusable: Boolean = false) {
-        if (connecting) {
-            prefs.edit().remove(KEY_SERVER).apply() // maybe mistyped: the next start asks again, instead of only trying it again
-            showSetup(message)
-            return
-        }
+        if (connecting != null) return showSetup(message)
         failedUrl = url
-        MeetingService.stop(this)
         stopPage()
         web.visibility = View.GONE
         offline.visibility = View.VISIBLE
@@ -390,8 +381,7 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun showSetup(error: String?) {
-        connecting = false
-        MeetingService.stop(this)
+        connecting = null
         stopPage()
         web.visibility = View.GONE
         offline.visibility = View.GONE
@@ -414,7 +404,7 @@ class MainActivity : ComponentActivity() {
     private fun onPageChanged(url: String?) {
         pageUrl = url
         // On the calls page the keys set how loud calls ring; elsewhere, Android's default (media).
-        val server = prefs.getString(KEY_SERVER, null)
+        val server = currentServer
         volumeControlStream = if (server != null && isCallsPage(url, server)) AudioManager.STREAM_RING else AudioManager.USE_DEFAULT_STREAM_TYPE
         if (lifecycle.currentState.isAtLeast(Lifecycle.State.RESUMED)) showing(url)
         if (inCall) {
@@ -612,7 +602,6 @@ class MainActivity : ComponentActivity() {
             javaScriptEnabled = true
             domStorageEnabled = true
             mediaPlaybackRequiresUserGesture = false
-            setSupportMultipleWindows(false)
         }
         CookieManager.getInstance().setAcceptThirdPartyCookies(web, false)
         web.addJavascriptInterface(CallsBridge(), "TwogetherNative")
@@ -620,7 +609,7 @@ class MainActivity : ComponentActivity() {
         web.webViewClient = object : WebViewClient() {
             override fun shouldOverrideUrlLoading(view: WebView, request: WebResourceRequest): Boolean {
                 val target = request.url
-                val home = Uri.parse(prefs.getString(KEY_SERVER, "") ?: "")
+                val home = Uri.parse(currentServer ?: "")
                 if (target.scheme in listOf("http", "https") && target.authority == home.authority) return false
                 // Links to other sites open in the browser.
                 runCatching { startActivity(Intent(Intent.ACTION_VIEW, target)) }
@@ -630,7 +619,7 @@ class MainActivity : ComponentActivity() {
             override fun onPageStarted(view: WebView, url: String?, favicon: Bitmap?) {
                 pageUrl = url
                 if (inCall) setInCall(false, true) // a new document: the call's page is gone
-                if (connecting && sameOrigin(url, prefs.getString(KEY_SERVER, null))) { // it answers: longer for a slow line
+                if (sameOrigin(url, connecting)) { // it answers: longer for a slow line
                     web.removeCallbacks(giveUp)
                     web.postDelayed(giveUp, PAGE_MS)
                 }
@@ -642,32 +631,30 @@ class MainActivity : ComponentActivity() {
                     // Back never returns to the previous server's pages, nor to the blank one an error screen left ([stopPage]).
                     val afterBlank = pages.currentIndex > 0 && pages.getItemAtIndex(pages.currentIndex - 1).url == BLANK
                     if (afterBlank) view.clearHistory()
-                    if (connecting && sameOrigin(url, prefs.getString(KEY_SERVER, null))) {
+                    if (sameOrigin(url, connecting)) {
                         // Other websites have a page for this address too, some for any: a function that every version of the calls page has tells (calls.ts).
-                        view.evaluateJavascript("typeof signedIn === 'function'") { if (connecting) connected(it == "true") }
+                        view.evaluateJavascript("typeof signedIn === 'function'") { connected(it == "true") }
                     }
                 }
                 onPageChanged(url)
             }
 
             private fun connected(twogether: Boolean) {
-                if (!twogether) return loadFailed(null, getString(R.string.not_twogether))
-                connecting = false
+                val server = connecting ?: return
+                if (!twogether) return showSetup(getString(R.string.not_twogether))
+                prefs.edit().putString(KEY_SERVER, server).apply()
+                connecting = null
                 web.clearHistory()
                 // Of a pasted invite, only the server stays in the field: its code works once.
-                findViewById<EditText>(R.id.server).setText(prefs.getString(KEY_SERVER, ""))
+                findViewById<EditText>(R.id.server).setText(server)
                 setup.visibility = View.GONE
                 web.visibility = View.VISIBLE
             }
 
             override fun onReceivedHttpError(view: WebView, request: WebResourceRequest, response: WebResourceResponse) {
                 if (!request.isForMainFrame) return
-                val missing = response.statusCode == 404 && request.url.path == "/$CALLS"
-                when {
-                    connecting && !missing -> loadFailed(null, getString(R.string.cannot_reach, "HTTP ${response.statusCode}"))
-                    connecting -> loadFailed(null, getString(R.string.not_twogether))
-                    missing -> showSetup(getString(R.string.not_twogether))
-                }
+                if (response.statusCode == 404 && request.url.path == "/$CALLS") showSetup(getString(R.string.not_twogether))
+                else if (connecting != null) showSetup(getString(R.string.cannot_reach, "HTTP ${response.statusCode}"))
             }
 
             override fun doUpdateVisitedHistory(view: WebView, url: String?, isReload: Boolean) = onPageChanged(url)
@@ -692,7 +679,7 @@ class MainActivity : ComponentActivity() {
 
             override fun onPermissionRequest(request: PermissionRequest) {
                 // Only the server's pages, not a frame of another site in them.
-                if (!sameOrigin(request.origin.toString(), prefs.getString(KEY_SERVER, null))) return request.deny()
+                if (!sameOrigin(request.origin.toString(), currentServer)) return request.deny()
                 runOnUiThread { askFor(request) }
             }
 
@@ -710,13 +697,7 @@ class MainActivity : ComponentActivity() {
 
     /** The page wants the camera and/or microphone: ask Android first if needed, and the user once for each server. */
     private fun askFor(request: PermissionRequest) {
-        val wanted = request.resources.mapNotNull {
-            when (it) {
-                PermissionRequest.RESOURCE_VIDEO_CAPTURE -> Manifest.permission.CAMERA
-                PermissionRequest.RESOURCE_AUDIO_CAPTURE -> Manifest.permission.RECORD_AUDIO
-                else -> null
-            }
-        }
+        val wanted = request.resources.mapNotNull(::permissionFor)
         if (wanted.isEmpty()) return request.deny() // neither the camera nor the microphone: nothing to give, so nothing to ask
         val needed = wanted.filter { !has(it) }
         val origin = request.origin.toString()
@@ -757,23 +738,28 @@ class MainActivity : ComponentActivity() {
     }
 
     private fun grantWhatWeHave(request: PermissionRequest) {
-        val ok = request.resources.filter {
-            when (it) {
-                PermissionRequest.RESOURCE_VIDEO_CAPTURE -> has(Manifest.permission.CAMERA)
-                PermissionRequest.RESOURCE_AUDIO_CAPTURE -> has(Manifest.permission.RECORD_AUDIO)
-                else -> false
-            }
-        }
+        val ok = request.resources.filter { r -> permissionFor(r)?.let(::has) == true }
         if (ok.isEmpty()) request.deny() else request.grant(ok.toTypedArray())
+    }
+
+    /** Android's permission for what the page asks of the WebView, or null. */
+    private fun permissionFor(resource: String) = when (resource) {
+        PermissionRequest.RESOURCE_VIDEO_CAPTURE -> Manifest.permission.CAMERA
+        PermissionRequest.RESOURCE_AUDIO_CAPTURE -> Manifest.permission.RECORD_AUDIO
+        else -> null
     }
 
     private fun has(permission: String) =
         ContextCompat.checkSelfPermission(this, permission) == PackageManager.PERMISSION_GRANTED
 
     /** The page shown is the configured server's (and so is [server], if given): only its pages may
-     *  use the JavaScript bridges. */
+     *  use the JavaScript bridges. Never on the main thread: it may wait for that. */
     private fun fromServer(server: String? = null): Boolean {
-        val home = prefs.getString(KEY_SERVER, null)
+        // A page runs at once, but the main thread, busy on a slow phone, tells [pageUrl] later. With none open before, the one
+        // asking is the one being opened: without this wait, a phone signed in just then wouldn't ring.
+        val until = SystemClock.elapsedRealtime() + 10_000
+        while ((pageUrl == null || pageUrl == BLANK) && SystemClock.elapsedRealtime() < until) SystemClock.sleep(50)
+        val home = currentServer
         return sameOrigin(pageUrl, home) && (server == null || sameOrigin(server, home))
     }
 
@@ -1021,7 +1007,7 @@ class MainActivity : ComponentActivity() {
          *  read a PendingIntent's extras, so only they may open a call (#accept=, #call=). */
         @Synchronized
         fun intentSecret(context: Context): String {
-            val prefs = context.getSharedPreferences(PREFS, Context.MODE_PRIVATE)
+            val prefs = prefs(context)
             prefs.getString(KEY_SECRET, null)?.let { return it }
             val secret = ByteArray(32).also { SecureRandom().nextBytes(it) }.joinToString("") { "%02x".format(it) }
             prefs.edit().putString(KEY_SECRET, secret).apply()

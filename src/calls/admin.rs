@@ -9,7 +9,8 @@ use std::path::Path;
 use std::time::Duration;
 
 use axum::body::Bytes;
-use axum::extract::{Path as UrlPath, Query};
+use axum::extract::{FromRequestParts, Path as UrlPath, Query};
+use axum::http::request::Parts;
 use axum::http::{HeaderMap, StatusCode, header};
 use axum::response::{IntoResponse, Response};
 use galene::web::{self, Origins, Sender};
@@ -24,17 +25,12 @@ use tokio::time::Instant; // `time` is the time crate
 
 use super::store::{self, AddedState, Call, State, Status};
 use super::{
-    ApiError, FAILED_CHECK, account, accounts_fixed, add_contact_of, blocking, change_accounts,
-    change_settings, check_password, clean_name, del_contact_of, err, fingerprint, hash_password,
-    in_turn, internal, lock, name_taken, now, parse, random, remove_avatar, rename, reply,
-    session_auth, settings, store_avatar, whole,
+    ApiError, ApiResult, FAILED_CHECK, account, accounts_fixed, add_contact_of, blocking,
+    change_accounts, change_settings, check_password, clean_name, del_contact_of, err, fingerprint,
+    hash_password, in_turn, internal, lock, name_taken, no_content, no_such_user, now, ok, parse,
+    random, remove_avatar, rename, reply, save_password, session_auth, settings, store_avatar,
+    whole,
 };
-
-type AdminResult = Result<Response, Response>;
-
-fn fail(e: ApiError) -> Response {
-    e.into_response()
-}
 
 pub(super) fn rfc3339(t: OffsetDateTime) -> String {
     t.format(&Rfc3339).unwrap_or_default()
@@ -48,7 +44,7 @@ fn is_admin(desc: &galene_config::Description, user: &UserDescription) -> bool {
 }
 
 /// Who is acting in the back office.
-enum Admin {
+pub(super) enum Admin {
     /// An administrator's account, signed in with a calls session.
     Account(String),
     /// The admin API's credentials.
@@ -68,7 +64,7 @@ async fn check(headers: &HeaderMap, who: Option<IpAddr>) -> Result<Admin, Respon
         // A browser sends Basic credentials it has cached to any site's requests: only this
         // site's pages (or no browser at all) may use them.
         if web::origin_allowed(headers, Origins::Admin).is_none() {
-            return Err(fail(err(StatusCode::FORBIDDEN, "origin not allowed")));
+            return Err(err(StatusCode::FORBIDDEN, "origin not allowed").into_response());
         }
         // As a failed login (see verify): one answer, at one time, whatever failed.
         let arrived = Instant::now();
@@ -84,7 +80,7 @@ async fn check(headers: &HeaderMap, who: Option<IpAddr>) -> Result<Admin, Respon
         let realm = [(header::WWW_AUTHENTICATE, "basic realm=\"/galene-api/\"")];
         return Err((StatusCode::UNAUTHORIZED, realm, "Haha!").into_response()); // Galène's
     }
-    let a = session_auth(&token).map_err(fail)?;
+    let a = session_auth(&token).map_err(IntoResponse::into_response)?;
     let admin = config::store().description(&group).ok().is_some_and(|d| {
         d.users
             .as_ref()
@@ -92,21 +88,31 @@ async fn check(headers: &HeaderMap, who: Option<IpAddr>) -> Result<Admin, Respon
             .is_some_and(|u| is_admin(&d, u))
     });
     if !admin {
-        return Err(fail(err(
+        return Err(err(
             StatusCode::FORBIDDEN,
             "this account is not an administrator",
-        )));
+        )
+        .into_response());
     }
     Ok(Admin::Account(a.user))
 }
 
+/// A handler that takes one is for administrators only: anyone else gets [`check`]'s answer.
+impl<S: Sync> FromRequestParts<S> for Admin {
+    type Rejection = Response;
+
+    async fn from_request_parts(parts: &mut Parts, state: &S) -> Result<Admin, Response> {
+        let Ok(Sender(who)) = Sender::from_request_parts(parts, state).await;
+        check(&parts.headers, who).await
+    }
+}
+
 /// Every account: its profile, role, whether it has a password (else a pending invite's
 /// expiry), presence, last call and the phones that get its calls.
-pub(super) async fn accounts(Sender(who): Sender, headers: HeaderMap) -> AdminResult {
-    check(&headers, who).await?;
+pub(super) async fn accounts(_: Admin) -> ApiResult {
     let desc = config::store()
         .description(&settings().group)
-        .map_err(|e| fail(internal(e)))?;
+        .map_err(internal)?;
     let mut st = lock();
     let t = now();
     let list: Vec<Value> = desc
@@ -130,16 +136,17 @@ pub(super) async fn accounts(Sender(who): Sender, headers: HeaderMap) -> AdminRe
             })
         })
         .collect();
-    Ok(reply(StatusCode::OK, json!(list)))
+    ok(json!(list))
 }
 
 /// About three months: family members often get to it late.
 const INVITE_DAYS: i64 = 90;
+const INVITE: time::Duration = time::Duration::days(INVITE_DAYS);
 
-fn new_invite(st: &mut State, user: &str) -> store::Invite {
+fn new_invite(st: &mut State, user: &str, valid: time::Duration) -> store::Invite {
     let i = store::Invite {
         code: random(16),
-        expires: now() + time::Duration::days(INVITE_DAYS),
+        expires: now() + valid,
     };
     st.invites.insert(user.to_owned(), i.clone());
     st.save_invites();
@@ -196,7 +203,7 @@ pub fn first_run(data_dir: &Path) -> Option<String> {
             }
         }
     }
-    let i = new_invite(&mut lock(), FIRST_ADMIN);
+    let i = new_invite(&mut lock(), FIRST_ADMIN, INVITE);
     // Never the server's address in the log, even the one in its settings.
     let base = "https://<this server's address>";
     log::info!(
@@ -219,34 +226,32 @@ struct NewAccount {
 }
 
 /// Creates an account without a password, and its invite (`POST claim` chooses the password).
-pub(super) async fn create(Sender(who): Sender, headers: HeaderMap, body: Bytes) -> AdminResult {
-    check(&headers, who).await?;
-    let n: NewAccount = parse(&body).map_err(fail)?;
+pub(super) async fn create(_: Admin, body: Bytes) -> ApiResult {
+    let n: NewAccount = parse(&body)?;
     if !super::new_username(&n.username) {
-        return Err(fail(err(StatusCode::BAD_REQUEST, "invalid username")));
+        return Err(err(StatusCode::BAD_REQUEST, "invalid username"));
     }
     let name = clean_name(&n.name).ok_or_else(|| {
-        fail(err(
+        err(
             StatusCode::BAD_REQUEST,
             "the name can have at most 64 characters, without control characters",
-        ))
+        )
     })?;
     // The username too: until they choose a name, it is what others see.
     if name_taken(&mut lock(), &n.username, &n.username) {
-        return Err(fail(err(StatusCode::CONFLICT, "this username is taken")));
+        return Err(err(StatusCode::CONFLICT, "this username is taken"));
     }
     if name_taken(&mut lock(), &n.username, &name) {
-        return Err(fail(err(StatusCode::CONFLICT, "this name is taken")));
+        return Err(err(StatusCode::CONFLICT, "this name is taken"));
     }
     let (g, u) = (settings().group, n.username.clone());
     change_accounts(move |store| {
         store.set_user(&g, UserRef::Named(&u), "", &UserDescription::default())
     })
-    .await
-    .map_err(fail)?
+    .await?
     .map_err(|e| match e {
-        ConfError::TagMismatch => fail(err(StatusCode::CONFLICT, "this username is taken")),
-        e => fail(internal(e)),
+        ConfError::TagMismatch => err(StatusCode::CONFLICT, "this username is taken"),
+        e => internal(e),
     })?;
     log::info!("Calls: an administrator added an account");
     let i = {
@@ -256,10 +261,10 @@ pub(super) async fn create(Sender(who): Sender, headers: HeaderMap, body: Bytes)
             st.user(&n.username).name = name;
             st.save_user(&n.username);
         }
-        new_invite(&mut st, &n.username)
+        new_invite(&mut st, &n.username, INVITE)
     };
     // On disk before the answer: after a crash, the account would find a deleted one's file.
-    blocking(store::written).await.map_err(fail)?;
+    blocking(store::written).await?;
     Ok(invite_reply(StatusCode::CREATED, &i))
 }
 
@@ -272,50 +277,33 @@ struct InviteOptions {
 
 /// The invite code of an account without a password (its current one, or a new one valid for
 /// 90 days); with `reset`, a new code for an account that has one, whose password goes.
-pub(super) async fn invite(
-    Sender(who): Sender,
-    headers: HeaderMap,
-    UrlPath(user): UrlPath<String>,
-    body: Bytes,
-) -> AdminResult {
-    check(&headers, who).await?;
+pub(super) async fn invite(_: Admin, UrlPath(user): UrlPath<String>, body: Bytes) -> ApiResult {
     let o: InviteOptions = if body.is_empty() {
         InviteOptions::default()
     } else {
-        parse(&body).map_err(fail)?
+        parse(&body)?
     };
-    let group = settings().group;
-    let Some(account) = account(&group, &user) else {
-        return Err(fail(err(StatusCode::NOT_FOUND, "no such user")));
-    };
-    let has_password = !account.password.kind.is_empty();
+    let has_password = !existing(&user)?.password.kind.is_empty();
     if has_password && !o.reset {
-        return Err(fail(err(
-            StatusCode::CONFLICT,
-            "this account has a password",
-        )));
+        return Err(err(StatusCode::CONFLICT, "this account has a password"));
     }
     if has_password && !config::writable_groups() {
-        return Err(fail(accounts_fixed())); // before a sign-in link sent earlier is replaced
+        return Err(accounts_fixed()); // before a sign-in link sent earlier is replaced
     }
     let i = {
         let mut st = lock();
         match st.invites.get(&user) {
             Some(i) if i.expires > now() && !has_password => i.clone(),
-            _ => new_invite(&mut st, &user),
+            _ => new_invite(&mut st, &user, INVITE),
         }
     };
     if has_password {
         // The new invite replaces a sign-in link on the disk before the password goes: after a
         // crash, the link's code would choose the password.
-        blocking(store::written).await.map_err(fail)?;
-        let (g, u) = (group.clone(), user.clone());
-        change_accounts(move |store| {
-            store.set_password(&g, UserRef::Named(&u), Password::default())
-        })
-        .await
-        .map_err(fail)?
-        .map_err(|e| fail(internal(e)))?;
+        blocking(store::written).await?;
+        save_password(&user, Password::default())
+            .await?
+            .map_err(internal)?;
         lock().revoke(|_, s| s.username == user);
         super::out_of_calls(lock(), &user);
         log::info!("Calls: an administrator reset an account's password");
@@ -332,22 +320,17 @@ struct NewPassword {
 /// `reset`, signs them out); a pending invite or sign-in link stops working: with a password, an
 /// invite's code would sign in like a sign-in link.
 pub(super) async fn set_password(
-    Sender(who): Sender,
-    headers: HeaderMap,
+    _: Admin,
     UrlPath(user): UrlPath<String>,
     body: Bytes,
-) -> AdminResult {
-    check(&headers, who).await?;
-    let p: NewPassword = parse(&body).map_err(fail)?;
-    check_password(&p.password).map_err(fail)?;
+) -> ApiResult {
+    let p: NewPassword = parse(&body)?;
+    check_password(&p.password)?;
     if !config::writable_groups() {
-        return Err(fail(accounts_fixed()));
+        return Err(accounts_fixed());
     }
-    let group = settings().group;
-    let Some(old) = account(&group, &user).map(|a| fingerprint(&a.password)) else {
-        return Err(fail(err(StatusCode::NOT_FOUND, "no such user")));
-    };
-    let pw = hash_password(p.password).await.map_err(fail)?;
+    let old = fingerprint(&existing(&user)?.password);
+    let pw = hash_password(p.password).await?;
     // The invite or link goes first, and from the disk: after a crash, an invite's code would sign
     // in with the password set.
     {
@@ -359,15 +342,10 @@ pub(super) async fn set_password(
     // Whole: a request dropped while it waits would leave the invite gone and no password, or the
     // password set and the phones signed out.
     whole(async move {
-        blocking(store::written).await.map_err(fail)?;
-        let (g, u, pp) = (group, user.clone(), pw.clone());
-        change_accounts(move |store| store.set_password(&g, UserRef::Named(&u), pp))
-            .await
-            .map_err(fail)?
-            .map_err(|e| match e {
-                ConfError::NotFound => fail(err(StatusCode::NOT_FOUND, "no such user")),
-                e => fail(internal(e)),
-            })?;
+        blocking(store::written).await?;
+        save_password(&user, pw.clone())
+            .await?
+            .map_err(change_refused)?;
         let mut st = lock();
         // Only the sessions that were valid: not those a change elsewhere (in the group's file) ended.
         let new = fingerprint(&pw);
@@ -380,65 +358,39 @@ pub(super) async fn set_password(
         }
         st.save_sessions();
         log::info!("Calls: an administrator set an account's password");
-        Ok(StatusCode::NO_CONTENT.into_response())
+        no_content()
     })
-    .await
-    .map_err(fail)?
+    .await?
 }
 
-const SIGN_IN_HOURS: i64 = 24;
+const SIGN_IN: time::Duration = time::Duration::hours(24);
 
 /// A link that signs an account with a password in once, without it (`POST sign-in`): kept with
 /// the invites, which only accounts without a password have. Replaces an earlier link.
-pub(super) async fn sign_in_link(
-    Sender(who): Sender,
-    headers: HeaderMap,
-    UrlPath(user): UrlPath<String>,
-) -> AdminResult {
-    check(&headers, who).await?;
-    let Some(account) = account(&settings().group, &user) else {
-        return Err(fail(err(StatusCode::NOT_FOUND, "no such user")));
-    };
-    if account.password.kind.is_empty() {
-        return Err(fail(err(
+pub(super) async fn sign_in_link(_: Admin, UrlPath(user): UrlPath<String>) -> ApiResult {
+    if existing(&user)?.password.kind.is_empty() {
+        return Err(err(
             StatusCode::CONFLICT,
             "this account has no password yet: send an invite",
-        )));
+        ));
     }
-    let i = store::Invite {
-        code: random(16),
-        expires: now() + time::Duration::hours(SIGN_IN_HOURS),
-    };
-    {
-        let mut st = lock();
-        st.invites.insert(user.clone(), i.clone());
-        st.save_invites();
-    }
+    let i = new_invite(&mut lock(), &user, SIGN_IN);
     // The earlier link gone from the disk before the answer: after a crash it would work again.
-    blocking(store::written).await.map_err(fail)?;
+    blocking(store::written).await?;
     log::info!("Calls: an administrator made a sign-in link for an account");
     Ok(invite_reply(StatusCode::OK, &i))
 }
 
 /// Sets an account's name, as the user can (`PUT name`).
-pub(super) async fn set_name(
-    Sender(who): Sender,
-    headers: HeaderMap,
-    UrlPath(user): UrlPath<String>,
-    body: Bytes,
-) -> AdminResult {
-    existing(&headers, who, &user).await?;
-    rename(&user, &body).map_err(fail)
+pub(super) async fn set_name(_: Admin, UrlPath(user): UrlPath<String>, body: Bytes) -> ApiResult {
+    existing(&user)?;
+    rename(&user, &body)
 }
 
 /// The server's name, which the apps show in their settings (`GET me`). Required: the back office
 /// asks for one until it has it.
-pub(super) async fn server(Sender(who): Sender, headers: HeaderMap) -> AdminResult {
-    check(&headers, who).await?;
-    Ok(reply(
-        StatusCode::OK,
-        json!({"name": lock().server_name, "version": crate::VERSION}),
-    ))
+pub(super) async fn server(_: Admin) -> ApiResult {
+    ok(json!({"name": lock().server_name, "version": crate::VERSION}))
 }
 
 #[derive(Deserialize)]
@@ -447,83 +399,82 @@ struct ServerName {
 }
 
 /// Renames the server; every open app gets a `server` event.
-pub(super) async fn set_server(
-    Sender(who): Sender,
-    headers: HeaderMap,
-    body: Bytes,
-) -> AdminResult {
-    check(&headers, who).await?;
-    let n: ServerName = parse(&body).map_err(fail)?;
+pub(super) async fn set_server(_: Admin, body: Bytes) -> ApiResult {
+    let n: ServerName = parse(&body)?;
     let name = clean_name(&n.name)
         .filter(|n| !n.is_empty())
         .ok_or_else(|| {
-            fail(err(
+            err(
                 StatusCode::BAD_REQUEST,
                 "the server's name needs 1 to 64 characters, without control characters",
-            ))
+            )
         })?;
     let mut st = lock();
     st.server_name = name;
     st.save_server();
     st.emit_all(&json!({"type": "server", "name": st.server_name}));
     log::info!("Calls: the server's name changed");
-    Ok(StatusCode::NO_CONTENT.into_response())
+    no_content()
 }
 
 /// Setting up someone's phone from here: what they could do in the app themselves.
-async fn existing(headers: &HeaderMap, who: Option<IpAddr>, user: &str) -> Result<(), Response> {
-    check(headers, who).await?;
-    if account(&settings().group, user).is_none() {
-        return Err(fail(err(StatusCode::NOT_FOUND, "no such user")));
-    }
-    Ok(())
+fn existing(user: &str) -> Result<UserDescription, ApiError> {
+    account(&settings().group, user).ok_or_else(no_such_user)
 }
 
 pub(super) async fn set_settings(
-    Sender(who): Sender,
-    headers: HeaderMap,
+    _: Admin,
     UrlPath(user): UrlPath<String>,
     body: Bytes,
-) -> AdminResult {
-    existing(&headers, who, &user).await?;
-    change_settings(&user, &body).map_err(fail)
+) -> ApiResult {
+    existing(&user)?;
+    change_settings(&user, &body)
 }
 
+/// The picture is read before anyone is refused, as in the user's own `set_avatar`.
 pub(super) async fn set_avatar(
-    Sender(who): Sender,
-    headers: HeaderMap,
+    by: Result<Admin, Response>,
     UrlPath(user): UrlPath<String>,
     body: Bytes,
-) -> AdminResult {
-    existing(&headers, who, &user).await?;
-    store_avatar(&user, body).await.map_err(fail)
+) -> ApiResult {
+    if let Err(refused) = by {
+        return Ok(refused);
+    }
+    existing(&user)?;
+    store_avatar(&user, body).await
 }
 
-pub(super) async fn del_avatar(
-    Sender(who): Sender,
-    headers: HeaderMap,
-    UrlPath(user): UrlPath<String>,
-) -> AdminResult {
-    existing(&headers, who, &user).await?;
-    remove_avatar(&user).map_err(fail)
+pub(super) async fn del_avatar(_: Admin, UrlPath(user): UrlPath<String>) -> ApiResult {
+    existing(&user)?;
+    remove_avatar(&user)
 }
 
 pub(super) async fn add_contact(
-    Sender(who): Sender,
-    headers: HeaderMap,
+    _: Admin,
     UrlPath((user, contact)): UrlPath<(String, String)>,
-) -> AdminResult {
-    existing(&headers, who, &user).await?;
-    add_contact_of(&user, &contact).map_err(fail)
+) -> ApiResult {
+    existing(&user)?;
+    add_contact_of(&user, &contact)
 }
 
 pub(super) async fn del_contact(
-    Sender(who): Sender,
-    headers: HeaderMap,
+    _: Admin,
     UrlPath((user, contact)): UrlPath<(String, String)>,
-) -> AdminResult {
-    existing(&headers, who, &user).await?;
-    del_contact_of(&user, &contact).map_err(fail)
+) -> ApiResult {
+    existing(&user)?;
+    del_contact_of(&user, &contact)
+}
+
+/// Why an account couldn't be changed.
+fn change_refused(e: ConfError) -> ApiError {
+    match e {
+        ConfError::NotFound => no_such_user(),
+        ConfError::TagMismatch => err(
+            StatusCode::CONFLICT,
+            "the account changed meanwhile; try again",
+        ),
+        e => internal(e),
+    }
 }
 
 #[derive(Deserialize)]
@@ -532,19 +483,13 @@ struct Role {
 }
 
 /// Gives or takes the `admin` permission; an administrator keeps their own.
-pub(super) async fn set_role(
-    Sender(who): Sender,
-    headers: HeaderMap,
-    UrlPath(user): UrlPath<String>,
-    body: Bytes,
-) -> AdminResult {
-    let by = check(&headers, who).await?;
-    let r: Role = parse(&body).map_err(fail)?;
+pub(super) async fn set_role(by: Admin, UrlPath(user): UrlPath<String>, body: Bytes) -> ApiResult {
+    let r: Role = parse(&body)?;
     if !r.admin && by.is(&user) {
-        return Err(fail(err(
+        return Err(err(
             StatusCode::CONFLICT,
             "you can't remove your own admin role",
-        )));
+        ));
     }
     let (g, u) = (settings().group, user.clone());
     change_accounts(move |store| {
@@ -575,51 +520,30 @@ pub(super) async fn set_role(
             },
         )
     })
-    .await
-    .map_err(fail)?
-    .map_err(|e| match e {
-        ConfError::NotFound => fail(err(StatusCode::NOT_FOUND, "no such user")),
-        ConfError::TagMismatch => fail(err(
-            StatusCode::CONFLICT,
-            "the account changed meanwhile; try again",
-        )),
-        e => fail(internal(e)),
-    })?;
+    .await?
+    .map_err(change_refused)?;
     log::info!(
         "Calls: an administrator made an account {}",
         if r.admin { "an admin" } else { "a user" }
     );
-    Ok(StatusCode::NO_CONTENT.into_response())
+    no_content()
 }
 
 /// Deletes an account with its sessions, data and picture; an administrator keeps their own.
-pub(super) async fn delete_account(
-    Sender(who): Sender,
-    headers: HeaderMap,
-    UrlPath(user): UrlPath<String>,
-) -> AdminResult {
-    let by = check(&headers, who).await?;
+pub(super) async fn delete_account(by: Admin, UrlPath(user): UrlPath<String>) -> ApiResult {
     if by.is(&user) {
-        return Err(fail(err(
+        return Err(err(
             StatusCode::CONFLICT,
             "you can't delete your own account",
-        )));
+        ));
     }
     let (g, u) = (settings().group, user.clone());
     change_accounts(move |store| {
         let etag = store.user_tag(&g, UserRef::Named(&u))?;
         store.delete_user(&g, UserRef::Named(&u), &etag)
     })
-    .await
-    .map_err(fail)?
-    .map_err(|e| match e {
-        ConfError::NotFound => fail(err(StatusCode::NOT_FOUND, "no such user")),
-        ConfError::TagMismatch => fail(err(
-            StatusCode::CONFLICT,
-            "the account changed meanwhile; try again",
-        )),
-        e => fail(internal(e)),
-    })?;
+    .await?
+    .map_err(change_refused)?;
     super::out_of_calls(lock(), &user);
     {
         let mut st = lock();
@@ -630,9 +554,9 @@ pub(super) async fn delete_account(
         st.forget(&user);
     }
     // Its data gone from the disk before the answer (see `create`).
-    blocking(store::written).await.map_err(fail)?;
+    blocking(store::written).await?;
     log::info!("Calls: an administrator deleted an account");
-    Ok(StatusCode::NO_CONTENT.into_response())
+    no_content()
 }
 
 /// A connection's tracks in one: total bitrate (bit/s), worst loss (0..1), jitter and
@@ -733,67 +657,46 @@ pub(super) fn log(st: &mut State, id: &str, c: &Call, status: Status, ended: Off
 }
 
 /// Past calls, newest first; `?limit=` (default 100).
-pub(super) async fn past_calls(
-    Sender(who): Sender,
-    headers: HeaderMap,
-    Query(q): Query<HashMap<String, String>>,
-) -> AdminResult {
-    check(&headers, who).await?;
+pub(super) async fn past_calls(_: Admin, Query(q): Query<HashMap<String, String>>) -> ApiResult {
     let limit = match q.get("limit") {
         Some(n) => n
             .parse()
-            .map_err(|_| fail(err(StatusCode::BAD_REQUEST, "bad limit")))?,
+            .map_err(|_| err(StatusCode::BAD_REQUEST, "bad limit"))?,
         None => 100,
     };
     let list: Vec<Value> = lock().log.iter().take(limit).cloned().collect();
-    Ok(reply(StatusCode::OK, json!(list)))
+    ok(json!(list))
 }
 
 /// The calls ringing or going on; for each person in one, what the server receives from them
 /// (`up`) and sends them (`down`).
-pub(super) async fn calls(Sender(who): Sender, headers: HeaderMap) -> AdminResult {
-    check(&headers, who).await?;
-    type Row = (
-        String,
-        String,
-        String,
-        String,
-        bool,
-        Option<OffsetDateTime>,
-        Vec<Value>,
-    );
-    let list: Vec<Row> = lock()
+pub(super) async fn calls(_: Admin) -> ApiResult {
+    // What needs the lock first: asking the connections takes a while.
+    let rows: Vec<(String, Value)> = lock()
         .calls
         .iter()
         .map(|(id, c)| {
-            let added = c
+            let added: Vec<Value> = c
                 .added
                 .iter()
                 .filter(|a| matches!(a.state, AddedState::Joined | AddedState::Ringing))
                 .map(|a| json!({"username": a.user, "state": a.state}))
                 .collect();
-            (
-                id.clone(),
-                c.group.clone(),
-                c.caller.clone(),
-                c.callee.clone(),
-                c.video,
-                c.answered,
-                added,
-            )
+            let row = json!({
+                "id": id, "caller": c.caller, "callee": c.callee, "video": c.video, "added": added,
+                "answered": c.answered.map(rfc3339),
+            });
+            (c.group.clone(), row)
         })
         .collect();
     let mut out = vec![];
-    for (id, group, caller, callee, video, answered, added) in list {
-        let people: Vec<Value> = flows(&group)
+    for (group, mut row) in rows {
+        row["people"] = flows(&group)
             .await
             .into_iter()
             .map(|f| json!({"username": f.user, "up": f.up, "down": f.down}))
             .collect();
-        out.push(json!({
-            "id": id, "caller": caller, "callee": callee, "video": video, "added": added,
-            "answered": answered.map(rfc3339), "people": people,
-        }));
+        out.push(row);
     }
-    Ok(reply(StatusCode::OK, json!(out)))
+    ok(json!(out))
 }

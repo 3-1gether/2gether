@@ -22,8 +22,8 @@ android {
         minSdk = 29
         targetSdk = 36
         // Raise both for every release (versionName in ../Cargo.toml too): phones and Play only take a higher versionCode.
-        versionCode = 28
-        versionName = "1.9.16"
+        versionCode = 29
+        versionName = "1.9.17"
         testInstrumentationRunner = "androidx.test.runner.AndroidJUnitRunner"
     }
 
@@ -41,9 +41,19 @@ android {
             // -Pcoverage: which lines the tests ran (make e2e-android).
             enableAndroidTestCoverage = project.hasProperty("coverage")
             enableUnitTestCoverage = project.hasProperty("coverage")
+            // -Pshrunk: made smaller like the release below, to run the phone tests on that code.
+            val shrunk = project.hasProperty("shrunk")
+            isDebuggable = !shrunk
+            isMinifyEnabled = shrunk
+            isShrinkResources = shrunk
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"), "shrunk-tests.pro")
         }
         release {
-            isMinifyEnabled = false
+            // R8: only the code and resources the app uses. The bundle brings the names Play needs to
+            // keep crash reports readable.
+            isMinifyEnabled = true
+            isShrinkResources = true
+            proguardFiles(getDefaultProguardFile("proguard-android-optimize.txt"))
         }
         // For Google Play (./gradlew bundlePlay), which also updates it.
         create("play") {

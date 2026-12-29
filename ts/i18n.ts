@@ -75,7 +75,6 @@ const FA = {
     'Video': 'تصویری',
     'Call': 'تماس',
     'Your camera': 'دوربین شما',
-    'Call duration': 'مدت تماس',
     'Mute': 'بی‌صدا',
     'Unmute': 'باصدا',
     'Camera': 'دوربین',
@@ -90,13 +89,11 @@ const FA = {
     'Cancel call': 'لغو تماس',
     'Current password': 'رمز عبور فعلی',
     'New password': 'رمز عبور جدید',
-    'Cancel': 'انصراف',
     'Crop the photo': 'برش عکس',
     'Drag the square to move it, or a corner to resize it.': 'مربع را بکشید تا جابه‌جا شود، یا یکی از گوشه‌هایش را تا اندازه‌اش عوض شود.',
     'Part of the photo to keep: arrow keys move it, + and − resize it': 'بخشی از عکس که می‌ماند: با کلیدهای جهت جابه‌جا و با + و − بزرگ و کوچک می‌شود',
     'Use photo': 'استفاده از عکس',
     'Change': 'تغییر',
-    'Your name': 'نام شما',
     'Your profile': 'پروفایل شما',
     'Change photo': 'تغییر عکس',
     'Remove photo': 'حذف عکس',
@@ -132,7 +129,6 @@ const FA = {
         'سرور اکنون کار نمی‌کند. بعداً دوباره امتحان کنید، یا به کسی که آن را اداره می‌کند خبر دهید.',
     'Your password was changed.': 'رمز عبورتان تغییر کرد.',
     'Wrong password. After five wrong tries, wait a few minutes.': 'رمز عبور نادرست است. پس از پنج بار اشتباه، چند دقیقه صبر کنید.',
-    'Your name: {name}. Change it': 'نام شما: {name}. تغییر دادن',
     'Your photo was changed.': 'عکستان تغییر کرد.',
     "Couldn't read that picture.": 'این تصویر خوانده نشد.',
     'Your photo was removed.': 'عکستان حذف شد.',
@@ -166,7 +162,6 @@ const FA = {
     'through the relay': 'از طریق رله',
     'round trip {ms} ms': 'رفت‌وبرگشت {ms} میلی‌ثانیه',
     'Add someone to the call': 'افزودن کسی به تماس',
-    'Later': 'بعداً',
     'Remove from contacts': 'حذف از مخاطبین',
     'Sound and camera check': 'بررسی صدا و دوربین',
     'Only you see and hear this.': 'فقط خودتان این را می‌بینید و می‌شنوید.',
@@ -359,15 +354,13 @@ const FA = {
 type Phrase = keyof typeof FA;
 type Values = Record<string, string | number>;
 
-const PERSIAN: Record<string, string | undefined> = FA;
+const PERSIAN: Record<string, string> = FA;
 
 /**
  * [s] in the UI's language, its {placeholders} filled from [vars]. In Persian the values are
  * isolated (FSI…PDI), so a Latin username keeps its place in a right-to-left sentence.
  */
-function t(s: Phrase, vars?: Values): string {
-    return translate(s, vars);
-}
+const t: (s: Phrase, vars?: Values) => string = translate;
 
 /** t() for text that isn't in the code: the server's messages. */
 function translate(s: string, vars?: Values): string {

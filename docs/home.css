@@ -62,7 +62,6 @@ section { padding: 96px 0; }
 .center .sub { margin: 0 auto; }
 
 .feature { display: grid; grid-template-columns: 1fr 1fr; align-items: center; gap: 72px; margin-top: 96px; }
-.feature:first-of-type { margin-top: 64px; }
 .feature .media { display: flex; justify-content: center; position: relative; }
 .feature .media::before { content: ''; position: absolute; inset: 8% 14%; border-radius: 48px; background: linear-gradient(160deg, var(--glow-a), var(--glow-b)); filter: blur(40px); z-index: -1; }
 .feature.flip .media { order: 2; }

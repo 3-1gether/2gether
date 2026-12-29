@@ -1471,6 +1471,19 @@ try {
     await bob.waitFor(`clockHours === LANGUAGE_CLOCK && load(CLOCK_KEY) === null`, 'as usual in the language again');
   });
 
+  await step('a setting changed elsewhere while the page connects again is kept', async () => {
+    // What the page asked for as it connected, from before the change, comes only after it.
+    await bob.ev(`window.realFetch = fetch; window.fetch = async (url, o) => { const r = await realFetch(url, o); if (String(url).endsWith('/me')) await new Promise((late) => setTimeout(late, 1000)); return r; }; window.closed = events; events.close(); true`);
+    await bob.waitFor(`events && events !== closed && events.readyState === 1`, 'connected again');
+    await sleep(300);
+    await bob.ev(`realFetch(API + 'settings', { method: 'PUT', headers: { Authorization: 'Bearer ' + session }, body: JSON.stringify({ clock: '24' }) }).then(() => true)`);
+    await bob.waitFor(`clockHours === '24'`, 'the change');
+    await sleep(1200);
+    if (await bob.ev('clockHours') !== '24') throw new Error('the older answer won');
+    await bob.ev(`window.fetch = realFetch; api('PUT', 'settings', { clock: 'system' }).then(() => true)`);
+    await bob.waitFor(`clockHours === LANGUAGE_CLOCK`, 'as before');
+  });
+
   await step('how long calls took, in words; a photo in Recent opens the card with the last calls; a swipe changes the tab', async () => {
     const words = await alice.ev(`[0, 45, 59.6, 720, 3590, 3900].map((s) => took(s)).join('|')`);
     if (words !== '0 sec|45 sec|1 min|12 min|1 hr|1 hr 5 min') throw new Error(words);
