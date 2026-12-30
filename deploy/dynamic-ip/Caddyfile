@@ -1,0 +1,15 @@
+{
+	# Port 80 stays closed: the certificate comes over 443.
+	auto_https disable_redirects
+	servers {
+		protocols h1 h2
+	}
+}
+{$SERVER_NAME} {
+	tls {
+		issuer acme {
+			disable_http_challenge
+		}
+	}
+	reverse_proxy 127.0.0.1:8444
+}

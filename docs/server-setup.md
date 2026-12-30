@@ -7,6 +7,7 @@ This guide sets one up.
 1. [What you need](#what-you-need), and [which ports to open or forward](#ports)
 2. Install it, one of:
    [Docker Compose](#docker-compose) ·
+   [At home, without a fixed address](#at-home-without-a-fixed-address) ·
    [Without Docker](#without-docker-linux-raspberry-pi) ·
    [Kubernetes](#kubernetes) ·
    ([not Cloudflare Workers](#cloudflare-workers-and-other-serverless-platforms))
@@ -22,7 +23,8 @@ This guide sets one up.
 - **A name for it** (DNS), such as `calls.example.com`, so that it gets a trusted HTTPS
   certificate: the apps connect only to a server whose certificate the phone trusts (from
   Let's Encrypt, for example), never to a self-signed one. At home, where the address can
-  change, a dynamic DNS service gives you a name that follows it.
+  change, a dynamic DNS service gives you a name that follows it, or
+  [this setup](#at-home-without-a-fixed-address) keeps your own name on it.
 - **Open ports**, and at home a router that forwards them: [below](#ports).
 
 ## Ports
@@ -98,7 +100,74 @@ docker compose logs twogether | grep administrator    # the first administrator'
 The containers use the host's network (`network_mode: host`): calls need UDP ports that Docker's
 port mapping can't announce to phones. So there is no `ports:` list to fill in: the server opens
 its ports, 1194 for UDP and TCP among them, on the machine itself. Use a Linux machine: this setup
-isn't made for Docker Desktop on macOS or Windows, which runs containers in a virtual machine.
+isn't made for Docker Desktop on macOS or Windows, which runs containers in a virtual machine (the
+next one works there).
+
+## At home, without a fixed address
+
+Most home connections get a new public address now and then. This setup follows it by itself, with
+your own domain and no other service in the calls' path: the files are in
+[deploy/dynamic-ip](../deploy/dynamic-ip). It also runs on Docker Desktop, as all sound and video
+goes through the relay on port 1194, the only one it needs besides 443.
+
+```
+phone ── 443 TCP ────────▶ router ──▶ Caddy ──▶ 2gether
+      ── 1194 UDP or TCP ▶ router ──▶ 2gether's relay
+Cloudflare DNS: calls.example.com ◀── dns.py: this home's address, checked every minute
+```
+
+- `dns.py` puts the new address in the name's DNS record at Cloudflare when it changes.
+- `start.sh` starts the server with the relay at that address, and again when the name moves.
+- Caddy gets its certificate over port 443, so port 80 stays closed.
+
+It needs:
+
+- **A public IPv4 address of your own**, even if it changes. The address the router shows for its
+  internet connection must be the one that `curl -4 https://1.1.1.1/cdn-cgi/trace` prints after
+  `ip=`. If they differ, your provider shares one address among customers (CGNAT), and no port can
+  be forwarded.
+- **A domain whose DNS is at Cloudflare** (free). For another DNS provider, replace the `dns`
+  service with its own updater; the rest stays.
+- **A router that lets devices at home reach the home's own public address** (NAT loopback; most
+  do). Without it, calls work from everywhere but your own Wi-Fi.
+
+1. In Cloudflare, under DNS, add an **A** record for `calls` with your address of now, as
+   **"DNS only"** (grey cloud). Calls can't go through Cloudflare's proxy, and some networks block
+   the proxy's addresses.
+2. [Create an API token](https://developers.cloudflare.com/fundamentals/api/get-started/create-token/)
+   with one permission, **Zone → DNS → Edit**, for this zone only. The zone's ID is on the domain's
+   Overview page.
+3. In the router, forward to this machine: TCP 443, and UDP and TCP 1194 ([ports](#ports)). Give the
+   machine a fixed address in the home network.
+4. Build the image and fill in `.env`. It holds the token: keep it out of git.
+
+   ```sh
+   git clone https://github.com/3-1gether/2gether.git && cd 2gether
+   docker build -t twogether .
+   cd deploy/dynamic-ip
+   ```
+
+   ```sh
+   # .env
+   SERVER_NAME=calls.example.com
+   CF_DNS_TOKEN=<the token>
+   CF_ZONE_ID=<the zone's ID>
+   # Only if port 443 is taken on this machine: forward the router's 443 to this port instead.
+   #HTTPS_PORT=18443
+   ```
+
+5. Start it. The log ends with `Relay test successful` when the relay can be reached.
+
+   ```sh
+   docker compose up -d
+   docker compose logs dns twogether
+   ```
+
+When the address changes, calls going on end, and the server is back in two or three minutes: up to
+a minute until `dns.py` sees it, and another until the old DNS answer runs out. Anyone who knows the
+name can look up your home's address. The machine must stay at home: on another network, no port
+leads to it.
+
 
 ## Without Docker (Linux, Raspberry Pi)
 

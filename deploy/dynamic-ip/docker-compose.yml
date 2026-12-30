@@ -1,0 +1,56 @@
+# 2gether at home, where the public address changes: docs/server-setup.md, "At home, without a
+# fixed address" (what goes in .env, and what the router forwards).
+name: twogether-home
+
+services:
+  # Only owns the network and the ports: the others share it, since the server trusts
+  # X-Forwarded-For only from its own host, and no restart of one leaves the rest without it.
+  net:
+    image: python:3-alpine
+    restart: unless-stopped
+    init: true
+    command: ["sleep", "infinity"]
+    ports: ["${HTTPS_PORT:-443}:443", "1194:1194/tcp", "1194:1194/udp"]
+
+  caddy:
+    image: caddy:2
+    restart: unless-stopped
+    network_mode: service:net
+    depends_on:
+      net: {condition: service_started, restart: true}
+    environment:
+      SERVER_NAME: ${SERVER_NAME:?}
+    volumes:
+      - ./Caddyfile:/etc/caddy/Caddyfile:ro
+      - caddy:/data
+
+  twogether:
+    image: twogether
+    restart: unless-stopped
+    network_mode: service:net
+    depends_on:
+      net: {condition: service_started, restart: true}
+    entrypoint: ["sh", "/start.sh", "${SERVER_NAME:?}"]
+    command: ["-insecure", "-http", "127.0.0.1:8444"]
+    volumes:
+      - ./start.sh:/start.sh:ro
+      - data:/var/lib/twogether/data
+      - groups:/var/lib/twogether/groups
+
+  # Keeps the name on this home's address.
+  dns:
+    image: python:3-alpine
+    restart: unless-stopped
+    init: true
+    command: ["python", "-u", "/app/dns.py"]
+    environment:
+      DNS_NAME: ${SERVER_NAME:?}
+      CF_DNS_TOKEN: ${CF_DNS_TOKEN:?}
+      CF_ZONE_ID: ${CF_ZONE_ID:?}
+    volumes:
+      - ./dns.py:/app/dns.py:ro
+
+volumes:
+  data:
+  groups:
+  caddy:
