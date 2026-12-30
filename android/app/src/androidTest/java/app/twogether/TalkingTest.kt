@@ -122,6 +122,21 @@ class TalkingTest : Grandma() {
         Sam.hearsAndSeesGrandma()
     }
 
+    /** As it happened: a chat app opened the camera by itself to attach a photo, and she goes on chatting. Sam sees her again
+     *  once that app has let go of the camera, while she's still in the other app; until then it isn't taken away from it. */
+    @Test
+    fun chatsOnAfterAnotherAppUsedTheCamera() {
+        talksWithSam()
+        Phone.opensTheCamera()
+        Sam.sees("Waiting for the picture")
+        SystemClock.sleep(8_000)
+        assertTrue("the other app keeps the camera while it uses it", Phone.usesTheCamera("com.android.camera2"))
+        Phone.opensTheSettings()
+        Phone.wait("the other app to let go of the camera") { !Phone.usesTheCamera("com.android.camera2") }
+        Sam.hearsAndSeesGrandma()
+        assertTrue("still in the small window", Phone.smallWindow() != null)
+    }
+
     /** Complained about on 2026-12-30: her picture went to 0 with the camera off, and it was black when she turned it on again. */
     @Test
     fun turnsTheCameraOnAfterAnotherAppUsedIt() {

@@ -24,6 +24,7 @@ interface TwogetherNative {
     setSharingPip?(on: boolean): void;
     stopScreenShare?(): void;
     onScreen?(): boolean;
+    cameraFree?(): boolean;
     canDrawOnScreen?(): boolean;
     allowDrawOnScreen?(): void;
     drawOnScreen?(points: string, start: boolean): boolean;

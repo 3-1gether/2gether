@@ -3436,6 +3436,8 @@ $('camera').onclick = async () => {
 };
 
 let openingCamera = false;
+/** In the Android app's small window, over another app. */
+const inSmallWindow = () => document.documentElement.classList.contains('pip');
 
 /** The camera [open] gives, instead of [old], also for the others. Without one it's off, not black. */
 async function changeCamera(old: MediaStreamTrack, open: () => Promise<MediaStream>) {
@@ -3448,7 +3450,7 @@ async function changeCamera(old: MediaStreamTrack, open: () => Promise<MediaStre
     try {
         stream = await open();
     } catch(e) {
-        if(current === c)
+        if(current === c && !inSmallWindow())
             toast(t("Couldn't use the camera: {error}", {error: messageOf(e)}));
     }
     openingCamera = false;
@@ -3467,7 +3469,7 @@ async function changeCamera(old: MediaStreamTrack, open: () => Promise<MediaStre
                     await sender.replaceTrack(track);
         showSelf();
         lookForTorch();
-    } else
+    } else if(!inSmallWindow()) // there watchStatus tries again: another app was quicker
         old.enabled = false;
     sendCamera(sc);
     updateControls();
@@ -4134,7 +4136,7 @@ function batteryLow() {
 /** Every 2 s in a call: our own link to the server (round trip, and the loss of what we
  *  send); weak after two bad looks in a row, fine again after three good ones. And our camera:
  *  Android gives it to another app that wants it and tells the page nothing, which would go on
- *  without pictures; two looks without a new one, and it's opened again once this app is back. */
+ *  without pictures; two looks without a new one, and it's opened again. */
 function watchStatus(c: Call) {
     if(!battery && navigator.getBattery)
         navigator.getBattery().then(b => {
@@ -4161,8 +4163,8 @@ function watchStatus(c: Call) {
         }
         let v = localStream?.getVideoTracks()[0];
         still = v?.enabled && !document.hidden && pictures !== undefined && pictures === before ? still + 1 : 0;
-        // In the small window the other app may be using it: it isn't taken back.
-        if(v && still >= 2 && !document.documentElement.classList.contains('pip')) {
+        // In the small window the other app may still be using it: not before the app says it's free (1.9.18).
+        if(v && still >= 2 && (!inSmallWindow() || native('cameraFree') === true)) {
             still = 0;
             reopenCamera(v);
         }

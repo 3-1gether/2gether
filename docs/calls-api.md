@@ -524,6 +524,9 @@ The Android app (1.9.16+) takes a page for 2gether's, and keeps its address, if 
   the page doesn't ring for an incoming call (it would at the media volume, even on silent): the
   phone rings, from the push. When the app comes to the front during the ringing, it stops that
   and calls the page's `appShown()`, which rings again as below.
+- `TwogetherNative.cameraFree()` (Android, 1.9.18+): whether no app uses a camera. Android gives the
+  camera to the app that opens it last and tells the page nothing. Back on the screen, the page opens its
+  own again; in the small window (`html.pip`) only once this says so, as the other app may still need it.
 - Android's back button (1.9.3+): the app first calls the page's `closeTopDialog()`, which closes the
   dialog opened last as its ✕ does and returns true; with none open (false, or a page without it),
   back never leaves a call (only its red button hangs up), and otherwise goes back a page or out

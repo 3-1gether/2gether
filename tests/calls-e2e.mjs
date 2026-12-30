@@ -882,6 +882,22 @@ try {
     await bobSeesHer('bob sees her again');
   });
 
+  await step('another app had the camera: opened again from the small window once the app says it\'s free, and tried again if it can\'t be', async () => {
+    await alice.ev(`window.free = false; window.TwogetherNative = { cameraFree: () => window.free }; document.documentElement.classList.add('pip'); window.lost = ${camera}; lost.stop(); true`);
+    try {
+      await sleep(7000);
+      if (await alice.ev(`${camera} !== lost`)) throw new Error('the camera taken back from the other app');
+      // It's taken again in the very moment it's opened: she isn't shown as off, and it's tried again.
+      await alice.ev(`window.gum = navigator.mediaDevices.getUserMedia; window.tries = 0; navigator.mediaDevices.getUserMedia = async () => { tries++; throw new Error('Could not start video source'); }; window.free = true; true`);
+      await alice.waitFor(`tries >= 2 && ${cameraIs(true)}`, 'tried again, and not off', 15000);
+      await alice.ev(`navigator.mediaDevices.getUserMedia = gum; true`);
+      await alice.waitFor(`${camera} !== lost && ${camera}.readyState === 'live'`, 'opened again in the small window', 10000);
+      await bobSeesHer('bob sees her, and she is still in the other app');
+    } finally {
+      await alice.ev(`if (window.gum) navigator.mediaDevices.getUserMedia = gum; delete window.TwogetherNative; document.documentElement.classList.remove('pip'); true`);
+    }
+  });
+
   await step('another app keeps the camera: it says so and is off for both, and works later', async () => {
     await alice.ev(`window.gum = navigator.mediaDevices.getUserMedia; navigator.mediaDevices.getUserMedia = async () => { throw new Error('Could not start video source'); }; ${camera}.stop(); true`);
     try {

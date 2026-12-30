@@ -5,8 +5,10 @@ import android.media.AudioManager
 import android.os.SystemClock
 import android.view.KeyEvent
 import org.json.JSONObject
+import androidx.test.uiautomator.By
 import org.junit.Assert.assertEquals
 import org.junit.Assert.assertFalse
+import org.junit.Assert.assertSame
 import org.junit.Assert.assertTrue
 import org.junit.Test
 import java.time.LocalTime
@@ -92,6 +94,42 @@ class RingingTest : Grandma() {
         try {
             Sam.callsGrandma("Voice")
             Phone.tap("Incoming voice call")
+            Phone.tap("Accept")
+            allowsCameraAndMicrophone(video = false)
+            Sam.hearsGrandma()
+        } finally {
+            Phone.ui.setOrientationNatural()
+            Phone.ui.unfreezeRotation()
+        }
+    }
+
+    /** She turns the phone while it rings: the screen turns with it, but isn't built anew. A tap on Accept in that moment was lost. */
+    @Test
+    fun turnsThePhoneOnItsSideWhileItRings() = turnsWhileItRings(onItsSide = true)
+
+    /** And upright: Sam's letter, left out where there's no room for it, is there again. */
+    @Test
+    fun turnsThePhoneUprightWhileItRings() = turnsWhileItRings(onItsSide = false)
+
+    private fun turnsWhileItRings(onItsSide: Boolean) {
+        fun turns(side: Boolean) = if (side) Phone.ui.setOrientationLandscape() else Phone.ui.setOrientationNatural()
+        fun isOnItsSide() = Phone.ui.displayWidth > Phone.ui.displayHeight
+        signsIn()
+        Phone.home()
+        try {
+            turns(!onItsSide)
+            Sam.callsGrandma("Voice")
+            Phone.tap("Incoming voice call")
+            Phone.sees("Accept")
+            Phone.wait("the ringing screen to be as the phone is held") { isOnItsSide() != onItsSide }
+            SystemClock.sleep(1_000)
+            val screen = Phone.wait("the ringing screen") { runCatching { Phone.ringingScreen() }.getOrNull() }
+            turns(onItsSide)
+            Phone.wait("the screen to turn") { isOnItsSide() == onItsSide }
+            SystemClock.sleep(1_000)
+            assertSame("the ringing screen", screen, Phone.ringingScreen())
+            if (!onItsSide) Phone.wait("Sam's letter") { Phone.ui.findObject(By.text("S")) }
+            Phone.sees("Decline")
             Phone.tap("Accept")
             allowsCameraAndMicrophone(video = false)
             Sam.hearsGrandma()

@@ -13,6 +13,7 @@ import android.content.pm.PackageManager
 import android.content.res.Configuration
 import android.graphics.Bitmap
 import android.graphics.Rect
+import android.hardware.camera2.CameraManager
 import android.media.AudioManager
 import android.media.projection.MediaProjectionConfig
 import android.media.projection.MediaProjectionManager
@@ -59,6 +60,7 @@ import androidx.core.content.ContextCompat
 import androidx.core.view.WindowCompat
 import androidx.lifecycle.Lifecycle
 import java.security.SecureRandom
+import java.util.concurrent.ConcurrentHashMap
 import kotlin.math.roundToInt
 import org.json.JSONArray
 
@@ -140,6 +142,12 @@ class MainActivity : ComponentActivity() {
             offerUpdate()
         }
     }
+    /** The cameras in use, by any app. Android tells which right after registering, and on every change. */
+    private val camerasInUse = ConcurrentHashMap.newKeySet<String>()
+    private val cameraWatch = object : CameraManager.AvailabilityCallback() {
+        override fun onCameraAvailable(id: String) { camerasInUse.remove(id) }
+        override fun onCameraUnavailable(id: String) { camerasInUse.add(id) }
+    }
     /** Looks for an update now and then every hour while the app is on screen. */
     private val updateTimer = object : Runnable {
         override fun run() {
@@ -175,6 +183,7 @@ class MainActivity : ComponentActivity() {
         super.onCreate(savedInstanceState)
         setContentView(R.layout.activity_main)
         playUpdates.registerListener(playDownloaded)
+        getSystemService(CameraManager::class.java).registerAvailabilityCallback(cameraWatch, null)
         web = findViewById(R.id.web)
         setup = findViewById(R.id.setup)
         offline = findViewById(R.id.offline)
@@ -281,6 +290,7 @@ class MainActivity : ComponentActivity() {
         MeetingService.stop(this)
         releaseProximity()
         playUpdates.unregisterListener(playDownloaded)
+        getSystemService(CameraManager::class.java).unregisterAvailabilityCallback(cameraWatch)
         web.removeCallbacks(giveUp)
         web.destroy()
         super.onDestroy()
@@ -892,6 +902,10 @@ class MainActivity : ComponentActivity() {
         /** Whether the app is on screen: while it isn't, the phone rings for calls, not the page. */
         @JavascriptInterface
         fun onScreen() = resumedUrl != null
+
+        /** Whether no app uses a camera: the page may open its own again from the small window, too. */
+        @JavascriptInterface
+        fun cameraFree() = fromServer() && camerasInUse.isEmpty()
 
         /** Whether the others' drawing can show over every app ("Display over other apps"). */
         @JavascriptInterface

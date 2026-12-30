@@ -17,6 +17,7 @@ import android.net.Uri
 import android.os.LocaleList
 import android.os.SystemClock
 import android.provider.MediaStore
+import android.provider.Settings
 import android.view.KeyEvent
 import android.webkit.WebStorage
 import androidx.test.platform.app.InstrumentationRegistry
@@ -282,9 +283,12 @@ object Phone {
         wait("the camera app to have the camera") {
             // Its two questions, the first time on a phone: where photos were taken.
             for (answer in listOf("NEXT", "Don’t allow")) runCatching { ui.findObject(By.text(answer))?.click() }
-            usesTheCamera("com.android.camera2")
+            usesTheCamera("com.android.camera2") && run { SystemClock.sleep(1_500); usesTheCamera("com.android.camera2") } // not between two questions
         }
     }
+
+    /** Another app, which has nothing to do with the camera. */
+    fun opensTheSettings() = context.startActivity(Intent(Settings.ACTION_SETTINGS).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
 
     fun usesTheCamera(app: String = context.packageName) = shell("dumpsys media.camera").contains("Client Package Name: $app,")
 
@@ -301,6 +305,9 @@ object Phone {
         }
         return all
     }
+
+    /** The screen that rings: another one once it was built anew. */
+    fun ringingScreen() = screens().single { it is IncomingCallActivity }
 
     /** Swipes the app away in the overview. */
     fun closeApp() {

@@ -8,6 +8,7 @@ import android.content.Context
 import android.content.Intent
 import android.content.IntentFilter
 import android.content.res.ColorStateList
+import android.content.res.Configuration
 import android.os.Bundle
 import android.os.SystemClock
 import android.text.SpannableStringBuilder
@@ -28,6 +29,8 @@ import java.io.File
 /** The incoming-call screen the notification opens full-screen, also over the lock screen. */
 class IncomingCallActivity : ComponentActivity() {
     private var id = ""
+    /** Whose first letter shows, without a picture of them. */
+    private var initialOf: String? = null
 
     private val ended = object : BroadcastReceiver() {
         override fun onReceive(context: Context, intent: Intent) {
@@ -73,7 +76,16 @@ class IncomingCallActivity : ComponentActivity() {
             findViewById<View>(R.id.gap).visibility = View.GONE
             kind.setTextColor(getColor(R.color.call_fg))
         } else {
+            initialOf = label
             showInitial(label)
+            ObjectAnimator.ofPropertyValuesHolder(
+                findViewById<View>(R.id.pulse), PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 1.22f),
+                PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 1.22f), PropertyValuesHolder.ofFloat(View.ALPHA, 1f, 0f),
+            ).apply {
+                duration = 1600
+                repeatCount = ObjectAnimator.INFINITE
+                start()
+            }
         }
         for (button in listOf(R.id.accept, R.id.answer)) findViewById<View>(button).setOnClickListener { accept(server) }
         findViewById<View>(R.id.decline).setOnClickListener {
@@ -95,6 +107,12 @@ class IncomingCallActivity : ComponentActivity() {
         }
         val left = intent.getLongExtra(Ringer.EXTRA_DEADLINE, 0) - SystemClock.elapsedRealtime()
         window.decorView.postDelayed({ finish() }, left.coerceAtLeast(0))
+    }
+
+    /** The phone is turned: the same screen goes on, as a tap on Accept while it's built anew would be lost. */
+    override fun onConfigurationChanged(newConfig: Configuration) {
+        super.onConfigurationChanged(newConfig)
+        initialOf?.let(::showInitial)
     }
 
     /** A volume key stops the louder ring (Ring louder); otherwise Android sets the ring volume. */
@@ -123,24 +141,15 @@ class IncomingCallActivity : ComponentActivity() {
     private fun showInitial(label: String) {
         val screen = resources.displayMetrics
         val circle = findViewById<View>(R.id.avatar)
-        if (screen.heightPixels < 480 * screen.density) { // a phone on its side: the name and buttons need the room
-            circle.visibility = View.GONE
-            return
-        }
+        val onItsSide = screen.heightPixels < 480 * screen.density // the name and buttons need the room
+        circle.visibility = if (onItsSide) View.GONE else View.VISIBLE
+        if (onItsSide) return
         val size = minOf(screen.widthPixels * .6f, screen.heightPixels * .3f, 260 * screen.density)
         circle.layoutParams = circle.layoutParams.apply { width = size.toInt(); height = size.toInt() }
         findViewById<TextView>(R.id.initial).apply {
             text = if (label.isEmpty()) "?" else String(Character.toChars(label.codePointAt(0))).uppercase()
             setTextSize(TypedValue.COMPLEX_UNIT_PX, size * .4f)
             backgroundTintList = ColorStateList.valueOf(nameColour(label))
-        }
-        ObjectAnimator.ofPropertyValuesHolder(
-            findViewById<View>(R.id.pulse), PropertyValuesHolder.ofFloat(View.SCALE_X, 1f, 1.22f),
-            PropertyValuesHolder.ofFloat(View.SCALE_Y, 1f, 1.22f), PropertyValuesHolder.ofFloat(View.ALPHA, 1f, 0f),
-        ).apply {
-            duration = 1600
-            repeatCount = ObjectAnimator.INFINITE
-            start()
         }
     }
 
