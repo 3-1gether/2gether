@@ -648,7 +648,7 @@ try {
     await alice.waitFor(`localStream.getVideoTracks()[0].readyState === 'live'`, 'a live camera');
     // The flashlight: only with the back camera, if it has one; off when the camera is turned off.
     if (await alice.ev(visible('#torch'))) throw new Error('a flashlight without one');
-    await alice.ev(`(() => { const v = localStream.getVideoTracks()[0]; window.torches = []; v.getCapabilities = () => ({ torch: true }); v.applyConstraints = async (c) => { torches.push(c.advanced[0].torch); }; updateControls(); return true; })()`);
+    await alice.ev(`(() => { const v = MediaStreamTrack.prototype; window.realTrack = { getCapabilities: v.getCapabilities, applyConstraints: v.applyConstraints }; window.torches = []; v.getCapabilities = () => ({ torch: true }); v.applyConstraints = async (c) => { torches.push(c.advanced[0].torch); }; updateControls(); return true; })()`);
     if (await alice.ev(`current.facing !== 'environment' && ${visible('#torch')}`)) throw new Error('a flashlight with the front camera');
     await alice.ev(`window.facingWas = current.facing; current.facing = 'environment'; updateControls(); true`);
     await alice.waitFor(visible('#torch'), 'flashlight offered');
@@ -660,7 +660,7 @@ try {
     await alice.waitFor(`torches.join() === 'true,false' && !${visible('#torch')} && !localStream.getVideoTracks()[0].enabled`, 'camera and flashlight off');
     await alice.click('#camera');
     await alice.waitFor(`${visible('#torch')} && document.getElementById('torch').getAttribute('aria-pressed') === 'false'`, 'camera on, flashlight still off');
-    await alice.ev(`current.facing = facingWas; updateControls(); true`);
+    await alice.ev(`Object.assign(MediaStreamTrack.prototype, realTrack); current.facing = facingWas; updateControls(); true`);
     await mediaFlows(bob, ['video']);
     // Her picture stops: after a few seconds it's blurred and bob reads why, with the buttons hidden too.
     if (await bob.ev(visible('#still'))) throw new Error('a moving picture said to stand still');
@@ -774,6 +774,136 @@ try {
     // It goes by itself.
     await alice.ev(`$('again').hidden = false; againTimer = setTimeout(hideAgain, 300); true`);
     await alice.waitFor(`!${visible('#again')}`, 'gone');
+    await alice.page.call('Emulation.clearDeviceMetricsOverride');
+  });
+
+  // Each of these was a complaint or a fault found while looking into one, and failed before it was mended.
+  const callIs = (cls) => `document.getElementById('call').classList.contains('${cls}')`;
+  const camera = `localStream.getVideoTracks()[0]`;
+  const cameraIs = (on) => `document.getElementById('camera').getAttribute('aria-pressed') === '${!on}'`;
+  const turnsCamera = async (t, on) => { if (!(await t.ev(cameraIs(on)))) await t.click('#camera'); await t.waitFor(cameraIs(on), `${t.name}: camera ${on ? 'on' : 'off'}`); };
+  const bobSeesHer = async (what) => { await bob.waitFor(`${callIs('remote-video')} && !${callIs('peer-camera-off')} && !${callIs('still')}`, what, 12000); await mediaFlows(bob, ['video']); };
+  // Her own picture: there, not black, and moving.
+  const seesHerself = async (what) => {
+    const look = `(() => { const v = document.getElementById('local-video'), c = document.createElement('canvas'), g = c.getContext('2d'); c.width = c.height = 64; if (!v.offsetWidth || !v.videoWidth) return null; g.drawImage(v, 0, 0, 64, 64); return [...g.getImageData(0, 0, 64, 64).data]; })()`;
+    let light, moves, before;
+    for (let i = 0; i < 40; i++) {
+      const now = await alice.ev(look);
+      light = now ? now.reduce((sum, x, k) => sum + (k % 4 === 3 ? 0 : x), 0) / (64 * 64 * 3) : 0;
+      moves = !!now && !!before && now.some((x, k) => Math.abs(x - before[k]) > 40);
+      if (light > 10 && moves) return;
+      before = now;
+      await sleep(200);
+    }
+    throw new Error(`${what}: her own picture is ${light > 10 ? 'standing still' : 'black'}`);
+  };
+
+  await step('another video call, for the camera', async () => {
+    await alice.ev(`${contactButton(BOB, 'call-video')}.click(); true`, true);
+    await bob.waitFor(ringingFrom(ALICE), 'bob rings');
+    await bob.click('#accept-video');
+    for (const t of [alice, bob]) { await t.phone(); await mediaFlows(t, ['audio', 'video']); }
+    await seesHerself('in the call');
+  });
+
+  await step('camera off: no picture is sent, not even a black one', async () => {
+    const pictures = `(async () => { let n = 0; for (const u of Object.values(sc.up)) (await u.pc.getStats()).forEach((r) => { if (r.type === 'outbound-rtp' && r.kind === 'video') n += r.packetsSent; }); return n; })()`;
+    await turnsCamera(alice, false);
+    await sleep(500);
+    const before = await alice.ev(pictures);
+    await sleep(1500);
+    const sent = await alice.ev(pictures) - before;
+    if (sent) throw new Error(`a camera that's off sent ${sent} packets in 1.5 s`);
+  });
+
+  await step('camera off: the call\'s details say so, without a picture\'s numbers', async () => {
+    await turnsCamera(alice, false);
+    for (const [t, line] of [[alice, 0], [bob, 1]]) {
+      await t.click('#call-timer');
+      await t.waitFor(`/: Camera off · (RED|Opus) \\d/.test(document.getElementById('call-details').children[${line}]?.textContent)`, `${t.name}: "Camera off" in the details`, 5000);
+      await t.click('#call-timer');
+    }
+  });
+
+  await step('both cameras off: the call\'s details stand under the time, in the middle, not beside it', async () => {
+    for (const t of [alice, bob]) await turnsCamera(t, false);
+    await bob.waitFor(callIs('peer-camera-off'), 'both cameras off');
+    await bob.click('#call-timer');
+    await bob.waitFor(`document.getElementById('call-details').children.length === 3`, 'the details');
+    // As wide as a line can be: short and long numbers alike.
+    for (const line of ['Opus 9 kb/s', 'AV1 720×1280 3 fps 11 kb/s · Opus 67 kb/s']) {
+      const [time, box, mid] = await bob.ev(`(() => { document.querySelector('#call-details p:nth-child(2)').textContent = ${JSON.stringify(line)};
+        return [...['#call-timer', '#call-details'].map((s) => document.querySelector(s).getBoundingClientRect().toJSON()), innerWidth / 2]; })()`);
+      if (box.top < time.bottom) throw new Error(`the details (${box.left} to ${box.right}) are beside the time (${time.left} to ${time.right})`);
+      for (const r of [time, box]) if (Math.abs((r.left + r.right) / 2 - mid) >= 1) throw new Error(`not in the middle: ${JSON.stringify([time, box])}`);
+    }
+    await bob.shot('call-details-both-cameras-off');
+    await bob.click('#call-timer');
+    for (const t of [alice, bob]) await turnsCamera(t, true);
+    await bobSeesHer('bob sees her again');
+  });
+
+  await step('the connection drops while the camera is off: still "Camera off", and her picture once it\'s on', async () => {
+    await turnsCamera(alice, false);
+    await alice.ev(`window.wasSc = sc; sc.socket.close(); true`);
+    await alice.waitFor(`sc && sc !== wasSc && Object.values(sc.up).length && Object.values(sc.down).length`, 'alice back in the call', 15000);
+    await bob.waitFor(`${callIs('peer-camera-off')} && ${visible('#call-camera-off')} && ${visible('#call-avatar')}`, 'still "Camera off" after connecting again', 15000);
+    await mediaFlows(bob, ['audio']);
+    await alice.click('#camera');
+    await bobSeesHer('bob sees her after connecting again');
+    await seesHerself('camera on');
+  });
+
+  await step('"Flip" keeps the size of the picture', async () => {
+    await bob.ev(`${camera}.stop(); true`); // the same pretend camera: opened by nobody else, it has the size asked for
+    await sleep(500);
+    await alice.click('#flip');
+    await alice.waitFor(`${toast('no other camera')} && ${camera}.readyState === 'live'`, 'the only camera, opened again');
+    const width = await alice.ev(`${camera}.getSettings().width`);
+    if (width !== 1280) throw new Error(`a picture ${width} wide after Flip, not 1280`);
+    for (const on of [false, true]) await turnsCamera(bob, on);
+  });
+
+  // Android gives the camera to the app that asks last, and tells the page nothing: the track stays, without pictures.
+  await step('her picture went to 0, then she turned the camera off and on: not black', async () => {
+    await alice.ev(`${camera}.stop(); true`);
+    await sleep(1500);
+    for (const on of [false, true]) await turnsCamera(alice, on);
+    await seesHerself('camera off and on');
+    await bobSeesHer('bob sees her too');
+  });
+
+  await step('another app had the camera: opened again by itself, but not from the small window', async () => {
+    await alice.ev(`document.documentElement.classList.add('pip'); window.lost = ${camera}; lost.stop(); true`);
+    await sleep(7000);
+    if (await alice.ev(`${camera} !== lost`)) throw new Error('the camera taken back from the other app');
+    await alice.ev(`document.documentElement.classList.remove('pip'); true`);
+    await seesHerself('back in the app');
+    await bobSeesHer('bob sees her again');
+  });
+
+  await step('another app keeps the camera: it says so and is off for both, and works later', async () => {
+    await alice.ev(`window.gum = navigator.mediaDevices.getUserMedia; navigator.mediaDevices.getUserMedia = async () => { throw new Error('Could not start video source'); }; ${camera}.stop(); true`);
+    try {
+      await alice.waitFor(`${toast('Could not start video source')} && ${cameraIs(false)} && !${visible('#local-video')}`, 'the camera said to be off', 10000);
+      await bob.waitFor(callIs('peer-camera-off'), 'off for bob too');
+      await alice.click('#camera');
+      await alice.waitFor(`${toast('Could not start video source')} && ${cameraIs(false)}`, 'still off');
+    } finally {
+      await alice.ev(`navigator.mediaDevices.getUserMedia = gum; true`);
+    }
+    await alice.click('#camera');
+    await seesHerself('free again');
+    await bobSeesHer('bob sees her at last');
+  });
+
+  await step('the webcam was unplugged: camera on takes the one that is left', async () => {
+    await alice.ev(`(() => { const v = ${camera}; v.getSettings = () => ({ deviceId: 'unplugged' }); v.stop(); return true; })()`);
+    for (const on of [false, true]) await turnsCamera(alice, on);
+    await seesHerself('with the other camera');
+    await bobSeesHer('bob sees her with it');
+    await alice.click('#hangup');
+    for (const t of [alice, bob]) await t.waitFor(idle, `${t.name} idle`);
     await alice.page.call('Emulation.clearDeviceMetricsOverride');
   });
 

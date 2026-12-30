@@ -5,6 +5,17 @@ and on the server (the calls app and back office come from the server, so a serv
 every phone without a new app). The iOS app is source only, not built or released yet; it carries
 the same version.
 
+## Unreleased
+
+- **The camera comes back after another app used it.** A phone gives its camera to whichever app opens it last,
+  and 2gether went on without pictures: black for the person, still for the others, also after turning the camera
+  off and on. It's opened again as soon as 2gether is back on the screen; if that isn't possible, it says so and
+  shows as off.
+- "Camera off" turns the camera really off. It went on filming and sending black pictures, which cost battery
+  and data; now other apps can use it too.
+- "Flip" keeps the size of the picture: the other camera sent 640×480 instead of 1280×720.
+- The call's details (a tap on the time) stand under the time instead of beside it, and say "Camera off".
+
 ## 1.9.17 (2026-12-29)
 
 - A setting changed in the back office, or on another phone, at the very moment a phone connects is no

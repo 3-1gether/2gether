@@ -10,11 +10,13 @@ import android.content.Intent
 import android.media.AudioAttributes
 import android.media.AudioManager
 import android.graphics.Bitmap
+import android.graphics.Color
 import android.graphics.Rect
 import android.hardware.camera2.CameraManager
 import android.net.Uri
 import android.os.LocaleList
 import android.os.SystemClock
+import android.provider.MediaStore
 import android.view.KeyEvent
 import android.webkit.WebStorage
 import androidx.test.platform.app.InstrumentationRegistry
@@ -148,16 +150,25 @@ object Phone {
     /** Whether a small window with the call is on the screen, over whatever else is there. */
     fun smallWindow(): Rect? = instrumentation.uiAutomation.windows.firstOrNull { it.isInPictureInPictureMode }?.let { w -> Rect().also(w::getBoundsInScreen) }
 
-    /** How much of the screen has a colour like this one, from 0 to 1 (every tenth point is looked at). */
-    fun shareOfScreen(like: (Int) -> Boolean): Double {
+    /** How much of the screen, or of a [part] of it, has a colour like this one, from 0 to 1 (every tenth point is looked at). */
+    fun shareOfScreen(part: Rect? = null, like: (Int) -> Boolean): Double {
         val picture = instrumentation.uiAutomation.takeScreenshot().copy(Bitmap.Config.ARGB_8888, false)
+        val area = part ?: Rect(0, 0, picture.width, picture.height)
         var hits = 0
         var all = 0
-        for (y in 0 until picture.height step 10) for (x in 0 until picture.width step 10) {
+        for (y in area.top until area.bottom step 10) for (x in area.left until area.right step 10) {
             all++
             if (like(picture.getPixel(x, y))) hits++
         }
         return hits.toDouble() / all
+    }
+
+    /** Her own picture in the call is there, and not black: twice, as Sam's shows through while it fades in.
+     *  (Seen once: Android named it "Unable to play media." The picture itself decides.) */
+    fun seesHerself() = wait("her own picture, not black") {
+        fun there() = ui.findObjects(By.text(Pattern.compile("Your camera|Unable to play media\\."))).map { it.visibleBounds }.firstOrNull { it.width() > 100 && it.height() > 100 }
+            ?.takeIf { shareOfScreen(it) { c -> Color.red(c) + Color.green(c) + Color.blue(c) < 60 } < 0.5 }
+        there()?.let { SystemClock.sleep(1_000); there() }
     }
 
     // ---------- what is heard ----------
@@ -264,6 +275,18 @@ object Phone {
     fun openApp() {
         context.startActivity(context.packageManager.getLaunchIntentForPackage(context.packageName)!!.addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
     }
+
+    /** Android's own camera app, which takes the camera from whoever has it. */
+    fun opensTheCamera() {
+        context.startActivity(Intent(MediaStore.INTENT_ACTION_STILL_IMAGE_CAMERA).addFlags(Intent.FLAG_ACTIVITY_NEW_TASK))
+        wait("the camera app to have the camera") {
+            // Its two questions, the first time on a phone: where photos were taken.
+            for (answer in listOf("NEXT", "Don’t allow")) runCatching { ui.findObject(By.text(answer))?.click() }
+            usesTheCamera("com.android.camera2")
+        }
+    }
+
+    fun usesTheCamera(app: String = context.packageName) = shell("dumpsys media.camera").contains("Client Package Name: $app,")
 
     /** Taps a link in a message. */
     fun openLink(link: String) {

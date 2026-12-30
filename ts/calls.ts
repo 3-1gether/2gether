@@ -2332,7 +2332,7 @@ function setCallPicture(label: string, username: string, version: number) {
         });
 }
 
-/** Tells the other side whether our camera is on, so they show our picture instead of black video. */
+/** Tells the other side whether our camera is on, so they show our picture instead of the last one it sent. */
 function sendCamera(conn: ServerConnection | null) {
     let v = localStream?.getVideoTracks()[0];
     if(conn && v)
@@ -2402,7 +2402,7 @@ function updateControls() {
     let rv = $video('remote-video').srcObject;
     let peerVideo = c.state === 'active' && rv instanceof MediaStream && rv.getVideoTracks().length > 0;
     call.classList.toggle('remote-video', peerVideo && !c.peerCameraOff);
-    call.classList.toggle('peer-camera-off', peerVideo && !!c.peerCameraOff);
+    call.classList.toggle('peer-camera-off', c.state === 'active' && !!c.peerCameraOff); // no video from them yet, if it was off from the start
 }
 
 function stopStream(s: MediaStream | null | undefined) {
@@ -3097,11 +3097,11 @@ function rateText(bps: number) {
     return bps >= 1e6 ? `${(bps / 1e6).toFixed(1)} Mb/s` : `${Math.round(bps / 1000)} kb/s`;
 }
 
-/** "AV1 1280×720 30 fps 1.2 Mb/s", the same for audio, and the worst loss. */
-function mediaParts(m: MediaStats) {
-    let parts: string[] = [], loss = 0;
+/** "AV1 1280×720 30 fps 1.2 Mb/s" or "Camera off", the same for audio, and the worst loss. */
+function mediaParts(m: MediaStats, cameraOff: boolean) {
+    let parts: string[] = cameraOff ? [t('Camera off')] : [], loss = 0;
     for(let kind of ['video', 'audio'] as const) {
-        let x = m[kind];
+        let x = cameraOff && kind === 'video' ? undefined : m[kind];
         if(!x)
             continue;
         parts.push([x.codec, x.w && `${x.w}×${x.h}`, x.fps && `${Math.round(x.fps)} fps`,
@@ -3131,12 +3131,12 @@ async function updateDetails() {
     for(let up of Object.values(sc.up)) {
         let m = await mediaStats(up.pc, 'outbound-rtp');
         conn ||= m;
-        lines.push([t('You'), mediaParts(m)]);
+        lines.push([t('You'), mediaParts(m, up.label === 'camera' && localStream?.getVideoTracks()[0]?.enabled === false)]);
     }
     for(let s of Object.values(sc.down)) {
         let m = await mediaStats(s.pc, 'inbound-rtp');
         conn ||= m;
-        lines.push([nameIn(c, s.username ?? ''), mediaParts(m)]);
+        lines.push([nameIn(c, s.username ?? ''), mediaParts(m, s.label !== 'screenshare' && !!c.cameraOff.get(s.source ?? ''))]);
     }
     if(current !== c || $('call-details').hidden || !lines.length)
         return;
@@ -3417,15 +3417,69 @@ function lookForTorch() {
 $('camera').onclick = async () => {
     felt();
     let v = localStream?.getVideoTracks()[0];
-    if(v && torchOn === v)
-        await setTorch(false); // it would stay on with the camera only paused
-    if(v)
-        v.enabled = !v.enabled;
-    else if(!await addCamera())
+    if(openingCamera)
+        return;
+    if(v && !v.enabled) {
+        await reopenCamera(v);
+        return;
+    }
+    if(v) {
+        if(torchOn === v)
+            await setTorch(false);
+        // Really off, not only black: nothing is sent, and the phone's camera is free for other apps.
+        v.enabled = false;
+        v.stop();
+    } else if(!await addCamera())
         return;
     sendCamera(sc);
     updateControls();
 };
+
+let openingCamera = false;
+
+/** The camera [open] gives, instead of [old], also for the others. Without one it's off, not black. */
+async function changeCamera(old: MediaStreamTrack, open: () => Promise<MediaStream>) {
+    let c = current;
+    if(!c || openingCamera)
+        return;
+    openingCamera = true;
+    old.stop(); // phones can't always open both cameras at once
+    let stream: MediaStream | null = null;
+    try {
+        stream = await open();
+    } catch(e) {
+        if(current === c)
+            toast(t("Couldn't use the camera: {error}", {error: messageOf(e)}));
+    }
+    openingCamera = false;
+    if(current !== c || !localStream) {
+        stopStream(stream);
+        return;
+    }
+    let track = stream?.getVideoTracks()[0];
+    if(track) {
+        motion(track);
+        localStream.removeTrack(old);
+        localStream.addTrack(track);
+        for(let up of Object.values(sc?.up ?? {}))
+            for(let sender of up.pc.getSenders())
+                if(sender.track === old)
+                    await sender.replaceTrack(track);
+        showSelf();
+        lookForTorch();
+    } else
+        old.enabled = false;
+    sendCamera(sc);
+    updateControls();
+}
+
+const openCamera = (which: MediaTrackConstraints) => navigator.mediaDevices.getUserMedia({video: {...CAMERA, ...which}});
+
+/** The same camera again, if it's still there: it was off, or another app took it. */
+function reopenCamera(old: MediaStreamTrack) {
+    let {deviceId = ''} = old.getSettings();
+    return changeCamera(old, () => openCamera({deviceId, facingMode: current?.facing ?? 'user'}));
+}
 
 /** A voice call's camera, turned on: sent from now on (the connection renegotiates by itself, and
  *  a reconnection publishes it with the rest), and the sound goes from the earpiece to the
@@ -3466,41 +3520,25 @@ $('flip').onclick = async () => {
     if(!c || !old)
         return;
     let facing: Call['facing'] = c.facing === 'environment' ? 'user' : 'environment';
-    let get = (video: true | MediaTrackConstraints) => navigator.mediaDevices.getUserMedia({video});
-    let deviceId = old.getSettings().deviceId;
-    // Phones can't always open both cameras at once.
-    old.stop();
-    let stream: MediaStream | null = null;
-    try {
-        stream = await get({facingMode: {exact: facing}});
-    } catch {
-        // No camera facing that way (a laptop): take the next one, if any.
-        let cams = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
-        let next = cams[(cams.findIndex(d => d.deviceId === deviceId) + 1) % Math.max(cams.length, 1)];
-        if(cams.length > 1 && next)
-            stream = await get({deviceId: {exact: next.deviceId}}).catch(() => null);
-        if(!stream) {
-            toast(t('There is no other camera.'));
-            stream = await get(deviceId ? {deviceId: {exact: deviceId}} : true).catch(() => null);
-            facing = c.facing;
+    let {deviceId = ''} = old.getSettings();
+    await changeCamera(old, async () => {
+        let stream: MediaStream | null = null;
+        try {
+            stream = await openCamera({facingMode: {exact: facing}});
+        } catch {
+            // No camera facing that way (a laptop): take the next one, if any.
+            let cams = (await navigator.mediaDevices.enumerateDevices()).filter(d => d.kind === 'videoinput');
+            let next = cams[(cams.findIndex(d => d.deviceId === deviceId) + 1) % Math.max(cams.length, 1)];
+            if(cams.length > 1 && next)
+                stream = await openCamera({deviceId: {exact: next.deviceId}}).catch(() => null);
         }
-    }
-    let track = stream?.getVideoTracks()[0];
-    if(current !== c || !localStream || !track) {
-        stopStream(stream);
-        return;
-    }
-    motion(track);
-    localStream.removeTrack(old);
-    localStream.addTrack(track);
-    c.facing = facing;
-    for(let up of Object.values(sc?.up ?? {}))
-        for(let sender of up.pc.getSenders())
-            if(sender.track === old)
-                await sender.replaceTrack(track);
-    showSelf();
-    updateControls();
-    lookForTorch();
+        if(stream) {
+            c.facing = facing;
+            return stream;
+        }
+        toast(t('There is no other camera.'));
+        return openCamera({deviceId, facingMode: c.facing ?? 'user'});
+    });
 };
 
 /* ---------- where the call's sound goes (the Android and iOS apps) ---------- */
@@ -4094,7 +4132,9 @@ function batteryLow() {
 }
 
 /** Every 2 s in a call: our own link to the server (round trip, and the loss of what we
- *  send); weak after two bad looks in a row, fine again after three good ones. */
+ *  send); weak after two bad looks in a row, fine again after three good ones. And our camera:
+ *  Android gives it to another app that wants it and tells the page nothing, which would go on
+ *  without pictures; two looks without a new one, and it's opened again once this app is back. */
 function watchStatus(c: Call) {
     if(!battery && navigator.getBattery)
         navigator.getBattery().then(b => {
@@ -4103,18 +4143,28 @@ function watchStatus(c: Call) {
             updateStatus();
         }).catch(() => {});
     native('watchBattery');
-    let bad = 0, good = 0;
+    let bad = 0, good = 0, pictures: number | undefined, still = 0;
     c.statusTimer = setInterval(async () => {
         if(current !== c || !sc)
             return;
-        let rtt = 0, loss = 0;
+        let rtt = 0, loss = 0, before = pictures;
+        pictures = undefined;
         for(let up of Object.values(sc.up)) {
             for(let x of statsOf(await up.pc.getStats())) {
                 if(x.type === 'remote-inbound-rtp' && typeof x.fractionLost === 'number')
                     loss = Math.max(loss, x.fractionLost);
                 if(x.type === 'candidate-pair' && x.nominated && typeof x.currentRoundTripTime === 'number')
                     rtt = Math.max(rtt, x.currentRoundTripTime);
+                if(up.label === 'camera' && x.type === 'media-source' && typeof x.frames === 'number')
+                    pictures = x.frames;
             }
+        }
+        let v = localStream?.getVideoTracks()[0];
+        still = v?.enabled && !document.hidden && pictures !== undefined && pictures === before ? still + 1 : 0;
+        // In the small window the other app may be using it: it isn't taken back.
+        if(v && still >= 2 && !document.documentElement.classList.contains('pip')) {
+            still = 0;
+            reopenCamera(v);
         }
         if(rtt > 0.4 || loss > 0.05) {
             good = 0;

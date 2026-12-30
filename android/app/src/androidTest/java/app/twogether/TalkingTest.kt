@@ -110,6 +110,55 @@ class TalkingTest : Grandma() {
         Phone.wait("the small window to close") { Phone.smallWindow() == null }
     }
 
+    /** She photographs something during the call: the phone gives the camera to that app, and Sam sees her again when she's back. */
+    @Test
+    fun takesAPhotoDuringTheCall() {
+        talksWithSam()
+        Phone.opensTheCamera()
+        Sam.sees("Waiting for the picture")
+        Sam.hearsGrandma()
+        Phone.openApp()
+        Phone.wait("the whole screen again") { Phone.smallWindow() == null }
+        Sam.hearsAndSeesGrandma()
+    }
+
+    /** Complained about on 2026-12-30: her picture went to 0 with the camera off, and it was black when she turned it on again. */
+    @Test
+    fun turnsTheCameraOnAfterAnotherAppUsedIt() {
+        talksWithSam()
+        Phone.seesHerself()
+        Phone.tap("Turn camera off")
+        Sam.sees("Camera off")
+        Phone.opensTheCamera()
+        Phone.openApp()
+        Phone.wait("the whole screen again") { Phone.smallWindow() == null }
+        Phone.tap("Turn camera on")
+        Phone.seesHerself()
+        Sam.hearsAndSeesGrandma()
+    }
+
+    /** The same with her camera on when the other app takes it: turning it off and on brings it back. */
+    @Test
+    fun turnsTheCameraOffAndOnAfterAnotherAppUsedIt() {
+        talksWithSam()
+        Phone.opensTheCamera()
+        Phone.openApp()
+        Phone.wait("the whole screen again") { Phone.smallWindow() == null }
+        Phone.tap("Turn camera off")
+        Phone.tap("Turn camera on")
+        Phone.seesHerself()
+        Sam.hearsAndSeesGrandma()
+    }
+
+    /** "Camera off" is what it says: the phone's camera stops, and its green light goes out. */
+    @Test
+    fun cameraOffStopsThePhonesCamera() {
+        talksWithSam()
+        assertTrue("her camera is on", Phone.usesTheCamera())
+        Phone.tap("Turn camera off")
+        Phone.wait("the phone's camera to be off", 5) { !Phone.usesTheCamera() }
+    }
+
     /** She looks at the open apps first and only then goes home: Sam's small window comes all the same. */
     @Test
     fun looksAtTheOpenAppsDuringTheCall() {
